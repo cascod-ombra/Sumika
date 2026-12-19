@@ -79,9 +79,6 @@
     <string name="theme_lavender">Lavender</string>
     <string name="theme_crimson">Crimson</string>
 
-    <string name="language_hint">Sumika uses the language chosen for it in Android settings.</string>
-    <string name="language_open">Open language settings</string>
-    <string name="language_unsupported">On this Android version Sumika follows the system language.</string>
 
     <string name="about_tagline">Open source manga reader. No account, no servers, no ads.</string>
     <string name="about_license">Licence</string>
@@ -159,4 +156,5 @@
     <string name="ext_err_network">Could not reach the repository</string>
     <string name="ext_repo_trust_warning">Add only repositories you trust. Extensions run code inside Sumika and can see what you browse on their sites. Sumika does not check or host them.</string>
     <string name="ext_repo_where">Where do I find a repository?</string>
+    <string name="language_english_only">Sumika is in English for now. Translations (Italian, French and more) will come in a later update.</string>
 </resources>

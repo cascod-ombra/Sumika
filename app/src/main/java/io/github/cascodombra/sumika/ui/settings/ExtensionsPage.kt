@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
@@ -100,7 +101,8 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
     var storePreview by remember { mutableStateOf<Store?>(null) }
     var pendingFile by remember { mutableStateOf<ExtensionManager.Prepared.Ready?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    val deviceLang = remember { Locale.getDefault().language }
+    val deviceLocale = LocalConfiguration.current.locales[0]
+    val deviceLang = deviceLocale.language
     var lang by rememberSaveable { mutableStateOf(deviceLang) }
     var showNsfw by rememberSaveable { mutableStateOf(false) }
 
@@ -256,10 +258,13 @@ private const val ANY = "*"
 private const val REPO_GUIDE_URL = "https://github.com/cascod-ombra/Sumika/blob/main/docs/EXTENSIONS.md#dove-trovo-un-repository"
 
 @Composable
-private fun languageLabel(code: String): String = when (code) {
-    ANY -> stringResource(R.string.ext_lang_any)
-    "all" -> stringResource(R.string.ext_lang_multi)
-    else -> Locale.forLanguageTag(code).let { it.getDisplayLanguage(Locale.getDefault()).replaceFirstChar(Char::uppercase) }
+private fun languageLabel(code: String): String {
+    val display = LocalConfiguration.current.locales[0]
+    return when (code) {
+        ANY -> stringResource(R.string.ext_lang_any)
+        "all" -> stringResource(R.string.ext_lang_multi)
+        else -> Locale.forLanguageTag(code).getDisplayLanguage(display).replaceFirstChar(Char::uppercase)
+    }
 }
 
 @Composable

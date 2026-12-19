@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -82,10 +83,10 @@ fun ExploreScreen(onOpenExtensions: () -> Unit) {
     val manager = (LocalContext.current.applicationContext as SumikaApplication).extensions
     val extensions by manager.extensions.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val sources = remember(extensions) {
+    val device = LocalConfiguration.current.locales[0].language
+    val sources = remember(extensions, device) {
         // Un'estensione multilingua (es. MangaDex) crea una sorgente per lingua: di quelle si mostrano
         // solo la lingua del telefono e "Multi". Le estensioni di una sola lingua si vedono sempre.
-        val device = java.util.Locale.getDefault().language
         extensions.filterIsInstance<Extension.Loaded>().flatMap { ext ->
             val langs = ext.sources.map { it.lang() }.toSet()
             if (langs.size <= 1) ext.sources else ext.sources.filter { it.lang() == device || it.lang() == "all" }

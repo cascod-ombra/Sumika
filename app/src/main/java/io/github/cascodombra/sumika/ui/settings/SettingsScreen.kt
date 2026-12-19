@@ -247,24 +247,13 @@ private fun AppearancePage() {
     }
 }
 
-/** Lingua: su Android 13+ si sceglie per app nelle impostazioni di sistema. */
+/**
+ * Lingua: per ora l'app è solo in inglese (regola del progetto); le traduzioni arrivano in una
+ * fase apposita, poi qui tornerà il collegamento alla lingua per app di Android 13+.
+ */
 @Composable
 private fun LanguagePage() {
-    val context = LocalContext.current
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Text(stringResource(R.string.language_hint), color = SumikaColors.textSecondary, fontSize = 14.sp)
-        Spacer(Modifier.height(14.dp))
-        OutlinedButton(onClick = {
-            val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null))
-            try {
-                context.startActivity(intent)
-            } catch (_: android.content.ActivityNotFoundException) {
-                // Alcune ROM non hanno la pagina della lingua per app: non si apre niente.
-            }
-        }) { Text(stringResource(R.string.language_open), color = Color.White) }
-    } else {
-        Text(stringResource(R.string.language_unsupported), color = SumikaColors.textSecondary, fontSize = 14.sp)
-    }
+    Text(stringResource(R.string.language_english_only), color = SumikaColors.textSecondary, fontSize = 14.sp)
 }
 
 @Composable
