@@ -66,3 +66,8 @@
     java.lang.Object readResolve();
 }
 -dontwarn org.jspecify.**
+
+# Le estensioni Keiyoushi cercano questi intercettori per nome di classe: i nomi non vanno offuscati.
+-keep class eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
+-keep class eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
+-keep class eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor

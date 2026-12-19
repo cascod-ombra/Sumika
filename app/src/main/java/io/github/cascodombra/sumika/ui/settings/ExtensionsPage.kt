@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -186,7 +187,7 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
                     ext = ext,
                     iconUrl = available.firstOrNull { it.pkg == ext.info.pkg }?.iconUrl,
                     detail = when (ext) {
-                        is Extension.Loaded -> stringResource(R.string.ext_loaded, ext.info.versionName, ext.sources.size)
+                        is Extension.Loaded -> pluralStringResource(R.plurals.ext_loaded, ext.sources.size, ext.info.versionName, ext.sources.size)
                         is Extension.Failed -> texts(ext.problem)
                     },
                     updateLabel = update?.let { stringResource(R.string.ext_update_to, it.versionName) },
@@ -372,6 +373,15 @@ private fun AddStoreDialog(onCancel: () -> Unit, onRead: (String) -> Unit) {
         title = { Text(stringResource(R.string.ext_repo_add), color = Color.White) },
         text = {
             Column {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(SumikaColors.cardSurface).padding(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(Icons.Outlined.WarningAmber, null, tint = SumikaColors.accent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.ext_repo_trust_warning), color = Color.White, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.ext_repo_add_body), color = SumikaColors.textSecondary, fontSize = 14.sp)
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(

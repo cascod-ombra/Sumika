@@ -70,6 +70,7 @@ import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
 import io.github.cascodombra.sumika.designsystem.components.SectionTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.extension.Extension
 import io.github.cascodombra.sumika.ui.SearchPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -81,7 +82,15 @@ fun ExploreScreen(onOpenExtensions: () -> Unit) {
     val manager = (LocalContext.current.applicationContext as SumikaApplication).extensions
     val extensions by manager.extensions.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val sources = remember(extensions) { manager.sources.sortedWith(compareBy({ it.lang() }, { it.name.lowercase() })) }
+    val sources = remember(extensions) {
+        // Un'estensione multilingua (es. MangaDex) crea una sorgente per lingua: di quelle si mostrano
+        // solo la lingua del telefono e "Multi". Le estensioni di una sola lingua si vedono sempre.
+        val device = java.util.Locale.getDefault().language
+        extensions.filterIsInstance<Extension.Loaded>().flatMap { ext ->
+            val langs = ext.sources.map { it.lang() }.toSet()
+            if (langs.size <= 1) ext.sources else ext.sources.filter { it.lang() == device || it.lang() == "all" }
+        }.sortedWith(compareBy({ it.name.lowercase() }, { it.lang() }))
+    }
 
     val open = openId?.let { id -> sources.firstOrNull { it.id == id } }
     if (open != null) {

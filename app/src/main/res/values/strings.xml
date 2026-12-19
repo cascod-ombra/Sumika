@@ -116,7 +116,10 @@
     <string name="update_error_code">error %1$d</string>
     <string name="ext_intro_body">Paste the link of an extension repository you trust, then install extensions with one tap. They stay inside Sumika: nothing is installed in Android.</string>
     <string name="ext_install_file">Install from file</string>
-    <string name="ext_loaded">Version %1$s · %2$d sources</string>
+    <plurals name="ext_loaded">
+        <item quantity="one">Version %1$s · %2$d source</item>
+        <item quantity="other">Version %1$s · %2$d sources</item>
+    </plurals>
     <string name="ext_nsfw">Contains adult content</string>
     <string name="ext_remove">Remove</string>
     <string name="ext_trust_title">Trust %1$s?</string>
@@ -154,4 +157,5 @@
     <string name="ext_update_to">Update %1$s</string>
     <string name="ext_unsupported">Not supported</string>
     <string name="ext_err_network">Could not reach the repository</string>
+    <string name="ext_repo_trust_warning">Add only repositories you trust. Extensions run code inside Sumika and can see what you browse on their sites. Sumika does not check or host them.</string>
 </resources>

@@ -7,7 +7,9 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.brotli.BrotliInterceptor
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
+import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -16,10 +18,15 @@ import java.util.concurrent.TimeUnit
  * o da `Injekt.get<NetworkHelper>()`. I cookie stanno nel CookieManager di Android, così sono gli stessi
  * della WebView quando un sito chiede una verifica.
  */
-class NetworkHelper(context: Context, private val userAgent: () -> String) {
+class NetworkHelper(private val context: Context, private val userAgent: () -> String) {
 
     val cookieJar: CookieJar = WebViewCookieJar()
 
+    /**
+     * Ordine come lo vogliono le estensioni: prima UncaughtExceptionInterceptor, poi lo User-Agent,
+     * per ultimo Cloudflare (Keiyoushi lo sposta in fondo dopo i propri). Niente Brotli tra gli
+     * intercettori di rete: alcune estensioni lo rifiutano.
+     */
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(cookieJar)
@@ -27,15 +34,9 @@ class NetworkHelper(context: Context, private val userAgent: () -> String) {
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(2, TimeUnit.MINUTES)
-            .addInterceptor(BrotliInterceptor)
-            .addInterceptor { chain ->
-                val request = chain.request()
-                if (request.header("User-Agent") != null) {
-                    chain.proceed(request)
-                } else {
-                    chain.proceed(request.newBuilder().header("User-Agent", defaultUserAgentProvider()).build())
-                }
-            }
+            .addInterceptor(UncaughtExceptionInterceptor())
+            .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
+            .addInterceptor(CloudflareInterceptor(context.applicationContext, ::defaultUserAgentProvider))
             .build()
     }
 

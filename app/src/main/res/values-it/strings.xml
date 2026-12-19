@@ -115,7 +115,10 @@
     <string name="update_error_code">errore %1$d</string>
     <string name="ext_intro_body">Incolla il link di un repository di estensioni di cui ti fidi e installa le estensioni con un tocco. Restano dentro Sumika: in Android non si installa niente.</string>
     <string name="ext_install_file">Installa da file</string>
-    <string name="ext_loaded">Versione %1$s · %2$d sorgenti</string>
+    <plurals name="ext_loaded">
+        <item quantity="one">Versione %1$s · %2$d sorgente</item>
+        <item quantity="other">Versione %1$s · %2$d sorgenti</item>
+    </plurals>
     <string name="ext_nsfw">Contiene contenuti per adulti</string>
     <string name="ext_remove">Rimuovi</string>
     <string name="ext_trust_title">Fidarsi di %1$s?</string>
@@ -153,4 +156,5 @@
     <string name="ext_update_to">Aggiorna %1$s</string>
     <string name="ext_unsupported">Non supportata</string>
     <string name="ext_err_network">Impossibile raggiungere il repository</string>
+    <string name="ext_repo_trust_warning">Aggiungi solo repository di cui ti fidi. Le estensioni eseguono codice dentro Sumika e vedono cosa sfogli sui loro siti. Sumika non le controlla e non le ospita.</string>
 </resources>
