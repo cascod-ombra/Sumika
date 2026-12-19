@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -251,6 +252,9 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
 
 private const val ANY = "*"
 
+/** Guida nel repository GitHub: spiega dove trovare un repository (l'app non ne suggerisce). */
+private const val REPO_GUIDE_URL = "https://github.com/cascod-ombra/Sumika/blob/main/docs/EXTENSIONS.md#dove-trovo-un-repository"
+
 @Composable
 private fun languageLabel(code: String): String = when (code) {
     ANY -> stringResource(R.string.ext_lang_any)
@@ -383,7 +387,12 @@ private fun AddStoreDialog(onCancel: () -> Unit, onRead: (String) -> Unit) {
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.ext_repo_add_body), color = SumikaColors.textSecondary, fontSize = 14.sp)
-                Spacer(Modifier.height(10.dp))
+                val uri = LocalUriHandler.current
+                TextButton(
+                    onClick = { runCatching { uri.openUri(REPO_GUIDE_URL) } },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                ) { Text(stringResource(R.string.ext_repo_where), color = SumikaColors.accent, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.height(4.dp))
                 OutlinedTextField(
                     value = link,
                     onValueChange = { link = it },

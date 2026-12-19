@@ -157,4 +157,5 @@
     <string name="ext_unsupported">Non supportata</string>
     <string name="ext_err_network">Impossibile raggiungere il repository</string>
     <string name="ext_repo_trust_warning">Aggiungi solo repository di cui ti fidi. Le estensioni eseguono codice dentro Sumika e vedono cosa sfogli sui loro siti. Sumika non le controlla e non le ospita.</string>
+    <string name="ext_repo_where">Dove trovo un repository?</string>
 </resources>

@@ -158,4 +158,5 @@
     <string name="ext_unsupported">Not supported</string>
     <string name="ext_err_network">Could not reach the repository</string>
     <string name="ext_repo_trust_warning">Add only repositories you trust. Extensions run code inside Sumika and can see what you browse on their sites. Sumika does not check or host them.</string>
+    <string name="ext_repo_where">Where do I find a repository?</string>
 </resources>

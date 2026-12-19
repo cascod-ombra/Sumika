@@ -2,7 +2,7 @@
 
 Lettore di manga open source per Android. Nessun account, nessun server, nessuna pubblicità.
 
-> Stato: **alpha in sviluppo** (fase 0 del piano). Non ancora utilizzabile per leggere.
+> Stato: **alpha in sviluppo** (fase 0 del piano): estensioni e catalogo funzionano, il lettore non ancora.
 
 - Compatibile con le estensioni Tachiyomi/Mihon (lib 1.6), caricate come estensioni private.
 - Nessuna sorgente inclusa: aggiungi tu i repository di estensioni di cui ti fidi.
@@ -11,6 +11,7 @@ Lettore di manga open source per Android. Nessun account, nessun server, nessuna
 
 ## Documenti
 
+- [Estensioni e repository](docs/EXTENSIONS.md)
 - [Piano di sviluppo](docs/ROADMAP.md)
 - [Linguaggio grafico](docs/DESIGN.md)
 - [Funzioni di riferimento (da Mihon)](docs/MIHON-FEATURES.md)
