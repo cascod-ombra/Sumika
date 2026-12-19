@@ -115,6 +115,7 @@ fun SumikaApp(showSplash: Boolean) {
                 .padding(horizontal = 16.dp, vertical = TabBarMargin)
                 .sumikaGlass(hazeState),
         )
+        UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })
     }
 }

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,6 +56,8 @@ import androidx.compose.ui.unit.sp
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.BuildConfig
 import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.ui.CheckUpdatesButton
+import io.github.cascodombra.sumika.ui.UpdateRow
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
@@ -100,6 +104,7 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
         LazyColumn(contentPadding = PaddingValues(bottom = bottom)) {
             item { ScreenHeader(stringResource(R.string.tab_settings)) }
             item { AppCard() }
+            item(key = "update") { UpdateRow() }
             SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
                 item(key = "g-$group") {
                     GroupTitle(stringResource(group), modifier = Modifier.padding(horizontal = 16.dp))
@@ -110,6 +115,7 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
                     }
                 }
             }
+            item(key = "kofi") { KofiRow() }
         }
         return
     }
@@ -128,6 +134,23 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
                     icon = page.icon,
                 )
             }
+        }
+    }
+}
+
+/** Pagina Ko-fi del progetto, la stessa di Hybris. */
+const val KOFI_URL = "https://ko-fi.com/cascodombra"
+
+/** In fondo alle Impostazioni: sostieni il progetto su Ko-fi (apre il browser). */
+@Composable
+private fun KofiRow() {
+    val uri = LocalUriHandler.current
+    GroupTitle(stringResource(R.string.kofi_group), modifier = Modifier.padding(horizontal = 16.dp))
+    NavigationRow(Icons.Outlined.FavoriteBorder, stringResource(R.string.kofi_title), stringResource(R.string.kofi_sub)) {
+        try {
+            uri.openUri(KOFI_URL)
+        } catch (_: IllegalArgumentException) {
+            // Nessun browser installato: non si apre niente.
         }
     }
 }
@@ -242,4 +265,6 @@ private fun LanguagePage() {
 private fun AboutPage() {
     GroupTitle("Sumika ${BuildConfig.VERSION_NAME}", stringResource(R.string.about_tagline))
     GroupTitle(stringResource(R.string.about_license), stringResource(R.string.about_license_body))
+    Spacer(Modifier.height(12.dp))
+    CheckUpdatesButton()
 }

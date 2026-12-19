@@ -16,8 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -27,30 +25,37 @@ import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import kotlinx.coroutines.delay
 
 /**
- * Simbolo provvisorio di Sumika ("rifugio"): un tetto sopra un libro aperto. Disegnato a tratto,
- * si tinge col colore del tema.
+ * Simbolo di Sumika ("rifugio"): un tetto pieno sopra un libro aperto pieno, con lo spazio della
+ * rilegatura al centro. Si tinge col colore del tema.
  */
 val SumikaMark: ImageVector by lazy {
     ImageVector.Builder("SumikaMark", 24.dp, 24.dp, 24f, 24f).apply {
-        val stroke = SolidColor(Color.White)
-        // Tetto.
-        path(stroke = stroke, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(3f, 10.5f)
-            lineTo(12f, 3.5f)
-            lineTo(21f, 10.5f)
-        }
-        // Libro aperto: due pagine che si incontrano al centro.
-        path(stroke = stroke, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(12f, 20f)
-            curveTo(10f, 18.6f, 7.6f, 18f, 5.5f, 18.2f)
-            lineTo(5.5f, 11.8f)
-            curveTo(7.6f, 11.6f, 10f, 12.2f, 12f, 13.6f)
-            curveTo(14f, 12.2f, 16.4f, 11.6f, 18.5f, 11.8f)
-            lineTo(18.5f, 18.2f)
-            curveTo(16.4f, 18f, 14f, 18.6f, 12f, 20f)
+        val fill = SolidColor(Color.White)
+        // Tetto: una "V" rovesciata spessa.
+        path(fill = fill) {
+            moveTo(12f, 2.6f)
+            lineTo(22.4f, 10.6f)
+            lineTo(20.6f, 12.3f)
+            lineTo(12f, 5.7f)
+            lineTo(3.4f, 12.3f)
+            lineTo(1.6f, 10.6f)
             close()
-            moveTo(12f, 13.6f)
-            lineTo(12f, 20f)
+        }
+        // Pagina sinistra.
+        path(fill = fill) {
+            moveTo(11.2f, 13.2f)
+            curveTo(9.3f, 12f, 7.2f, 11.5f, 5f, 11.6f)
+            lineTo(5f, 18.6f)
+            curveTo(7.2f, 18.5f, 9.3f, 19f, 11.2f, 20.3f)
+            close()
+        }
+        // Pagina destra.
+        path(fill = fill) {
+            moveTo(12.8f, 13.2f)
+            curveTo(14.7f, 12f, 16.8f, 11.5f, 19f, 11.6f)
+            lineTo(19f, 18.6f)
+            curveTo(16.8f, 18.5f, 14.7f, 19f, 12.8f, 20.3f)
+            close()
         }
     }.build()
 }

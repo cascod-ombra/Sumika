@@ -86,4 +86,32 @@
     <string name="about_tagline">Open source manga reader. No account, no servers, no ads.</string>
     <string name="about_license">Licence</string>
     <string name="about_license_body">Sumika is free software under the Apache License 2.0. Sources come from extensions you add yourself: Sumika does not host or provide any content.</string>
+
+    <string name="kofi_group">Support Sumika</string>
+    <string name="kofi_title">Support me on Ko-fi</string>
+    <string name="kofi_sub">Sumika is free and ad-free: a coffee helps it grow</string>
+
+    <string name="update_row_title">Install new version</string>
+    <string name="update_row_sub">Sumika %1$s is available</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_check_failed">Check failed: verify your connection.</string>
+    <string name="update_up_to_date">You already have the latest version.</string>
+    <string name="update_dialog_title">New version: Sumika %1$s</string>
+    <string name="update_dialog_current">You have %1$s.</string>
+    <string name="update_dialog_important">This is an important update.</string>
+    <string name="update_no_apk">This version cannot be installed from the app: its release page will open.</string>
+    <string name="update_downloading">Downloading the new version… %1$d%%</string>
+    <string name="update_confirm_android">Confirm the installation in the Android window. Library and settings are kept.</string>
+    <string name="update_need_permission">To install, Android must allow Sumika to install apps: the setting opens, turn it on and come back.</string>
+    <string name="update_open_page">Open page</string>
+    <string name="update_allow">Allow</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_install">Install</string>
+    <string name="update_cancel">Cancel</string>
+    <string name="update_later">Later</string>
+    <string name="update_cancelled">Installation cancelled.</string>
+    <string name="update_error_download">Download failed: %1$s</string>
+    <string name="update_error_install">Installation failed: %1$s</string>
+    <string name="update_error_code">error %1$d</string>
 </resources>

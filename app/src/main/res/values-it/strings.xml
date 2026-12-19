@@ -85,4 +85,32 @@
     <string name="about_tagline">Lettore di manga open source. Nessun account, nessun server, nessuna pubblicità.</string>
     <string name="about_license">Licenza</string>
     <string name="about_license_body">Sumika è software libero con licenza Apache 2.0. Le sorgenti arrivano dalle estensioni che aggiungi tu: Sumika non ospita né fornisce alcun contenuto.</string>
+
+    <string name="kofi_group">Supporta Sumika</string>
+    <string name="kofi_title">Sostienimi su Ko-fi</string>
+    <string name="kofi_sub">Sumika è gratis e senza pubblicità: un caffè aiuta a farlo crescere</string>
+
+    <string name="update_row_title">Installa nuova versione</string>
+    <string name="update_row_sub">Sumika %1$s è disponibile</string>
+    <string name="update_check">Verifica aggiornamenti</string>
+    <string name="update_checking">Controllo…</string>
+    <string name="update_check_failed">Controllo non riuscito: verifica la connessione.</string>
+    <string name="update_up_to_date">Hai già l\'ultima versione.</string>
+    <string name="update_dialog_title">Nuova versione: Sumika %1$s</string>
+    <string name="update_dialog_current">Ora hai la %1$s.</string>
+    <string name="update_dialog_important">È un aggiornamento importante.</string>
+    <string name="update_no_apk">Questa versione non si installa dall\'app: si apre la pagina della release.</string>
+    <string name="update_downloading">Scarico la nuova versione… %1$d%%</string>
+    <string name="update_confirm_android">Conferma l\'installazione nella finestra di Android. Libreria e impostazioni restano.</string>
+    <string name="update_need_permission">Per installare, Android deve permettere a Sumika di installare app: si apre l\'impostazione, attivala e torna qui.</string>
+    <string name="update_open_page">Apri la pagina</string>
+    <string name="update_allow">Consenti</string>
+    <string name="update_retry">Riprova</string>
+    <string name="update_install">Installa</string>
+    <string name="update_cancel">Annulla</string>
+    <string name="update_later">Più tardi</string>
+    <string name="update_cancelled">Installazione annullata.</string>
+    <string name="update_error_download">Download non riuscito: %1$s</string>
+    <string name="update_error_install">Installazione non riuscita: %1$s</string>
+    <string name="update_error_code">errore %1$d</string>
 </resources>

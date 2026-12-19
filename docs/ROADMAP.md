@@ -41,3 +41,15 @@ estensioni (oggi Kotlin 2.4 e OkHttp 5.4 in keiyoushi/extensions-source).
 5. Navigazione nel long strip come in una pagina web (12).
 6. Sottocategorie (12) e categorie di sorgenti (11).
 7. Modifica dei metadati (17).
+
+## Richieste del progetto (dicembre 2026)
+
+| Richiesta | Come | Fase |
+|---|---|---|
+| Aggiornamento dall'app | Legge le GitHub Releases pubbliche (tag `vX.YY-alpha`), verifica misura e SHA-256 dell'APK, installa con PackageInstaller. Fatto in fase 0 | 0 |
+| Ko-fi nelle Impostazioni | Riga in fondo all'hub, come in Hybris. Fatto in fase 0 | 0 |
+| Cronologia in Home | Fila orizzontale di copertine come gli "ascoltati di recente" di Hybris; un tasto apre l'elenco verticale completo | 3 (dati dal lettore della fase 1) |
+| Tempo di lettura | Per ogni serie e capitolo: tempo totale letto e ultima lettura ("letto 2 h 14 min · ieri"); il lettore misura solo il tempo con la pagina in primo piano | 1 (misura) e 3 (visualizzazione) |
+| Novità della libreria | Tasto in alto a destra in Libreria: controlla le serie seguite e mostra quali capitoli sono usciti e quando (data della sorgente, se c'è, e data in cui Sumika li ha trovati) | 3 |
+| Consigliati in Home | Senza server nostri, tutto sul telefono: (a) generi e tag delle serie lette, pesati con il tempo di lettura, confrontati con le liste "Popolari" e "Recenti" delle sorgenti installate; (b) se c'è un tracker collegato, le sue raccomandazioni pubbliche (per esempio AniList). Nessun dato lascia il telefono oltre alle normali richieste alle sorgenti | 3 (a), 4 (b) |
+| "Popolari" in Home | L'utente sceglie la sua estensione preferita (cambiabile in qualsiasi momento); la Home mostra file scorrevoli con le opere "Popolari" e "Recenti" di quella sorgente, come "Tendenze in Italia" in Hybris. Usa le funzioni che ogni estensione già offre (`getPopularManga`, `getLatestUpdates` se `supportsLatest`). "Popolare" è l'ordine deciso dal sito, non un conteggio nostro. Senza estensioni la Home invita ad aggiungerne una | 2 |
