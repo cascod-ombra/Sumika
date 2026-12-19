@@ -88,34 +88,9 @@ fun HomeScreen() {
     }
 }
 
-/** Esplora: ricerca in tutte le sorgenti e l'elenco delle sorgenti installate. */
-@Composable
-fun ExploreScreen(onOpenExtensions: () -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
-        item { ScreenHeader(stringResource(R.string.tab_explore)) }
-        item { SearchPill(stringResource(R.string.explore_search_hint)) }
-        item { SectionTitle(stringResource(R.string.explore_sources)) }
-        item {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                EmptyState(
-                    title = stringResource(R.string.explore_empty_title),
-                    body = stringResource(R.string.explore_empty_body),
-                    icon = Icons.Outlined.Extension,
-                )
-                Button(
-                    onClick = onOpenExtensions,
-                    colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
-                ) {
-                    Text(stringResource(R.string.explore_open_extensions), fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
 /** Campo di ricerca bianco come in Hybris (angoli 8 dp, icona piena scura, testo grigio). */
 @Composable
-private fun SearchPill(hint: String) {
+internal fun SearchPill(hint: String) {
     Row(
         Modifier
             .fillMaxWidth()

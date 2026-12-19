@@ -59,6 +59,7 @@ import io.github.cascodombra.sumika.designsystem.components.sumikaGlass
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.ui.settings.SettingsPage
 import io.github.cascodombra.sumika.ui.settings.SettingsScreen
+import io.github.cascodombra.sumika.ui.explore.ExploreScreen
 
 /** Schede in basso: icona a contorno, piena quando la scheda è aperta. */
 enum class Tab(val label: Int, val icon: ImageVector, val selectedIcon: ImageVector) {

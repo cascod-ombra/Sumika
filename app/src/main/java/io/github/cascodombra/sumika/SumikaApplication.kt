@@ -1,6 +1,8 @@
 package io.github.cascodombra.sumika
 
 import android.app.Application
+import io.github.cascodombra.sumika.extension.ExtensionManager
+import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import io.github.cascodombra.sumika.update.AppUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8,7 +10,11 @@ import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-/** Oggetti che vivono quanto il processo: client HTTP comune e aggiornamento dall'app. */
+/** User-Agent da browser mobile: molti siti rifiutano client che si dichiarano come app. */
+private const val DEFAULT_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+/** Oggetti che vivono quanto il processo: client HTTP, aggiornamento dall'app ed estensioni. */
 class SumikaApplication : Application() {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -22,8 +28,13 @@ class SumikaApplication : Application() {
 
     val updater: AppUpdater by lazy { AppUpdater(this, http, appScope) }
 
+    val extensions: ExtensionManager by lazy { ExtensionManager(this, appScope) }
+
     override fun onCreate() {
         super.onCreate()
+        // Prima di caricare le estensioni: gli oggetti che chiederanno a Injekt.
+        SourceRuntime.init(this, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) { DEFAULT_USER_AGENT }
         updater.start()
+        extensions.start()
     }
 }

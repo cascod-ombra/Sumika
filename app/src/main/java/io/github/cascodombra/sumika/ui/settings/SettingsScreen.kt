@@ -87,7 +87,7 @@ enum class SettingsPage(
     TRACKING(R.string.settings_tracking, R.string.settings_tracking_sub, Icons.Outlined.Sync, R.string.settings_group_library, 4),
     BACKUP(R.string.settings_backup, R.string.settings_backup_sub, Icons.Outlined.Backup, R.string.settings_group_library, 4),
     STORAGE(R.string.settings_storage, R.string.settings_storage_sub, Icons.Outlined.Storage, R.string.settings_group_library, 3),
-    EXTENSIONS(R.string.settings_extensions, R.string.settings_extensions_sub, Icons.Outlined.Extension, R.string.settings_group_sources, 2),
+    EXTENSIONS(R.string.settings_extensions, R.string.settings_extensions_sub, Icons.Outlined.Extension, R.string.settings_group_sources, 0),
     APPEARANCE(R.string.settings_appearance, R.string.settings_appearance_sub, Icons.Outlined.Palette, R.string.settings_group_personalize, 0),
     LANGUAGE(R.string.settings_language, R.string.settings_language_sub, Icons.Outlined.Language, R.string.settings_group_personalize, 0),
     SECURITY(R.string.settings_security, R.string.settings_security_sub, Icons.Outlined.Security, R.string.settings_group_security, 3),
@@ -117,6 +117,12 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
             }
             item(key = "kofi") { KofiRow() }
         }
+        return
+    }
+
+    // Le Estensioni hanno elenchi lunghi (migliaia di voci): pagina con la sua lista.
+    if (page == SettingsPage.EXTENSIONS) {
+        ExtensionsPage(onBack = { onPage(null) })
         return
     }
 

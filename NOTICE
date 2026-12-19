@@ -1,0 +1,10 @@
+Sumika
+Copyright 2026 cascod-ombra
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The extension contract in source-api/src/main/kotlin/eu/kanade/tachiyomi (source model,
+HttpSource, ParsedHttpSource, Jsoup helpers, request and rate-limit helpers) comes from
+Mihon (https://github.com/mihonapp/mihon, commit e432937), Apache License 2.0,
+Copyright the Mihon and Tachiyomi open source projects. It is kept identical on purpose:
+Tachiyomi/Mihon extensions only load if these classes match exactly.
