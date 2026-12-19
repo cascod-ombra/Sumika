@@ -1,0 +1,159 @@
+package io.github.cascodombra.sumika.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.designsystem.components.LaunchSplash
+import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
+import io.github.cascodombra.sumika.designsystem.components.sumikaGlass
+import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.ui.settings.SettingsPage
+import io.github.cascodombra.sumika.ui.settings.SettingsScreen
+
+/** Schede in basso: icona a contorno, piena quando la scheda è aperta. */
+enum class Tab(val label: Int, val icon: ImageVector, val selectedIcon: ImageVector) {
+    HOME(R.string.tab_home, Icons.Outlined.Home, Icons.Filled.Home),
+    EXPLORE(R.string.tab_explore, Icons.Outlined.Explore, Icons.Filled.Explore),
+    LIBRARY(R.string.tab_library, Icons.Outlined.CollectionsBookmark, Icons.Filled.CollectionsBookmark),
+    SETTINGS(R.string.tab_settings, Icons.Outlined.Settings, Icons.Filled.Settings),
+}
+
+/** Altezza della barra delle schede e margine dal fondo. */
+private val TabBarHeight = 60.dp
+private val TabBarMargin = 12.dp
+
+@Composable
+fun SumikaApp(showSplash: Boolean) {
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var splash by rememberSaveable { mutableStateOf(showSplash) }
+    val hazeState = rememberHazeState()
+
+    // Indietro da una scheda qualsiasi torna alla Home prima di chiudere l'app.
+    BackHandler(enabled = tab != Tab.HOME && settingsPage == null) { tab = Tab.HOME }
+
+    Box(Modifier.fillMaxSize().background(SumikaColors.background)) {
+        CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .hazeSource(hazeState)
+                    .background(SumikaColors.background)
+                    .statusBarsPadding(),
+            ) {
+                when (tab) {
+                    Tab.HOME -> HomeScreen()
+                    Tab.EXPLORE -> ExploreScreen(onOpenExtensions = {
+                        settingsPage = SettingsPage.EXTENSIONS
+                        tab = Tab.SETTINGS
+                    })
+                    Tab.LIBRARY -> LibraryScreen()
+                    Tab.SETTINGS -> SettingsScreen(page = settingsPage, onPage = { settingsPage = it })
+                }
+            }
+        }
+        GlassTabBar(
+            selected = tab,
+            onSelect = { t ->
+                // Un secondo tocco su Impostazioni torna all'elenco delle categorie.
+                if (t == Tab.SETTINGS && tab == Tab.SETTINGS) settingsPage = null
+                tab = t
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 16.dp, vertical = TabBarMargin)
+                .sumikaGlass(hazeState),
+        )
+        if (splash) LaunchSplash(onDone = { splash = false })
+    }
+}
+
+@Composable
+private fun GlassTabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().height(TabBarHeight).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tab.entries.forEach { t ->
+            val isSelected = t == selected
+            val color by animateColorAsState(if (isSelected) SumikaColors.accent else Color.White, label = "tabColor")
+            // Pillola più scura dietro la scheda aperta.
+            val pill by animateColorAsState(if (isSelected) Color.Black.copy(alpha = 0.38f) else Color.Transparent, label = "tabPill")
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            val scale by animateFloatAsState(if (pressed) 0.88f else 1f, label = "tabPress")
+            val label = stringResource(t.label)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                    .background(pill, RoundedCornerShape(50))
+                    .clickable(interactionSource = interaction, indication = null) { onSelect(t) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(if (isSelected) t.selectedIcon else t.icon, contentDescription = label, tint = color, modifier = Modifier.size(25.dp))
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    label,
+                    color = color,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,245 @@
+package io.github.cascodombra.sumika.ui.settings
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.cascodombra.sumika.AppPrefs
+import io.github.cascodombra.sumika.BuildConfig
+import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.designsystem.components.EmptyState
+import io.github.cascodombra.sumika.designsystem.components.GroupTitle
+import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
+import io.github.cascodombra.sumika.designsystem.components.NavigationRow
+import io.github.cascodombra.sumika.designsystem.components.PageHeader
+import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
+import io.github.cascodombra.sumika.designsystem.components.SoftCard
+import io.github.cascodombra.sumika.designsystem.components.SumikaLogo
+import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.designsystem.theme.ThemeChoice
+import io.github.cascodombra.sumika.designsystem.theme.ThemeState
+
+/**
+ * Pagine delle impostazioni: l'elenco mostra le categorie raggruppate, ognuna apre la sua pagina.
+ * [phase] = fase del piano in cui la pagina diventa vera (0 = già pronta).
+ */
+enum class SettingsPage(
+    val title: Int,
+    val subtitle: Int,
+    val icon: ImageVector,
+    val group: Int,
+    val phase: Int,
+) {
+    READER(R.string.settings_reader, R.string.settings_reader_sub, Icons.Outlined.AutoStories, R.string.settings_group_reading, 1),
+    DOWNLOADS(R.string.settings_downloads, R.string.settings_downloads_sub, Icons.Outlined.Download, R.string.settings_group_reading, 3),
+    LIBRARY(R.string.settings_library, R.string.settings_library_sub, Icons.Outlined.CollectionsBookmark, R.string.settings_group_library, 3),
+    TRACKING(R.string.settings_tracking, R.string.settings_tracking_sub, Icons.Outlined.Sync, R.string.settings_group_library, 4),
+    BACKUP(R.string.settings_backup, R.string.settings_backup_sub, Icons.Outlined.Backup, R.string.settings_group_library, 4),
+    STORAGE(R.string.settings_storage, R.string.settings_storage_sub, Icons.Outlined.Storage, R.string.settings_group_library, 3),
+    EXTENSIONS(R.string.settings_extensions, R.string.settings_extensions_sub, Icons.Outlined.Extension, R.string.settings_group_sources, 2),
+    APPEARANCE(R.string.settings_appearance, R.string.settings_appearance_sub, Icons.Outlined.Palette, R.string.settings_group_personalize, 0),
+    LANGUAGE(R.string.settings_language, R.string.settings_language_sub, Icons.Outlined.Language, R.string.settings_group_personalize, 0),
+    SECURITY(R.string.settings_security, R.string.settings_security_sub, Icons.Outlined.Security, R.string.settings_group_security, 3),
+    ABOUT(R.string.settings_about, R.string.settings_about_sub, Icons.Outlined.Info, R.string.settings_group_app, 0),
+}
+
+@Composable
+fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
+    // Indietro da una pagina torna all'elenco, non alla Home.
+    BackHandler(enabled = page != null) { onPage(null) }
+    val bottom = LocalBarInset.current + 24.dp
+
+    if (page == null) {
+        LazyColumn(contentPadding = PaddingValues(bottom = bottom)) {
+            item { ScreenHeader(stringResource(R.string.tab_settings)) }
+            item { AppCard() }
+            SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
+                item(key = "g-$group") {
+                    GroupTitle(stringResource(group), modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                pages.forEach { p ->
+                    item(key = p.name) {
+                        NavigationRow(p.icon, stringResource(p.title), stringResource(p.subtitle)) { onPage(p) }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottom)) {
+        item {
+            PageHeader(stringResource(page.title), stringResource(R.string.back)) { onPage(null) }
+            Spacer(Modifier.height(8.dp))
+            when (page) {
+                SettingsPage.APPEARANCE -> AppearancePage()
+                SettingsPage.LANGUAGE -> LanguagePage()
+                SettingsPage.ABOUT -> AboutPage()
+                else -> EmptyState(
+                    title = stringResource(R.string.settings_coming_title),
+                    body = stringResource(R.string.settings_coming_body, page.phase),
+                    icon = page.icon,
+                )
+            }
+        }
+    }
+}
+
+/** Scheda in cima alle impostazioni: logo, nome, versione e tema in uso. */
+@Composable
+private fun AppCard() {
+    SoftCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Box(
+            Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) { SumikaLogo(32.dp) }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Sumika", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(R.string.settings_version, BuildConfig.VERSION_NAME, stringResource(themeLabel(ThemeState.choice))),
+                color = SumikaColors.textSecondary,
+                fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+fun themeLabel(choice: ThemeChoice): Int = when (choice) {
+    ThemeChoice.ADAPTIVE -> R.string.theme_adaptive
+    ThemeChoice.GREEN -> R.string.theme_green
+    ThemeChoice.EMERALD -> R.string.theme_emerald
+    ThemeChoice.INDIGO -> R.string.theme_indigo
+    ThemeChoice.CYAN -> R.string.theme_cyan
+    ThemeChoice.AMBER -> R.string.theme_amber
+    ThemeChoice.CORAL -> R.string.theme_coral
+    ThemeChoice.LAVENDER -> R.string.theme_lavender
+    ThemeChoice.CRIMSON -> R.string.theme_crimson
+}
+
+/** Aspetto: il colore dell'app da cerchi pieni, con la spunta su quello scelto. Vale subito. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearancePage() {
+    val context = LocalContext.current
+    GroupTitle(stringResource(R.string.appearance_theme), stringResource(R.string.appearance_theme_hint))
+    Spacer(Modifier.height(12.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        maxItemsInEachRow = 3,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ThemeChoice.entries.forEach { choice ->
+            val selected = ThemeState.choice == choice
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        ThemeState.choice = choice
+                        AppPrefs.setTheme(context, choice)
+                    }
+                    .padding(vertical = 8.dp),
+            ) {
+                val fill = if (choice == ThemeChoice.ADAPTIVE) {
+                    // Adattivo: un cerchio con più colori, perché cambia con la copertina.
+                    Brush.sweepGradient(listOf(Color(0xFFEE2A4A), Color(0xFFF59E0B), Color(0xFF10B981), Color(0xFF06B6D4), Color(0xFF6366F1), Color(0xFFEE2A4A)))
+                } else {
+                    Brush.linearGradient(listOf(choice.base, choice.base))
+                }
+                Box(
+                    Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(fill)
+                        .border(if (selected) 2.dp else 0.dp, if (selected) Color.White else Color.Transparent, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) Icon(Icons.Outlined.Check, contentDescription = null, tint = if (choice == ThemeChoice.ADAPTIVE) Color.White else choice.onBase)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    stringResource(themeLabel(choice)),
+                    color = if (selected) Color.White else SumikaColors.textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+/** Lingua: su Android 13+ si sceglie per app nelle impostazioni di sistema. */
+@Composable
+private fun LanguagePage() {
+    val context = LocalContext.current
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Text(stringResource(R.string.language_hint), color = SumikaColors.textSecondary, fontSize = 14.sp)
+        Spacer(Modifier.height(14.dp))
+        OutlinedButton(onClick = {
+            val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            try {
+                context.startActivity(intent)
+            } catch (_: android.content.ActivityNotFoundException) {
+                // Alcune ROM non hanno la pagina della lingua per app: non si apre niente.
+            }
+        }) { Text(stringResource(R.string.language_open), color = Color.White) }
+    } else {
+        Text(stringResource(R.string.language_unsupported), color = SumikaColors.textSecondary, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun AboutPage() {
+    GroupTitle("Sumika ${BuildConfig.VERSION_NAME}", stringResource(R.string.about_tagline))
+    GroupTitle(stringResource(R.string.about_license), stringResource(R.string.about_license_body))
+}
