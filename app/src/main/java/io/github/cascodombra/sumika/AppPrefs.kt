@@ -54,6 +54,9 @@ object AppPrefs {
     fun setSkipCompleted(context: Context, on: Boolean) = prefs(context).edit().putBoolean("update_skip_completed", on).apply()
 
     /** Source whose Popular list is shown in Home ("favourite source"). */
+    fun favoriteAnimeSource(context: Context): Long = prefs(context).getLong("favorite_anime_source", 0L)
+    fun setFavoriteAnimeSource(context: Context, id: Long) = prefs(context).edit().putLong("favorite_anime_source", id).apply()
+
     fun favoriteSource(context: Context): Long = prefs(context).getLong("favorite_source", 0L)
     fun setFavoriteSource(context: Context, id: Long) = prefs(context).edit().putLong("favorite_source", id).apply()
 

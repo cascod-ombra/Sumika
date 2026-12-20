@@ -8,3 +8,12 @@ HttpSource, ParsedHttpSource, Jsoup helpers, request and rate-limit helpers) com
 Mihon (https://github.com/mihonapp/mihon, commit e432937), Apache License 2.0,
 Copyright the Mihon and Tachiyomi open source projects. It is kept identical on purpose:
 Tachiyomi/Mihon extensions only load if these classes match exactly.
+
+The anime extension contract in source-api/src/main/kotlin/eu/kanade/tachiyomi/animesource
+comes from Aniyomi (https://github.com/aniyomiorg/aniyomi, commit 97414446b8), Apache License
+2.0, Copyright the Aniyomi open source project. Only imports were changed, to point at
+Sumika's own helpers; signatures are kept identical so Aniyomi extensions keep loading.
+
+The player uses AndroidX Media3 (ExoPlayer), Apache License 2.0. Anime extensions that start
+a local server use NanoHTTPD (BSD 3-Clause License, Copyright 2012-2013 by Paul S. Hawke,
+2001,2005-2013 by Jarno Elonen, 2010 by Konstantinos Togias).

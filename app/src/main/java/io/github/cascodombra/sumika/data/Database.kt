@@ -330,20 +330,41 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+/** Version 2 -> 3: anime and episodes. Manga tables are not touched. */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_2_3_SQL.forEach(db::execSQL)
+    }
+}
+
+internal val MIGRATION_2_3_SQL = listOf<String>(
+    "CREATE TABLE IF NOT EXISTS `anime` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `source` INTEGER NOT NULL, `url` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT, `artist` TEXT, `description` TEXT, `genres` TEXT, `status` INTEGER NOT NULL, `thumbnail_url` TEXT, `background_url` TEXT, `initialized` INTEGER NOT NULL, `favorite` INTEGER NOT NULL, `date_added` INTEGER NOT NULL, `cover_color` INTEGER, `cover_color_done` INTEGER NOT NULL, `last_refresh` INTEGER NOT NULL, `watch_millis` INTEGER NOT NULL, `last_watched_at` INTEGER NOT NULL, `anilist_id` INTEGER, `mal_id` INTEGER, `anilist_score` INTEGER, `mal_score` REAL, `scores_at` INTEGER NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_anime_source_url` ON `anime` (`source`, `url`)",
+    "CREATE INDEX IF NOT EXISTS `index_anime_favorite` ON `anime` (`favorite`)",
+    "CREATE TABLE IF NOT EXISTS `episode` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `anime_id` INTEGER NOT NULL, `url` TEXT NOT NULL, `name` TEXT NOT NULL, `number` REAL NOT NULL, `scanlator` TEXT, `summary` TEXT, `filler` INTEGER NOT NULL, `date_upload` INTEGER NOT NULL, `source_order` INTEGER NOT NULL, `date_fetch` INTEGER NOT NULL, `seen` INTEGER NOT NULL, `bookmark` INTEGER NOT NULL, `position_ms` INTEGER NOT NULL, `duration_ms` INTEGER NOT NULL, `last_watched_at` INTEGER NOT NULL, `watch_millis` INTEGER NOT NULL, FOREIGN KEY(`anime_id`) REFERENCES `anime`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_episode_anime_id_url` ON `episode` (`anime_id`, `url`)",
+    "CREATE INDEX IF NOT EXISTS `index_episode_last_watched_at` ON `episode` (`last_watched_at`)",
+)
+
 @Database(
-    entities = [MangaEntity::class, ChapterEntity::class, CategoryEntity::class, MangaCategory::class],
-    version = 2,
+    entities = [
+        MangaEntity::class, ChapterEntity::class, CategoryEntity::class, MangaCategory::class,
+        AnimeEntity::class, EpisodeEntity::class,
+    ],
+    version = 3,
     exportSchema = true,
 )
 abstract class SumikaDatabase : RoomDatabase() {
     abstract fun manga(): MangaDao
     abstract fun chapters(): ChapterDao
     abstract fun categories(): CategoryDao
+    abstract fun anime(): AnimeDao
+    abstract fun episodes(): EpisodeDao
 
     companion object {
         fun build(context: Context): SumikaDatabase =
             Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

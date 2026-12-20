@@ -69,7 +69,6 @@ import io.github.cascodombra.sumika.designsystem.components.PageHeader
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.extension.Extension
-import io.github.cascodombra.sumika.extension.ExtensionLoader
 import io.github.cascodombra.sumika.extension.ExtensionManager
 import io.github.cascodombra.sumika.extension.Problem
 import io.github.cascodombra.sumika.extension.repo.Available
@@ -85,7 +84,12 @@ import java.util.Locale
  */
 @Composable
 internal fun ExtensionsPage(onBack: () -> Unit) {
-    val manager = (LocalContext.current.applicationContext as SumikaApplication).extensions
+    val context = LocalContext.current
+    val app = context.applicationContext as SumikaApplication
+    // The page follows the mode chosen in Home: manga extensions, or anime ones (Aniyomi format).
+    val mode by remember { io.github.cascodombra.sumika.mode.ModeStore.flow(context) }.collectAsStateWithLifecycle(null)
+    val anime = mode == io.github.cascodombra.sumika.ContentMode.ANIME
+    val manager = remember(anime) { if (anime) app.animeEngine().extensions else app.extensions }
     val installed by manager.extensions.collectAsStateWithLifecycle()
     val stores by manager.stores.collectAsStateWithLifecycle()
     val available by manager.available.collectAsStateWithLifecycle()
@@ -154,8 +158,9 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
     }
 
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalBarInset.current + 24.dp)) {
-        item { PageHeader(stringResource(R.string.settings_extensions), stringResource(R.string.back), onBack) }
+        item { PageHeader(stringResource(if (anime) R.string.anime_extensions_title else R.string.settings_extensions), stringResource(R.string.back), onBack) }
         item {
+            if (anime) Text(stringResource(R.string.anime_extensions_hint), color = SumikaColors.accent, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
             Text(stringResource(R.string.ext_intro_body), color = SumikaColors.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
             message?.let { Text(it, color = SumikaColors.accent, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         }
@@ -190,7 +195,7 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
                     ext = ext,
                     iconUrl = available.firstOrNull { it.pkg == ext.info.pkg }?.iconUrl,
                     detail = when (ext) {
-                        is Extension.Loaded -> pluralStringResource(R.plurals.ext_loaded, ext.sources.size, ext.info.versionName, ext.sources.size)
+                        is Extension.Loaded -> (ext.sources.size + ext.animeSources.size).let { n -> pluralStringResource(R.plurals.ext_loaded, n, ext.info.versionName, n) }
                         is Extension.Failed -> texts(ext.problem)
                     },
                     updateLabel = update?.let { stringResource(R.string.ext_update_to, it.versionName) },
@@ -221,7 +226,7 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
                 }
             }
             items(shown, key = { "a-" + it.store.indexUrl + it.pkg }) { item ->
-                AvailableRow(item, busy = working[item.pkg] == true) { run(item.pkg) { manager.installAvailable(item) } }
+                AvailableRow(item, manager.supportedLibs, busy = working[item.pkg] == true) { run(item.pkg) { manager.installAvailable(item) } }
             }
         }
     }
@@ -347,8 +352,8 @@ private fun InstalledRow(
 }
 
 @Composable
-private fun AvailableRow(item: Available, busy: Boolean, onInstall: () -> Unit) {
-    val supported = item.lib != null && item.lib in ExtensionLoader.SUPPORTED_LIBS
+private fun AvailableRow(item: Available, supportedLibs: List<Double>, busy: Boolean, onInstall: () -> Unit) {
+    val supported = item.lib != null && item.lib in supportedLibs
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         ExtIcon(item.iconUrl)
         Spacer(Modifier.width(14.dp))
@@ -479,7 +484,7 @@ private fun problemTexts(): (Problem) -> String {
     return { p ->
         when (p) {
             Problem.NotAnExtension -> notExt
-            is Problem.UnsupportedLib -> lib.format(p.lib?.toString() ?: "?")
+            is Problem.UnsupportedLib -> lib.format(p.lib?.libLabel() ?: "?", p.supported.joinToString(", ") { it.libLabel() })
             Problem.Unsigned -> unsigned
             Problem.Untrusted -> untrusted
             Problem.Downgrade -> downgrade
@@ -489,3 +494,6 @@ private fun problemTexts(): (Problem) -> String {
         }
     }
 }
+
+/** 1.6 stays 1.6, 14.0 becomes 14 (anime extensions count libs in whole numbers). */
+private fun Double.libLabel(): String = if (this % 1.0 == 0.0) toLong().toString() else toString()

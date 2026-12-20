@@ -25,9 +25,15 @@ import java.io.File
  * estensioni si installano senza altre domande. Un APK installato da file con una chiave sconosciuta
  * chiede conferma mostrando l'impronta. Una chiave approvata vale per tutte le estensioni firmate con essa.
  */
-class ExtensionManager(private val context: Context, private val scope: CoroutineScope) {
+class ExtensionManager(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    val kind: ExtensionKind = ExtensionKind.MANGA,
+) {
+    private val loader = ExtensionLoader(kind)
+    val supportedLibs: List<Double> get() = kind.supportedLibs
 
-    private val prefs = context.getSharedPreferences("sumika_extensions", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(kind.prefsName, Context.MODE_PRIVATE)
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
     private val client = StoreClient { SourceRuntime.network.client }
@@ -56,6 +62,11 @@ class ExtensionManager(private val context: Context, private val scope: Coroutin
 
     fun source(id: Long): Source? = sources.firstOrNull { it.id == id }
 
+    val animeSources: List<eu.kanade.tachiyomi.animesource.AnimeSource>
+        get() = _extensions.value.filterIsInstance<Extension.Loaded>().flatMap { it.animeSources }
+
+    fun animeSource(id: Long) = animeSources.firstOrNull { it.id == id }
+
     private fun trustedKeys(): Set<String> = prefs.getStringSet(KEY_TRUSTED, emptySet()).orEmpty()
 
     private fun isTrusted(signatures: List<String>): Boolean {
@@ -73,9 +84,21 @@ class ExtensionManager(private val context: Context, private val scope: Coroutin
 
     suspend fun reload() = mutex.withLock {
         _loading.value = true
-        _extensions.value = withContext(Dispatchers.IO) { ExtensionLoader.loadAll(context, ::isTrusted) }
-        _loading.value = false
+        try {
+            _extensions.value = withContext(Dispatchers.IO) { loader.loadAll(context, ::isTrusted) }
+        } finally {
+            _loading.value = false
+            firstLoad.complete(Unit)
+        }
     }
+
+    private val firstLoad = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    /**
+     * Waits until installed extensions have been loaded once. A background check can start in a
+     * cold process right after [start]: without this every series would look like a missing source.
+     */
+    suspend fun awaitLoaded() = firstLoad.await()
 
     // ---- Repository ----
 
@@ -169,9 +192,9 @@ class ExtensionManager(private val context: Context, private val scope: Coroutin
     }
 
     suspend fun prepareFile(apk: File): Prepared = withContext(Dispatchers.IO) {
-        val pkg = ExtensionLoader.readArchive(context, apk) ?: return@withContext Prepared.Rejected(Problem.Malformed)
-        ExtensionLoader.check(context, pkg)?.let { return@withContext Prepared.Rejected(it) }
-        val info = ExtensionLoader.describe(pkg)
+        val pkg = loader.readArchive(context, apk) ?: return@withContext Prepared.Rejected(Problem.Malformed)
+        loader.check(context, pkg)?.let { return@withContext Prepared.Rejected(it) }
+        val info = loader.describe(pkg)
         Prepared.Ready(apk, info, needsTrust = !isTrusted(info.signatures))
     }
 
@@ -179,9 +202,9 @@ class ExtensionManager(private val context: Context, private val scope: Coroutin
     suspend fun install(ready: Prepared.Ready, trustKey: Boolean) {
         withContext(Dispatchers.IO) {
             if (trustKey) trust(ready.info.signatures.last())
-            val pkg = ExtensionLoader.readArchive(context, ready.apk) ?: throw InstallException(Problem.Malformed)
-            ExtensionLoader.check(context, pkg)?.let { throw InstallException(it) }
-            ExtensionLoader.store(context, ready.apk, pkg)
+            val pkg = loader.readArchive(context, ready.apk) ?: throw InstallException(Problem.Malformed)
+            loader.check(context, pkg)?.let { throw InstallException(it) }
+            loader.store(context, ready.apk, pkg)
             ready.apk.delete()
         }
         reload()
@@ -192,7 +215,7 @@ class ExtensionManager(private val context: Context, private val scope: Coroutin
     }
 
     suspend fun uninstall(pkg: String) {
-        withContext(Dispatchers.IO) { ExtensionLoader.remove(context, pkg) }
+        withContext(Dispatchers.IO) { loader.remove(context, pkg) }
         reload()
     }
 

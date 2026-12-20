@@ -121,8 +121,8 @@
     <string name="ext_trust_title">Trust %1$s?</string>
     <string name="ext_trust_body">An extension runs code inside Sumika and talks to its site. Trust this signing key only if you know where the file comes from. Extensions with the same key will install without asking.</string>
     <string name="ext_trust_yes">Trust and install</string>
-    <string name="ext_err_not_extension">This file is not a Tachiyomi/Mihon extension.</string>
-    <string name="ext_err_lib">Unsupported extension version (lib %1$s). Sumika supports lib 1.6.</string>
+    <string name="ext_err_not_extension">This file is not an extension for this mode (manga: Tachiyomi/Mihon, anime: Aniyomi). Switch mode in Home if needed.</string>
+    <string name="ext_err_lib">Unsupported extension version (lib %1$s). Sumika supports lib %2$s here. Manga and anime extensions are managed separately: switch mode in Home.</string>
     <string name="ext_err_unsigned">The extension is not signed.</string>
     <string name="ext_err_untrusted">Signing key not trusted: reinstall it from file to approve it.</string>
     <string name="ext_err_downgrade">A newer version of this extension is already installed.</string>
@@ -370,6 +370,7 @@
     <string name="settings_delete_after_read">Delete after reading</string>
     <string name="settings_delete_after_read_hint">A downloaded chapter is deleted once you finish it.</string>
     <string name="settings_cache_covers">Cover cache</string>
+    <string name="settings_cache_video">Video cache (anime)</string>
     <string name="settings_cache_pages">Page cache</string>
     <string name="settings_downloads_size">Downloaded chapters</string>
     <string name="settings_clear">Clear</string>
@@ -380,4 +381,65 @@
     <string name="settings_incognito_hint">Reading saves no history, progress or read time.</string>
     <string name="settings_secure_screen">Hide from screenshots</string>
     <string name="settings_secure_screen_hint">Blocks screenshots and hides Sumika in the recent apps.</string>
+    <string name="anime_explore_empty_body">Sumika ships without sources. In Anime mode, add an anime extension repository you trust in Settings › Extensions.</string>
+    <!-- Anime mode -->
+    <string name="anime_continue_watching">Continue watching</string>
+    <string name="anime_recent">Recently watched</string>
+    <string name="anime_new_episodes">New episodes</string>
+    <string name="anime_watch_time">Watched for %1$s · last %2$s</string>
+    <string name="anime_home_empty_title">Nothing to watch yet</string>
+    <string name="anime_home_empty_body">Add an anime extension repository in Settings › Extensions (in Anime mode), then add series from Explore.</string>
+    <string name="anime_favorite_hint_body">Open an anime source in Explore and tap the star: its most watched series will show up here.</string>
+    <string name="anime_library_empty_body">Anime you add from Explore will show up here.</string>
+    <string name="anime_filter_unwatched">Unwatched</string>
+    <string name="anime_sort_last_watched">Last watched</string>
+    <string name="anime_sort_unwatched">Unwatched episodes</string>
+    <string name="anime_sort_latest">Latest episode</string>
+    <string name="anime_check_updates">Check for new episodes</string>
+    <string name="anime_updates_sub">New episodes of the anime you follow</string>
+    <string name="anime_history_sub">Episodes you watched recently</string>
+    <string name="anime_updates_empty_title">No new episodes</string>
+    <string name="anime_history_empty_title">Nothing watched yet</string>
+    <string name="anime_history_empty_body">Episodes you watch will show up here, with how long you watched them.</string>
+    <string name="anime_no_episodes_title">No episodes</string>
+    <string name="anime_no_episodes_body">This source has no episodes for this anime.</string>
+    <string name="anime_watch">Watch</string>
+    <string name="anime_continue">Continue: %1$s</string>
+    <string name="anime_start">Start: %1$s</string>
+    <string name="anime_seen">Watched</string>
+    <string name="anime_mark_seen">Mark as watched</string>
+    <string name="anime_mark_unseen">Mark as not watched</string>
+    <string name="anime_filler">Filler</string>
+    <string name="anime_position">%1$s of %2$s</string>
+    <string name="anime_watch_stats">Watched for %1$s · last watched %2$s</string>
+    <plurals name="anime_updates_result">
+        <item quantity="one">%1$d new episode found %2$s</item>
+        <item quantity="other">%1$d new episodes found %2$s</item>
+    </plurals>
+    <plurals name="anime_episodes">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
+    <string name="anime_extensions_title">Anime extensions</string>
+    <string name="anime_extensions_hint">Anime mode is on: this page manages anime extensions (Aniyomi format). Switch to Manga in Home to manage manga extensions.</string>
+    <!-- Player -->
+    <string name="player_loading_videos">Looking for video sources…</string>
+    <string name="player_no_videos">This episode has no playable video.</string>
+    <string name="player_error">Playback error: %1$s</string>
+    <string name="player_quality">Quality</string>
+    <string name="player_resolution">Resolution</string>
+    <string name="player_auto">Auto</string>
+    <string name="player_subtitles">Subtitles</string>
+    <string name="player_audio">Audio</string>
+    <string name="player_off">Off</string>
+    <string name="player_default">Default</string>
+    <string name="player_pip">Picture in picture</string>
+    <string name="player_next">Next episode</string>
+    <string name="player_previous">Previous episode</string>
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_rewind">Back 10 seconds</string>
+    <string name="player_forward">Forward 10 seconds</string>
+    <string name="player_speed">Speed</string>
+    <string name="player_resize">Fit or fill</string>
 </resources>

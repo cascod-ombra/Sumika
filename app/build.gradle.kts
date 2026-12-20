@@ -82,6 +82,12 @@ dependencies {
     implementation(libs.telephoto.coil3)
     implementation(libs.androidx.work)
     implementation(libs.androidx.datastore)
+    // Anime player. Only touched once the anime engine starts (see anime/AnimeEngine.kt).
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.hls)
+    implementation(libs.media3.dash)
+    implementation(libs.media3.okhttp)
+    implementation(libs.media3.ui.compose)
     implementation(libs.androidx.palette)
     implementation(libs.androidx.core)
     implementation(libs.androidx.core.splashscreen)

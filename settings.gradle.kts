@@ -22,3 +22,4 @@ rootProject.name = "Sumika"
 include(":app")
 include(":core:designsystem")
 include(":source-api")
+include(":samples:anime-test-extension")

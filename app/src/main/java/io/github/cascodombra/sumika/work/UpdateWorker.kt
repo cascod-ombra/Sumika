@@ -37,11 +37,24 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         var newItems = 0
         val titles = LinkedHashSet<String>()
         if (ContentMode.MANGA in modes) {
+            app.extensions.awaitLoaded()
             val result = app.libraryUpdater.run(skipCompleted = AppPrefs.skipCompleted(applicationContext))
             newItems += result.found.size
             result.found.mapTo(titles) { it.mangaTitle }
         }
-        // ANIME_UPDATES
+        if (ContentMode.ANIME in modes) {
+            // The anime engine sleeps in manga mode: woken only for this check, then put back to sleep.
+            val wasRunning = app.animeEngineRunning
+            val engine = app.animeEngine()
+            try {
+                engine.extensions.awaitLoaded()
+                val result = engine.updater.run(skipCompleted = AppPrefs.skipCompleted(applicationContext))
+                newItems += result.found.size
+                result.found.mapTo(titles) { it.animeTitle }
+            } finally {
+                if (!wasRunning && ModeStore.get(applicationContext) != ContentMode.ANIME) app.releaseAnimeEngine()
+            }
+        }
         if (newItems > 0) notifyNew(newItems, titles.toList())
         return Result.success()
     }

@@ -154,12 +154,14 @@ fun StorageSettingsPage() {
     var covers by remember { mutableLongStateOf(-1) }
     var pages by remember { mutableLongStateOf(-1) }
     var downloads by remember { mutableLongStateOf(-1) }
+    var video by remember { mutableLongStateOf(-1) }
     var confirmDownloads by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
             covers = File(context.cacheDir, "covers").size()
             pages = File(context.cacheDir, "reader").size()
             downloads = app.downloads.sizeBytes()
+            video = File(context.cacheDir, "video").size()
         }
     }
     fun fmt(b: Long) = if (b < 0) "…" else Formatter.formatShortFileSize(context, b)
@@ -174,6 +176,15 @@ fun StorageSettingsPage() {
     }
     ActionRow(stringResource(R.string.settings_cache_pages), fmt(pages), stringResource(R.string.settings_clear)) {
         scope.launch { withContext(Dispatchers.IO) { File(context.cacheDir, "reader").deleteRecursively() }; tick++ }
+    }
+    // Video cache of the anime player. Emptied through the engine if it is awake (its index lives in memory).
+    ActionRow(stringResource(R.string.settings_cache_video), fmt(video), stringResource(R.string.settings_clear), enabled = video > 0) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                if (app.animeEngineRunning) app.animeEngine().clearCache() else File(context.cacheDir, "video").deleteRecursively()
+            }
+            tick++
+        }
     }
     ActionRow(
         stringResource(R.string.settings_downloads_size),

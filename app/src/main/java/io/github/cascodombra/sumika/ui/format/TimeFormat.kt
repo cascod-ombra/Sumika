@@ -40,6 +40,15 @@ object TimeFormat {
         }
     }
 
+    /** Playback position as 4:05 or 1:02:05. */
+    fun clock(ms: Long): String {
+        val total = (ms / 1000).coerceAtLeast(0)
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val sec = total % 60
+        return if (h > 0) String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) else String.format(Locale.ROOT, "%d:%02d", m, sec)
+    }
+
     fun date(at: Long): String = dateFormat.format(Date(at))
 
     private fun sameDay(a: Long, b: Long): Boolean {

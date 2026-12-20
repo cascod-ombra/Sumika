@@ -1,0 +1,450 @@
+package io.github.cascodombra.sumika.ui.anime
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.filled.Star
+import io.github.cascodombra.sumika.AppPrefs
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
+import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimesPage
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import io.github.cascodombra.sumika.ui.explore.ExploreRequest
+import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.designsystem.components.EmptyState
+import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
+import io.github.cascodombra.sumika.designsystem.components.NavigationRow
+import io.github.cascodombra.sumika.designsystem.components.PageHeader
+import io.github.cascodombra.sumika.designsystem.components.PillChip
+import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
+import io.github.cascodombra.sumika.designsystem.components.SearchField
+import io.github.cascodombra.sumika.designsystem.components.SectionTitle
+import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.extension.Extension
+import io.github.cascodombra.sumika.image.animeCoverRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.width
+
+/** Esplora: le sorgenti delle estensioni caricate; toccandone una si sfoglia il suo catalogo. */
+@Composable
+fun AnimeExploreScreen(
+    onOpenExtensions: () -> Unit,
+    onOpenAnime: (AnimeSource, SAnime) -> Unit,
+    pending: ExploreRequest? = null,
+    onPendingConsumed: () -> Unit = {},
+) {
+    val manager = (LocalContext.current.applicationContext as SumikaApplication).animeEngine().extensions
+    val extensions by manager.extensions.collectAsStateWithLifecycle()
+    var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openQuery by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var globalQuery by rememberSaveable { mutableStateOf("") }
+    val device = LocalConfiguration.current.locales[0].language
+    val sources = remember(extensions, device) {
+        // Un'estensione multilingua (es. MangaDex) crea una sorgente per lingua: di quelle si mostrano
+        // solo la lingua del telefono e "Multi". Le estensioni di una sola lingua si vedono sempre.
+        extensions.filterIsInstance<Extension.Loaded>().flatMap { ext ->
+            val langs = ext.animeSources.map { it.lang() }.toSet()
+            if (langs.size <= 1) ext.animeSources else ext.animeSources.filter { it.lang() == device || it.lang() == "all" }
+        }.sortedWith(compareBy({ it.name.lowercase() }, { it.lang() }))
+    }
+
+    // Opened from Home: a title to search everywhere, or a source to browse.
+    LaunchedEffect(pending) {
+        when (pending) {
+            is ExploreRequest.Search -> { query = pending.query; globalQuery = pending.query; openId = null }
+            is ExploreRequest.Browse -> { openQuery = ""; openId = pending.sourceId }
+            null -> return@LaunchedEffect
+        }
+        onPendingConsumed()
+    }
+
+    val open = openId?.let { id -> sources.firstOrNull { it.id == id } }
+    if (open != null) {
+        BackHandler { openId = null }
+        AnimeSourceBrowser(open, openQuery, onBack = { openId = null }, onOpen = { onOpenAnime(open, it) })
+        return
+    }
+    if (globalQuery.isNotBlank()) BackHandler { globalQuery = ""; query = "" }
+
+    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
+        item { ScreenHeader(stringResource(R.string.tab_explore)) }
+        item {
+            SearchField(
+                value = query,
+                onValueChange = { query = it },
+                hint = stringResource(R.string.explore_search_hint),
+                onSearch = { globalQuery = query.trim() },
+                onClear = { globalQuery = "" },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+        if (globalQuery.isNotBlank() && sources.isNotEmpty()) {
+            items(sources, key = { "g${it.id}:$globalQuery" }) { source ->
+                GlobalSearchRow(
+                    source = source,
+                    query = globalQuery,
+                    onOpenSource = { openQuery = globalQuery; openId = source.id },
+                    onOpen = { onOpenAnime(source, it) },
+                )
+            }
+            return@LazyColumn
+        }
+        item { SectionTitle(stringResource(R.string.explore_sources)) }
+        if (sources.isEmpty()) {
+            item {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    EmptyState(
+                        title = stringResource(R.string.explore_empty_title),
+                        body = stringResource(R.string.anime_explore_empty_body),
+                        icon = Icons.Outlined.Extension,
+                    )
+                    Button(
+                        onClick = onOpenExtensions,
+                        colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                    ) {
+                        Text(stringResource(R.string.explore_open_extensions), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else {
+            items(sources, key = { it.id }) { source ->
+                NavigationRow(Icons.Outlined.Public, source.name, languageName(source.lang())) { openQuery = ""; openId = source.id }
+            }
+        }
+    }
+}
+
+private fun AnimeSource.lang(): String = lang
+
+private fun languageName(code: String): String = when (code) {
+    "all", "mul" -> "Multi"
+    "", "und", "other" -> "—"
+    else -> java.util.Locale.forLanguageTag(code).let { it.getDisplayLanguage(it).replaceFirstChar(Char::uppercase) }
+}
+
+private enum class Listing(val label: Int) {
+    POPULAR(R.string.source_popular),
+    LATEST(R.string.source_latest),
+    SEARCH(R.string.source_results),
+}
+
+/**
+ * Catalogue of one source: Popular, Latest, or search results (query + the source's own filters,
+ * such as tags and sort), as a grid that loads the next pages while scrolling.
+ */
+@Composable
+private fun AnimeSourceBrowser(source: AnimeSource, initialQuery: String, onBack: () -> Unit, onOpen: (SAnime) -> Unit) {
+    val catalogue = source as? AnimeCatalogueSource
+    var listing by rememberSaveable(source.id) { mutableStateOf(if (initialQuery.isNotBlank()) Listing.SEARCH else Listing.POPULAR) }
+    var query by rememberSaveable(source.id) { mutableStateOf(initialQuery) }
+    var searchKey by rememberSaveable(source.id) { mutableIntStateOf(0) }
+    var filters by remember(source.id) { mutableStateOf(catalogue?.safeFilters() ?: AnimeFilterList()) }
+    var appliedFilters by remember(source.id) { mutableStateOf(0) }
+    var version by remember { mutableIntStateOf(0) }
+    var showFilters by remember { mutableStateOf(false) }
+    val search = SearchRequest(query.trim(), filters)
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Spacer(Modifier.height(16.dp))
+        val context = LocalContext.current
+        var favorite by remember(source.id) { mutableStateOf(AppPrefs.favoriteAnimeSource(context) == source.id) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { PageHeader(source.name, stringResource(R.string.back), onBack) }
+            // Favourite source: its Popular list is shown in Home.
+            IconButton(onClick = {
+                favorite = !favorite
+                AppPrefs.setFavoriteAnimeSource(context, if (favorite) source.id else 0L)
+            }) {
+                Icon(
+                    if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    stringResource(if (favorite) R.string.source_unfavorite else R.string.source_favorite),
+                    tint = if (favorite) SumikaColors.accent else Color.White,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        SearchField(
+            value = query,
+            onValueChange = { query = it },
+            hint = stringResource(R.string.source_search_hint, source.name),
+            onSearch = { listing = Listing.SEARCH; searchKey++ },
+            onClear = { if (listing == Listing.SEARCH && appliedFilters == 0) listing = Listing.POPULAR else searchKey++ },
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
+            items(listOf(Listing.POPULAR, Listing.LATEST).filter { it != Listing.LATEST || source.supportsLatest }) { l ->
+                PillChip(stringResource(l.label), selected = l == listing) { listing = l }
+            }
+            if (catalogue != null && filters.isNotEmpty()) {
+                item {
+                    PillChip(
+                        if (appliedFilters > 0) stringResource(R.string.filters_count, appliedFilters) else stringResource(R.string.filters_title),
+                        selected = listing == Listing.SEARCH && appliedFilters > 0,
+                    ) { showFilters = true }
+                }
+            }
+            if (listing == Listing.SEARCH) item { PillChip(stringResource(R.string.source_results), selected = true) {} }
+        }
+        key(source.id, listing, if (listing == Listing.SEARCH) searchKey else 0) { AnimeGrid(source, listing, search, onOpen) }
+    }
+    if (showFilters && catalogue != null) {
+        AnimeFilterSheet(
+            filters = filters,
+            version = version,
+            onChanged = { version++ },
+            onApply = {
+                appliedFilters = activeAnimeFilterCount(filters, catalogue.safeFilters())
+                listing = Listing.SEARCH
+                searchKey++
+                showFilters = false
+            },
+            onReset = {
+                filters = catalogue.safeFilters()
+                appliedFilters = 0
+                version++
+            },
+            onDismiss = { showFilters = false },
+        )
+    }
+}
+
+/** What a search asks the source: the text and the filters as they were when it started. */
+private class SearchRequest(val query: String, val filters: AnimeFilterList)
+
+/** Some extensions throw while building filters (e.g. before a first request): treat as none. */
+private fun AnimeCatalogueSource.safeFilters(): AnimeFilterList = try { getFilterList() } catch (_: Throwable) { AnimeFilterList() }
+
+/** Pagine già caricate di ogni catalogo: riaprendo una sorgente la griglia è subito pronta. */
+private class AnimeCatalog {
+    val items = mutableStateListOf<SAnime>()
+    var page by mutableIntStateOf(1)
+    var hasNext by mutableStateOf(true)
+    var loadedAt = 0L
+    /** Ultima pagina scaricata con successo. */
+    var requested = 0
+}
+
+private val catalogs = HashMap<String, AnimeCatalog>()
+private const val CATALOG_TTL_MS = 10 * 60 * 1000L
+
+@Composable
+private fun AnimeGrid(source: AnimeSource, listing: Listing, search: SearchRequest, onOpen: (SAnime) -> Unit) {
+    val context = LocalContext.current
+    val catalog = remember(source.id, listing) {
+        // Search results are never reused: each search starts fresh.
+        if (listing == Listing.SEARCH) return@remember AnimeCatalog()
+        val key = "${source.id}:$listing"
+        catalogs[key]?.takeIf { System.currentTimeMillis() - it.loadedAt < CATALOG_TTL_MS }
+            ?: AnimeCatalog().also { catalogs[key] = it }
+    }
+    val items = catalog.items
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    val grid = rememberLazyGridState()
+    val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - 6 } }
+
+    LaunchedEffect(catalog.page, retry) {
+        if (!catalog.hasNext) return@LaunchedEffect
+        // Pagina già in memoria (ritorno alla sorgente): niente da scaricare.
+        if (catalog.requested >= catalog.page) return@LaunchedEffect
+        loading = true
+        error = null
+        try {
+            val result: AnimesPage = withContext(Dispatchers.IO) {
+                when (listing) {
+                    Listing.POPULAR -> source.getPopularAnime(catalog.page)
+                    Listing.LATEST -> source.getLatestUpdates(catalog.page)
+                    Listing.SEARCH -> source.getSearchAnime(catalog.page, search.query, search.filters)
+                }
+            }
+            val seen = items.mapTo(HashSet()) { it.url }
+            val fresh = result.animes.filter { seen.add(it.url) }
+            val first = items.isEmpty()
+            items.addAll(fresh)
+            catalog.hasNext = result.hasNextPage && result.animes.isNotEmpty()
+            catalog.loadedAt = System.currentTimeMillis()
+            catalog.requested = catalog.page
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            error = generateSequence(e) { it.cause }.last().let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+        } finally {
+            loading = false
+        }
+    }
+    LaunchedEffect(nearEnd, loading, error) {
+        if (nearEnd && !loading && error == null && catalog.hasNext && items.isNotEmpty()) catalog.page++
+    }
+    val hasNext = catalog.hasNext
+
+    when {
+        items.isEmpty() && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = SumikaColors.accent)
+        }
+        items.isEmpty() && error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+            EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = Icons.Outlined.CloudOff)
+            Button(
+                onClick = { retry++ },
+                colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+            ) { Text(stringResource(R.string.update_retry)) }
+        }
+        items.isEmpty() && !hasNext -> EmptyState(stringResource(R.string.source_empty_title), stringResource(R.string.source_empty_body))
+        else -> LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            state = grid,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp),
+        ) {
+            itemsIndexed(items, key = { _, m -> m.url }) { _, manga -> AnimeCard(source, manga) { onOpen(manga) } }
+            if (loading || error != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        if (error != null) {
+                            Button(
+                                onClick = { retry++ },
+                                colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                            ) { Text(stringResource(R.string.update_retry)) }
+                        } else {
+                            CircularProgressIndicator(color = SumikaColors.accent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Copertina 2:3 con il titolo sotto, su due righe. */
+@Composable
+private fun AnimeCard(source: AnimeSource, manga: SAnime, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val request = remember(manga.thumbnail_url) { animeCoverRequest(context, source, manga.thumbnail_url) }
+    Column(Modifier.clickable(onClick = onClick)) {
+        AsyncImage(
+            model = request,
+            contentDescription = manga.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(SumikaColors.cardSurface),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            manga.title,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 16.sp,
+        )
+    }
+}
+
+/** Searches run at most four at a time across sources, so a big extension list does not flood the network. */
+private val globalSearchLimit = kotlinx.coroutines.sync.Semaphore(4)
+
+/** One source in a search across all sources: its name, then the first results in a row. */
+@Composable
+private fun GlobalSearchRow(source: AnimeSource, query: String, onOpenSource: () -> Unit, onOpen: (SAnime) -> Unit) {
+    val result by androidx.compose.runtime.produceState<Result<List<SAnime>>?>(null, source.id, query) {
+        value = try {
+            val filters = (source as? AnimeCatalogueSource)?.safeFilters() ?: AnimeFilterList()
+            val page = globalSearchLimit.withPermit { withContext(Dispatchers.IO) { source.getSearchAnime(1, query, filters) } }
+            Result.success(page.animes)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        NavigationRow(
+            Icons.Outlined.Public,
+            source.name,
+            when {
+                result == null -> stringResource(R.string.global_searching)
+                result!!.isFailure -> stringResource(R.string.global_failed)
+                else -> stringResource(R.string.global_count, result!!.getOrThrow().size)
+            },
+            onClick = onOpenSource,
+        )
+        val list = result?.getOrNull().orEmpty()
+        if (list.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+            ) {
+                items(list.take(12), key = { it.url }) { manga ->
+                    Box(Modifier.width(108.dp)) { AnimeCard(source, manga) { onOpen(manga) } }
+                }
+            }
+        }
+    }
+}

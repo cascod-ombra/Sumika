@@ -6,8 +6,6 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
-import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.online.HttpSource
 import okhttp3.Call
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -26,7 +24,8 @@ const val SOURCE_HEADER = "X-Sumika-Source"
  */
 class SourceCallFactory(
     private val fallback: () -> OkHttpClient,
-    private val source: (Long) -> Source?,
+    /** The client of a manga or anime source, by source id (null = unknown source). */
+    private val clientOf: (Long) -> OkHttpClient?,
 ) : Call.Factory {
 
     private val dispatcher = Dispatcher().apply {
@@ -39,12 +38,15 @@ class SourceCallFactory(
     override fun newCall(request: Request): Call {
         val id = request.header(SOURCE_HEADER)?.toLongOrNull()
         val clean = request.newBuilder().removeHeader(SOURCE_HEADER).build()
-        val http = id?.let(source) as? HttpSource
-        val client = if (http == null) plain else clients.getOrPut(http.id) {
-            http.client.newBuilder().dispatcher(dispatcher).cache(null).build()
+        val sourceClient = id?.let(clientOf)
+        val client = if (id == null || sourceClient == null) plain else clients.getOrPut(id) {
+            sourceClient.newBuilder().dispatcher(dispatcher).cache(null).build()
         }
         return client.newCall(clean)
     }
+
+    /** Drops cached clients (anime engine released: its sources and class loaders can go). */
+    fun forget(ids: Collection<Long>) = ids.forEach { clients.remove(it) }
 }
 
 /** Il caricatore di immagini dell'app: cache su disco di 300 MB e dissolvenza breve. */

@@ -7,7 +7,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cascodombra.sumika.ContentMode
 import io.github.cascodombra.sumika.designsystem.components.SegmentedSwitch
 import io.github.cascodombra.sumika.mode.ModeStore
+import io.github.cascodombra.sumika.ui.anime.AnimeDetailOverlay
 import io.github.cascodombra.sumika.ui.anime.AnimeExplore
+import io.github.cascodombra.sumika.ui.anime.AnimeNav
 import io.github.cascodombra.sumika.ui.anime.AnimeHome
 import io.github.cascodombra.sumika.ui.anime.AnimeLibrary
 import io.github.cascodombra.sumika.ui.anime.AnimeOverlays
@@ -124,7 +126,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
     LaunchedEffect(mode) {
         when (mode) {
             ContentMode.ANIME -> app.animeEngine()
-            ContentMode.MANGA -> app.releaseAnimeEngine()
+            ContentMode.MANGA -> { AnimeNav.reset(); app.releaseAnimeEngine() }
             null -> Unit
         }
     }
@@ -140,7 +142,10 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         }
     }
 
-    BackHandler(enabled = tab != Tab.HOME && settingsPage == null && openManga == null && libraryPage == null) { tab = Tab.HOME }
+    BackHandler(
+        enabled = tab != Tab.HOME && settingsPage == null && openManga == null && libraryPage == null &&
+            AnimeNav.openAnime == null && AnimeNav.libraryPage == null && AnimeNav.playEpisode == null,
+    ) { tab = Tab.HOME }
     BackHandler(enabled = libraryPage != null && openManga == null && openChapter == null) { libraryPage = null }
     BackHandler(enabled = openManga != null && openChapter == null) { openManga = null }
 
@@ -153,6 +158,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 if (next != mode) {
                     libraryPage = null
                     openManga = null
+                    AnimeNav.reset()
                     scope.launch { ModeStore.set(context, next) }
                 }
             },
@@ -172,7 +178,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 val anime = mode == ContentMode.ANIME
                 when (tab) {
                     Tab.HOME -> if (anime) {
-                        AnimeHome(header = { HomeHeader(modeSwitch) })
+                        AnimeHome(header = { HomeHeader(modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE })
                     } else if (mode != null) {
                         MangaHome(
                             header = { HomeHeader(modeSwitch) },
@@ -217,6 +223,11 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 }
             }
         }
+        if (mode == ContentMode.ANIME && AnimeNav.openAnime != null) {
+            CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
+                Box(Modifier.fillMaxSize().hazeSource(hazeState)) { AnimeDetailOverlay() }
+            }
+        }
         openManga?.let { id ->
             CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
@@ -229,6 +240,8 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
             onSelect = { t ->
                 openManga = null
                 libraryPage = null
+                AnimeNav.openAnime = null
+                AnimeNav.libraryPage = null
                 // Un secondo tocco su Impostazioni torna all'elenco delle categorie.
                 if (t == Tab.SETTINGS && tab == Tab.SETTINGS) settingsPage = null
                 tab = t
@@ -240,7 +253,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 .sumikaGlass(hazeState),
         )
         openChapter?.let { id -> ReaderScreen(startChapterId = id, onBack = { openChapter = null }) }
-        AnimeOverlays()
+        if (mode == ContentMode.ANIME) AnimeOverlays()
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })
     }

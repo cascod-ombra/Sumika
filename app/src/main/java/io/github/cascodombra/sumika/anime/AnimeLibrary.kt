@@ -1,0 +1,218 @@
+package io.github.cascodombra.sumika.anime
+
+import android.content.Context
+import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.Hoster.Companion.toHosterList
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.model.Video
+import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
+import io.github.cascodombra.sumika.AppPrefs
+import io.github.cascodombra.sumika.data.AnimeEntity
+import io.github.cascodombra.sumika.data.AnimeHistoryRow
+import io.github.cascodombra.sumika.data.AnimeLibraryRow
+import io.github.cascodombra.sumika.data.EpisodeEntity
+import io.github.cascodombra.sumika.data.EpisodeUpdateRow
+import io.github.cascodombra.sumika.data.MissingSourceException
+import io.github.cascodombra.sumika.data.Scores
+import io.github.cascodombra.sumika.data.SumikaDatabase
+import io.github.cascodombra.sumika.data.guessNumber
+import io.github.cascodombra.sumika.extension.ExtensionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+
+/** One playable stream: the video and the hoster (server) it came from. */
+data class VideoOption(val hoster: String, val video: Video) {
+    val label: String get() = listOf(hoster, video.videoTitle).filter { it.isNotBlank() && it != Hoster.NO_HOSTER_LIST }.distinct().joinToString(" · ").ifBlank { "Video" }
+}
+
+/** Anime, episodes and watch progress: the bridge between the database and anime extensions. */
+class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val extensions: ExtensionManager) {
+    private val animeDao = db.anime()
+    private val episodeDao = db.episodes()
+
+    fun source(id: Long): AnimeSource? = extensions.animeSource(id)
+
+    fun anime(id: Long): Flow<AnimeEntity?> = animeDao.observe(id)
+    fun episodes(animeId: Long): Flow<List<EpisodeEntity>> = episodeDao.observe(animeId)
+    fun library(): Flow<List<AnimeLibraryRow>> = animeDao.library()
+    fun history(limit: Int = 200): Flow<List<AnimeHistoryRow>> = animeDao.history(limit)
+    fun updates(limit: Int = 300): Flow<List<EpisodeUpdateRow>> = episodeDao.updates(limit)
+    suspend fun favoritesOnce(): List<AnimeEntity> = animeDao.favoritesOnce()
+    suspend fun foundSince(since: Long): List<EpisodeUpdateRow> = episodeDao.foundSince(since)
+    suspend fun animeOnce(id: Long): AnimeEntity? = animeDao.get(id)
+    suspend fun episode(id: Long): EpisodeEntity? = episodeDao.get(id)
+    suspend fun episodesOnce(animeId: Long): List<EpisodeEntity> = episodeDao.list(animeId)
+
+    suspend fun clearHistory(animeId: Long) {
+        animeDao.clearHistory(animeId)
+        episodeDao.clearHistory(animeId)
+    }
+
+    /** The anime tapped in a catalogue: creates it in the database if new and returns its id. */
+    suspend fun open(source: AnimeSource, anime: SAnime): Long = withContext(Dispatchers.IO) {
+        animeDao.find(source.id, anime.url)?.let { return@withContext it.id }
+        val id = animeDao.insert(
+            AnimeEntity(
+                source = source.id,
+                url = anime.url,
+                title = anime.title,
+                thumbnailUrl = anime.thumbnail_url,
+                backgroundUrl = runCatching { anime.background_url }.getOrNull(),
+                author = anime.author,
+                artist = anime.artist,
+                description = anime.description,
+                genres = anime.genreNames().joinToString("\n").ifEmpty { null },
+                status = anime.status,
+            ),
+        )
+        if (id > 0) id else animeDao.find(source.id, anime.url)!!.id
+    }
+
+    /** Downloads details and episodes from the source and saves them. Errors reach the caller. */
+    suspend fun refresh(animeId: Long) = withContext(Dispatchers.IO) {
+        val entity = animeDao.get(animeId) ?: error("Anime not found")
+        val source = source(entity.source) ?: throw MissingSourceException()
+        val existing = episodeDao.list(animeId).map { it.toSEpisode() }
+        val update = source.getAnimeEpisodeUpdate(entity.toSAnime(), existing, fetchDetails = true, fetchEpisodes = true)
+        val details = update.anime
+        val now = System.currentTimeMillis()
+        animeDao.update(
+            entity.copy(
+                title = details.title.ifBlank { entity.title },
+                author = details.author ?: entity.author,
+                artist = details.artist ?: entity.artist,
+                description = details.description ?: entity.description,
+                genres = details.genreNames().joinToString("\n").ifEmpty { entity.genres },
+                status = details.status,
+                thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
+                backgroundUrl = runCatching { details.background_url }.getOrNull() ?: entity.backgroundUrl,
+                initialized = true,
+                lastRefresh = now,
+                coverColorDone = entity.coverColorDone && (details.thumbnail_url == null || details.thumbnail_url == entity.thumbnailUrl),
+            ),
+        )
+        val http = source as? AnimeHttpSource
+        val fresh = update.episodes.mapIndexed { i, e ->
+            runCatching { http?.prepareNewEpisode(e, details) }
+            EpisodeEntity(
+                animeId = animeId,
+                url = e.url,
+                name = e.name.ifBlank { "Episode" },
+                number = e.episode_number.takeIf { it >= 0 } ?: guessNumber(e.name),
+                scanlator = e.scanlator?.takeIf { it.isNotBlank() },
+                summary = runCatching { e.summary }.getOrNull()?.takeIf { it.isNotBlank() },
+                filler = runCatching { e.fillermark }.getOrDefault(false),
+                dateUpload = e.date_upload,
+                sourceOrder = i,
+                dateFetch = now,
+            )
+        }.distinctBy { it.url }
+        episodeDao.sync(animeId, fresh)
+    }
+
+    suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
+    suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
+    suspend fun setSeen(ids: List<Long>, seen: Boolean) = episodeDao.setSeen(ids, seen)
+
+    /** Saves where playback is. Past [SEEN_AT] of the length the episode counts as watched. */
+    suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long) {
+        if (AppPrefs.incognito(context) || durationMs <= 0) return
+        val seen = positionMs >= durationMs * SEEN_AT
+        episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
+    }
+
+    suspend fun addWatchTime(episodeId: Long, animeId: Long, ms: Long) {
+        if (ms <= 0 || AppPrefs.incognito(context)) return
+        val now = System.currentTimeMillis()
+        episodeDao.addWatchTime(episodeId, ms, now)
+        animeDao.addWatchTime(animeId, ms, now)
+    }
+
+    suspend fun saveScores(animeId: Long, scores: Scores?, weekMs: Long, retryAfterMs: Long) {
+        val now = System.currentTimeMillis()
+        val at = if (scores?.malFailed == true) now - weekMs + retryAfterMs else now
+        animeDao.setScores(animeId, scores?.anilistId, scores?.malId, scores?.anilistScore, scores?.malScore, at)
+    }
+
+    /** Next and previous episode in watching order (the reverse of the source's list). */
+    suspend fun neighbours(episode: EpisodeEntity): Pair<EpisodeEntity?, EpisodeEntity?> {
+        val list = episodeDao.list(episode.animeId)
+        val i = list.indexOfFirst { it.id == episode.id }
+        if (i < 0) return null to null
+        return list.getOrNull(i - 1) to list.getOrNull(i + 1)
+    }
+
+    /**
+     * All playable videos of an episode, like Aniyomi does it: sources written for lib 16+ list
+     * hosters (servers) first, older ones return videos directly. Lazy hosters and videos without a
+     * final URL are resolved here, so the player only gets streams it can open.
+     */
+    suspend fun videos(episode: EpisodeEntity, anime: AnimeEntity): List<VideoOption> = withContext(Dispatchers.IO) {
+        val source = source(anime.source) ?: throw MissingSourceException()
+        val sEpisode = episode.toSEpisode()
+        val hosters: List<Hoster> = if (source is AnimeHttpSource && hasHosters(source)) {
+            source.getHosterList(sEpisode).let { with(source) { it.sortHosters() } }
+        } else if (source is AnimeHttpSource) {
+            @Suppress("DEPRECATION")
+            source.getVideoList(sEpisode).let { with(source) { it.sortVideos() } }.toHosterList()
+        } else {
+            @Suppress("DEPRECATION")
+            source.getVideoList(sEpisode).toHosterList()
+        }
+        hosters.flatMap { hoster ->
+            val list = runCatching { hoster.videoList ?: source.getVideoList(hoster) }.getOrDefault(emptyList())
+            list.mapNotNull { v -> runCatching { resolve(source, v) }.getOrNull()?.let { VideoOption(hoster.hosterName, it) } }
+        }.sortedByDescending { it.video.preferred }
+    }
+
+    private suspend fun resolve(source: AnimeSource, video: Video): Video? {
+        var v = video
+        val http = source as? AnimeHttpSource ?: return v.takeIf { it.videoUrl.isNotBlank() && it.videoUrl != "null" }
+        if (v.videoUrl.isBlank() || v.videoUrl == "null") {
+            v = v.copy(videoUrl = http.getVideoUrl(v))
+        }
+        if (!v.initialized) v = http.resolveVideo(v) ?: return null
+        return v.takeIf { it.videoUrl.isNotBlank() && it.videoUrl != "null" }
+    }
+
+    private fun hasHosters(source: AnimeHttpSource): Boolean {
+        var current: Class<*> = source.javaClass
+        while (current != ParsedAnimeHttpSource::class.java && current != AnimeHttpSource::class.java && current != Any::class.java) {
+            if (current.declaredMethods.any { it.name in HOSTER_METHODS }) return true
+            current = current.superclass ?: return false
+        }
+        return false
+    }
+
+    companion object {
+        const val SEEN_AT = 0.85
+        private val HOSTER_METHODS = setOf("getHosterList", "hosterListRequest", "hosterListParse")
+    }
+}
+
+private fun SAnime.genreNames(): List<String> =
+    genre?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+
+private fun AnimeEntity.toSAnime(): SAnime = SAnime.create().also {
+    it.url = url
+    it.title = title
+    it.thumbnail_url = thumbnailUrl
+    it.author = author
+    it.artist = artist
+    it.description = description
+    it.genre = genreList.joinToString(", ").ifEmpty { null }
+    it.status = status
+    it.initialized = initialized
+}
+
+internal fun EpisodeEntity.toSEpisode(): SEpisode = SEpisode.create().also {
+    it.url = url
+    it.name = name
+    it.episode_number = number
+    it.scanlator = scanlator
+    it.date_upload = dateUpload
+}

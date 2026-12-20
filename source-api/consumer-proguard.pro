@@ -71,3 +71,7 @@
 -keep class eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 -keep class eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 -keep class eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+
+# Anime extension contract (Aniyomi): extensions implement and call these by name.
+-keep class eu.kanade.tachiyomi.animesource.** { public protected *; }
+-keep,allowoptimization class fi.iki.elonen.** { public protected *; }

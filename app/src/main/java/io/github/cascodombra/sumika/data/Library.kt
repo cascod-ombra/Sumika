@@ -18,7 +18,8 @@ enum class ReaderMode { RIGHT_TO_LEFT, LEFT_TO_RIGHT, VERTICAL, LONG_STRIP }
 /** Serie, capitoli e avanzamento: il ponte tra il database e le sorgenti delle estensioni. */
 class Library(private val context: Context, private val extensions: ExtensionManager) {
 
-    private val db = SumikaDatabase.build(context)
+    /** Shared with the anime engine: one Room instance per database file. */
+    internal val db = SumikaDatabase.build(context)
     private val mangaDao = db.manga()
     private val chapterDao = db.chapters()
     private val categoryDao = db.categories()

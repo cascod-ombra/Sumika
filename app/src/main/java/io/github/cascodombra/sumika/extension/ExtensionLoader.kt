@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import dalvik.system.DelegateLastClassLoader
 import dalvik.system.PathClassLoader
+import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.AnimeSourceFactory
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import java.io.File
@@ -21,22 +23,49 @@ import java.security.MessageDigest
  * chiave che l'utente ha approvato, e un aggiornamento non può tornare indietro di versione né
  * cambiare chiave.
  */
-object ExtensionLoader {
-    private const val FEATURE = "tachiyomi.extension"
-    private const val META_CLASS = "tachiyomi.extension.class"
-    private const val META_NAME = "tachiyomix.name"
-    private const val META_LIB = "tachiyomix.extensionLib"
-    private const val META_NSFW = "tachiyomix.contentWarning"
-    private const val SUFFIX = "ext"
+/** Manga (Tachiyomi/Mihon) or anime (Aniyomi) extensions: same mechanism, different names. */
+enum class ExtensionKind(
+    val feature: String,
+    val metaClass: String,
+    val metaName: String,
+    val metaLib: String,
+    val metaNsfw: String,
+    val labelPrefix: String,
+    val dirName: String,
+    val prefsName: String,
+    val supportedLibs: List<Double>,
+) {
+    MANGA(
+        "tachiyomi.extension", "tachiyomi.extension.class", "tachiyomix.name", "tachiyomix.extensionLib",
+        "tachiyomix.contentWarning", "Tachiyomi: ", "exts", "sumika_extensions", listOf(1.6),
+    ),
+    ANIME(
+        "tachiyomi.animeextension", "tachiyomi.animeextension.class", "aniyomix.name", "aniyomix.extensionLib",
+        "aniyomix.contentWarning", "Aniyomi: ", "anime-exts", "sumika_anime_extensions", listOf(14.0, 16.0, 17.0),
+    ),
+}
 
-    val SUPPORTED_LIBS = listOf(1.6)
+class ExtensionLoader(val kind: ExtensionKind) {
+    private val FEATURE = kind.feature
+    private val META_CLASS = kind.metaClass
+    private val META_NAME = kind.metaName
+    private val META_LIB = kind.metaLib
+    private val META_NSFW = kind.metaNsfw
+    private val SUFFIX = "ext"
+
+    val supportedLibs get() = kind.supportedLibs
+
+    companion object {
+        val MANGA = ExtensionLoader(ExtensionKind.MANGA)
+        val ANIME = ExtensionLoader(ExtensionKind.ANIME)
+    }
 
     @Suppress("DEPRECATION")
     private val FLAGS = PackageManager.GET_META_DATA or PackageManager.GET_CONFIGURATIONS or
         PackageManager.GET_SIGNATURES or
         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else 0)
 
-    fun dir(context: Context) = File(context.filesDir, "exts").apply { mkdirs() }
+    fun dir(context: Context) = File(context.filesDir, kind.dirName).apply { mkdirs() }
 
     private fun fileOf(context: Context, pkg: String) = File(dir(context), "$pkg.$SUFFIX")
 
@@ -66,14 +95,21 @@ object ExtensionLoader {
     private fun sha256(bytes: ByteArray) =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    fun libVersion(info: PackageInfo): Double? =
-        info.applicationInfo?.metaData?.getFloat(META_LIB)?.takeUnless { it == 0f }?.toString()?.toDouble()
+    fun libVersion(info: PackageInfo): Double? {
+        val meta = info.applicationInfo?.metaData
+        return when (kind) {
+            ExtensionKind.MANGA -> meta?.getFloat(META_LIB)?.takeUnless { it == 0f }?.toString()?.toDouble()
+            // Aniyomi stores the lib as an int (14, 16, 17); older extensions only have it in versionName ("14.3").
+            ExtensionKind.ANIME -> meta?.getInt(META_LIB)?.takeUnless { it == 0 }?.toDouble()
+                ?: info.versionName?.substringBeforeLast('.')?.toDoubleOrNull()
+        }
+    }
 
     /** Controlla un APK prima di installarlo. Restituisce il motivo del rifiuto, o null se va bene. */
     fun check(context: Context, info: PackageInfo): Problem? {
         if (!isExtension(info)) return Problem.NotAnExtension
         val lib = libVersion(info)
-        if (lib == null || lib !in SUPPORTED_LIBS) return Problem.UnsupportedLib(lib)
+        if (lib == null || lib !in supportedLibs) return Problem.UnsupportedLib(lib, supportedLibs)
         val sigs = signatures(info)
         if (sigs.isEmpty()) return Problem.Unsigned
         val current = fileOf(context, info.packageName).takeIf { it.isFile }?.let { readArchive(context, it) }
@@ -118,11 +154,15 @@ object ExtensionLoader {
         val meta = info.applicationInfo?.metaData
         return Extension.Info(
             pkg = info.packageName,
-            name = meta?.getString(META_NAME)?.removePrefix("Tachiyomi: ") ?: info.packageName,
+            name = (meta?.getString(META_NAME) ?: info.applicationInfo?.nonLocalizedLabel?.toString())
+                ?.removePrefix(kind.labelPrefix)?.takeIf { it.isNotBlank() } ?: info.packageName,
             versionName = info.versionName.orEmpty(),
             versionCode = info.longVersionCompat(),
             lib = libVersion(info),
-            nsfw = (meta?.getInt(META_NSFW) ?: 0) == 2,
+            nsfw = when (kind) {
+                ExtensionKind.MANGA -> (meta?.getInt(META_NSFW) ?: 0) == 2
+                ExtensionKind.ANIME -> (meta?.getInt(META_NSFW) ?: 0) > 0 || (meta?.getInt("tachiyomi.animeextension.nsfw") ?: 0) == 1
+            },
             signatures = signatures(info),
         )
     }
@@ -142,15 +182,17 @@ object ExtensionLoader {
             } else {
                 PathClassLoader(apkPath, null, context.classLoader)
             }
-            val sources = classes.split(";").map { it.trim() }.filter { it.isNotEmpty() }.flatMap { cls ->
+            val objects = classes.split(";").map { it.trim() }.filter { it.isNotEmpty() }.flatMap { cls ->
                 val full = if (cls.startsWith(".")) info.packageName + cls else cls
                 when (val obj = Class.forName(full, false, loader).getDeclaredConstructor().newInstance()) {
                     is Source -> listOf(obj)
                     is SourceFactory -> obj.createSources()
+                    is AnimeSource -> listOf(obj)
+                    is AnimeSourceFactory -> obj.createSources()
                     else -> error("unknown source class ${obj.javaClass.name}")
                 }
             }
-            Extension.Loaded(base, sources)
+            Extension.Loaded(base, objects.filterIsInstance<Source>(), objects.filterIsInstance<AnimeSource>())
         } catch (e: Throwable) {
             val root = generateSequence(e) { it.cause }.last()
             Extension.Failed(base, Problem.LoadError("${root.javaClass.simpleName}: ${root.message.orEmpty()}"))
@@ -164,7 +206,7 @@ object ExtensionLoader {
 
 sealed interface Problem {
     data object NotAnExtension : Problem
-    data class UnsupportedLib(val lib: Double?) : Problem
+    data class UnsupportedLib(val lib: Double?, val supported: List<Double>) : Problem
     data object Unsigned : Problem
     data object Untrusted : Problem
     data object Downgrade : Problem
@@ -187,7 +229,11 @@ sealed interface Extension {
         val signatures: List<String>,
     )
 
-    data class Loaded(override val info: Info, val sources: List<Source>) : Extension
+    data class Loaded(
+        override val info: Info,
+        val sources: List<Source>,
+        val animeSources: List<AnimeSource> = emptyList(),
+    ) : Extension
 
     data class Failed(override val info: Info, val problem: Problem) : Extension
 }

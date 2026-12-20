@@ -49,11 +49,33 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
     val downloads: Downloads by lazy { Downloads(this) }
 
     /** Anime engine: stays null in manga mode. Stub until the anime block lands. */
-    fun animeEngine(): Any = Unit
-    fun releaseAnimeEngine() = Unit
+    @Volatile
+    private var anime: io.github.cascodombra.sumika.anime.AnimeEngine? = null
+
+    /** Image downloads through each source's client; anime sources only while the engine runs. */
+    private val coverCalls by lazy {
+        io.github.cascodombra.sumika.image.SourceCallFactory({ SourceRuntime.network.client }) { id ->
+            (extensions.source(id) as? eu.kanade.tachiyomi.source.online.HttpSource)?.client
+                ?: (anime?.extensions?.animeSource(id) as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.client
+        }
+    }
+
+    /** The anime side, created on first use (see AnimeEngine): never touched in Manga mode. */
+    fun animeEngine(): io.github.cascodombra.sumika.anime.AnimeEngine =
+        anime ?: synchronized(this) { anime ?: io.github.cascodombra.sumika.anime.AnimeEngine(this, library.db).also { anime = it } }
+
+    /** True only while the anime engine exists (for checks and tests). */
+    val animeEngineRunning: Boolean get() = anime != null
+
+    /** Back to Manga: the player cache, anime extensions and their class loaders are dropped. */
+    fun releaseAnimeEngine() {
+        val engine = synchronized(this) { anime.also { anime = null } } ?: return
+        coverCalls.forget(engine.extensions.animeSources.map { it.id })
+        engine.release()
+    }
 
     override fun newImageLoader(context: Context): ImageLoader =
-        buildImageLoader(this, SourceCallFactory({ SourceRuntime.network.client }, { extensions.source(it) }))
+        buildImageLoader(this, coverCalls)
 
     override fun onCreate() {
         super.onCreate()

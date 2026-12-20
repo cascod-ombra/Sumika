@@ -39,3 +39,17 @@ fun prefetchCovers(context: Context, source: Source, urls: List<String>) {
         )
     }
 }
+
+/** Cover of an anime: same routing as manga covers, through the anime source's client. */
+fun animeCoverRequest(context: Context, source: eu.kanade.tachiyomi.animesource.AnimeSource?, url: String?): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(url)
+        .httpHeaders(animeSourceHeaders(source))
+        .build()
+
+fun animeSourceHeaders(source: eu.kanade.tachiyomi.animesource.AnimeSource?): NetworkHeaders {
+    val nh = NetworkHeaders.Builder()
+    (source as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.headers?.forEach { (k, v) -> nh[k] = v }
+    if (source != null) nh[SOURCE_HEADER] = source.id.toString()
+    return nh.build()
+}
