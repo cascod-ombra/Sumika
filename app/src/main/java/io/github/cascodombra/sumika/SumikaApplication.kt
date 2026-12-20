@@ -139,6 +139,7 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         updater.start()
         extensions.start()
         UpdateScheduler.apply(this)
+        io.github.cascodombra.sumika.backup.AutoBackup.schedule(this, replace = false)
         downloads.start()
         io.github.cascodombra.sumika.anime.download.AnimeDownloadScheduler.resumeIfPending(this)
     }

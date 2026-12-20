@@ -212,6 +212,9 @@ interface EpisodeDao {
     @Query("UPDATE episode SET last_watched_at = 0, watch_millis = 0 WHERE anime_id = :animeId")
     suspend fun clearHistory(animeId: Long)
 
+    @Query("UPDATE episode SET last_watched_at = 0, watch_millis = 0, seen = 0, position_ms = 0 WHERE anime_id = :animeId")
+    suspend fun clearHistoryAndUnseen(animeId: Long)
+
     @Query(
         """SELECT e.*, a.title AS anime_title, a.thumbnail_url AS anime_cover, a.source AS anime_source
         FROM episode e JOIN anime a ON a.id = e.anime_id

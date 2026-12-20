@@ -883,6 +883,7 @@ private fun AnimeHistoryPage() {
     val res = context.resources
     val history by remember { library.history() }.collectAsStateWithLifecycle(null)
     val scope = rememberCoroutineScope()
+    var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
     BackHandler { AnimeNav.libraryPage = null }
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item {
@@ -905,12 +906,23 @@ private fun AnimeHistoryPage() {
                 line2 = res.getString(R.string.anime_watch_time, TimeFormat.duration(res, h.anime.watchMillis), TimeFormat.ago(res, h.anime.lastWatchedAt)),
                 onClick = { AnimeNav.openAnime = h.anime.id },
                 trailing = {
-                    TextButton(onClick = { scope.launch { library.clearHistory(h.anime.id) } }) {
+                    TextButton(onClick = { pendingClear = h.anime.id to h.anime.title }) {
                         Text(stringResource(R.string.history_remove), color = SumikaColors.textSecondary, fontSize = 12.sp)
                     }
                 },
             )
         }
+    }
+    pendingClear?.let { (animeId, title) ->
+        io.github.cascodombra.sumika.ui.common.ClearHistoryDialog(
+            seriesTitle = title,
+            isAnime = true,
+            onDismiss = { pendingClear = null },
+            onConfirm = { markUnwatched ->
+                pendingClear = null
+                scope.launch { library.clearHistory(animeId, markUnwatched) }
+            },
+        )
     }
 }
 
@@ -971,6 +983,18 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     val a = anime ?: return
     val source = library.source(a.source)
     var migrating by remember { mutableStateOf(false) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+    if (confirmClearHistory) {
+        io.github.cascodombra.sumika.ui.common.ClearHistoryDialog(
+            seriesTitle = a.title,
+            isAnime = true,
+            onDismiss = { confirmClearHistory = false },
+            onConfirm = { markUnwatched ->
+                confirmClearHistory = false
+                scope.launch { library.clearHistory(a.id, markUnwatched) }
+            },
+        )
+    }
     if (migrating) {
         val extensions by engine().extensions.extensions.collectAsStateWithLifecycle()
         val device = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
@@ -1087,7 +1111,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                         onMigrate = { migrating = true },
                         onAllSeen = { scope.launch { library.setSeen(episodes.map { it.id }, true) } },
                         onAllUnseen = { scope.launch { library.setSeen(episodes.map { it.id }, false) } },
-                        onClearHistory = { scope.launch { library.clearHistory(a.id) } },
+                        onClearHistory = { confirmClearHistory = true },
                     )
                 }
             }

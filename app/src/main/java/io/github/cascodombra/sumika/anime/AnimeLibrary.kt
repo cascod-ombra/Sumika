@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.anime
 
+import androidx.room.withTransaction
 import io.github.cascodombra.sumika.tracking.recordCompletion
 import android.content.Context
 import eu.kanade.tachiyomi.animesource.AnimeSource
@@ -63,9 +64,9 @@ class AnimeLibrary(
     suspend fun episode(id: Long): EpisodeEntity? = episodeDao.get(id)
     suspend fun episodesOnce(animeId: Long): List<EpisodeEntity> = episodeDao.list(animeId)
 
-    suspend fun clearHistory(animeId: Long) {
+    suspend fun clearHistory(animeId: Long, markUnwatched: Boolean = false) = db.withTransaction {
         animeDao.clearHistory(animeId)
-        episodeDao.clearHistory(animeId)
+        if (markUnwatched) episodeDao.clearHistoryAndUnseen(animeId) else episodeDao.clearHistory(animeId)
     }
 
     /** The anime tapped in a catalogue: creates it in the database if new and returns its id. */

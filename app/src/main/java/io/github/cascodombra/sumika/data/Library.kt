@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.data
 
+import androidx.room.withTransaction
 import io.github.cascodombra.sumika.tracking.recordCompletion
 import android.content.Context
 import eu.kanade.tachiyomi.source.Source
@@ -67,9 +68,9 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     }
 
     /** Removes a series from the history: its read time and last-read dates go back to zero. */
-    suspend fun clearHistory(mangaId: Long) {
+    suspend fun clearHistory(mangaId: Long, markUnread: Boolean = false) = db.withTransaction {
         mangaDao.clearHistory(mangaId)
-        chapterDao.clearHistory(mangaId)
+        if (markUnread) chapterDao.clearHistoryAndUnread(mangaId) else chapterDao.clearHistory(mangaId)
     }
 
     suspend fun mangaOnce(id: Long): MangaEntity? = mangaDao.get(id)

@@ -10,6 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,9 +24,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.backup.AutoBackup
+import io.github.cascodombra.sumika.backup.AutoBackupFrequency
 import io.github.cascodombra.sumika.backup.Backups
 import io.github.cascodombra.sumika.backup.SumikaBackup
+import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,6 +87,9 @@ fun BackupSettingsPage() {
     }
 
     Spacer(Modifier.height(20.dp))
+    AutoBackupSection()
+
+    Spacer(Modifier.height(20.dp))
     FolderSyncSection()
 
     pending?.let { (backup, other) ->
@@ -111,6 +120,109 @@ fun BackupSettingsPage() {
                 TextButton(onClick = { pending = null }) { Text(stringResource(R.string.cancel), color = SumikaColors.textSecondary) }
             },
         )
+    }
+}
+
+/** Scheduled backups into a folder chosen by the user (OpenDocumentTree). */
+@Composable
+private fun AutoBackupSection() {
+    val context = LocalContext.current
+    val res = context.resources
+    var frequency by remember { mutableStateOf(AutoBackup.frequency(context)) }
+    var keepLast by remember { mutableIntStateOf(AutoBackup.keepLast(context)) }
+    var folderUri by remember { mutableStateOf(AutoBackup.folder(context)) }
+    var folderName by remember { mutableStateOf(AutoBackup.folderName(context)) }
+    var hasPermission by remember { mutableStateOf(AutoBackup.hasValidFolder(context)) }
+    var last by remember { mutableLongStateOf(AutoBackup.lastBackup(context)) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching { AutoBackup.setFolder(context, uri) }
+            .onSuccess {
+                folderUri = AutoBackup.folder(context)
+                folderName = AutoBackup.folderName(context)
+                hasPermission = AutoBackup.hasValidFolder(context)
+                last = AutoBackup.lastBackup(context)
+                errorMsg = null
+            }
+            .onFailure { errorMsg = res.getString(R.string.backup_failed, it.message ?: it.javaClass.simpleName) }
+    }
+
+    GroupTitle(stringResource(R.string.auto_backup_title))
+    ChoiceRow(
+        title = stringResource(R.string.auto_backup_frequency),
+        hint = stringResource(R.string.auto_backup_frequency_hint),
+        options = AutoBackupFrequency.entries,
+        selected = frequency,
+        label = { f ->
+            when (f) {
+                AutoBackupFrequency.OFF -> stringResource(R.string.auto_backup_off)
+                AutoBackupFrequency.EVERY_6_HOURS -> stringResource(R.string.auto_backup_6h)
+                AutoBackupFrequency.DAILY -> stringResource(R.string.auto_backup_daily)
+                AutoBackupFrequency.EVERY_2_DAYS -> stringResource(R.string.auto_backup_2days)
+                AutoBackupFrequency.WEEKLY -> stringResource(R.string.auto_backup_weekly)
+            }
+        },
+    ) {
+        frequency = it
+        AutoBackup.setFrequency(context, it)
+        hasPermission = AutoBackup.hasValidFolder(context)
+    }
+    ChoiceRow(
+        title = stringResource(R.string.auto_backup_keep),
+        hint = stringResource(R.string.auto_backup_keep_hint),
+        options = (AutoBackup.MIN_KEEP..AutoBackup.MAX_KEEP).toList(),
+        selected = keepLast,
+        label = { it.toString() },
+    ) {
+        keepLast = it
+        AutoBackup.setKeepLast(context, it)
+    }
+    ActionRow(
+        title = stringResource(R.string.auto_backup_folder),
+        value = folderName ?: folderUri?.let { stringResource(R.string.auto_backup_folder_none) } ?: stringResource(R.string.auto_backup_folder_none),
+        action = stringResource(if (folderUri == null) R.string.sync_choose else R.string.sync_change),
+    ) { pick.launch(null) }
+    if (folderUri != null) {
+        ActionRow(
+            title = stringResource(R.string.auto_backup_folder_remove),
+            value = null,
+            action = stringResource(R.string.auto_backup_folder_remove_action),
+        ) {
+            AutoBackup.setFolder(context, null)
+            folderUri = null
+            folderName = null
+            hasPermission = false
+            errorMsg = null
+        }
+    }
+    if (frequency != AutoBackupFrequency.OFF && folderUri == null) {
+        Text(
+            stringResource(R.string.auto_backup_folder_missing),
+            color = SumikaColors.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
+    } else if (folderUri != null && !hasPermission) {
+        Text(
+            stringResource(R.string.auto_backup_permission_lost),
+            color = SumikaColors.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
+    }
+    val lastText = if (last > 0L) TimeFormat.date(last) else stringResource(R.string.auto_backup_last_never)
+    Text(
+        stringResource(R.string.auto_backup_last, lastText),
+        color = SumikaColors.textSecondary,
+        fontSize = 13.sp,
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
+    errorMsg?.let {
+        Text(it, color = SumikaColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp))
     }
 }
 

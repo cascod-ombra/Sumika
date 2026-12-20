@@ -193,6 +193,7 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
     val app = context.applicationContext as SumikaApplication
     val scope = rememberCoroutineScope()
     val history by remember { app.library.history() }.collectAsStateWithLifecycle(null)
+    var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val res = context.resources
     SubPage(stringResource(R.string.library_history), onBack) {
         if (AppPrefs.incognito(context)) {
@@ -227,12 +228,23 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
                     ),
                     onClick = { h.chapterId?.let(onRead) ?: onOpenManga(h.manga.id) },
                 ) {
-                    IconButton(onClick = { scope.launch { app.library.clearHistory(h.manga.id) } }) {
+                    IconButton(onClick = { pendingClear = h.manga.id to h.manga.title }) {
                         Icon(Icons.Outlined.Close, stringResource(R.string.history_remove), tint = SumikaColors.textSecondary)
                     }
                 }
             }
         }
+    }
+    pendingClear?.let { (mangaId, title) ->
+        io.github.cascodombra.sumika.ui.common.ClearHistoryDialog(
+            seriesTitle = title,
+            isAnime = false,
+            onDismiss = { pendingClear = null },
+            onConfirm = { markUnread ->
+                pendingClear = null
+                scope.launch { app.library.clearHistory(mangaId, markUnread) }
+            },
+        )
     }
 }
 
