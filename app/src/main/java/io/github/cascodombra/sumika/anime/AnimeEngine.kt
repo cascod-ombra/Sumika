@@ -8,6 +8,7 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.datasource.cache.CacheDataSource
@@ -16,6 +17,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleExtractor
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.anime.download.AnimeDownloads
@@ -136,18 +141,51 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
             .setCacheWriteDataSinkFactory(null)
             .setFlags(0)
         val factory = DefaultMediaSourceFactory(data)
-        val subtitles = meta.subtitles.filter { File(it.path).isFile }.mapIndexed { i, sub ->
-            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.fromFile(File(sub.path)))
-                .setMimeType(sub.mime)
-                .setLabel(sub.lang.ifBlank { "Track ${i + 1}" })
-                .setLanguage(sub.lang)
-                .setSelectionFlags(if (i == 0) C.SELECTION_FLAG_DEFAULT else 0)
-                .build()
-        }
-        val item = meta.request.toDownloadRequest().toMediaItem(
-            MediaItem.Builder().setSubtitleConfigurations(subtitles),
-        )
+        val item = meta.request.toDownloadRequest().toMediaItem(MediaItem.Builder())
         val main = factory.createMediaSource(item)
+        // Read local subtitle files directly through DefaultDataSource instead of the download
+        // CacheDataSource so they never hit SimpleCache with the per-episode cache key factory.
+        val localData = androidx.media3.datasource.DefaultDataSource.Factory(context)
+        val subParserFactory = DefaultSubtitleParserFactory()
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val subs = meta.subtitles
+            .filter { sub ->
+                File(sub.path).isFile && subParserFactory.supportsFormat(
+                    Format.Builder().setSampleMimeType(sub.mime).build(),
+                )
+            }
+            .mapIndexed { i, sub ->
+                val format = Format.Builder()
+                    .setSampleMimeType(sub.mime)
+                    .setLanguage(sub.lang)
+                    .setLabel(sub.lang.ifBlank { "Track ${i + 1}" })
+                    .setSelectionFlags(if (i == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+                val extractors = ExtractorsFactory {
+                    arrayOf(SubtitleExtractor(subParserFactory.create(format), format))
+                }
+                ProgressiveMediaSource.Factory(localData, extractors)
+                    .createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(File(sub.path))))
+                    .also { ms ->
+                        ms.addEventListener(
+                            mainHandler,
+                            object : androidx.media3.exoplayer.source.MediaSourceEventListener {
+                                override fun onLoadError(
+                                    windowIndex: Int,
+                                    mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
+                                    loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                                    mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                                    error: java.io.IOException,
+                                    wasCanceled: Boolean,
+                                ) {
+                                    if (!wasCanceled) {
+                                        Log.w(TAG, "Failed to load subtitle ep=$episodeId index=$i path=${sub.path}", error)
+                                    }
+                                }
+                            },
+                        )
+                    }
+            }
         val audio = meta.audioTracks.filter { it.url.isNotBlank() }.map { track ->
             factory.createMediaSource(
                 MediaItem.Builder()
@@ -157,7 +195,8 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
                     .build(),
             )
         }
-        return if (audio.isEmpty()) main else MergingMediaSource(main, *audio.toTypedArray())
+        val extra = subs + audio
+        return if (extra.isEmpty()) main else MergingMediaSource(main, *extra.toTypedArray())
     }
 
     private fun deleteWatchedDownloads(ids: List<Long>) {
