@@ -1,6 +1,9 @@
 package io.github.cascodombra.sumika.ui.reader
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -40,10 +43,17 @@ import kotlinx.coroutines.Dispatchers
 import io.github.cascodombra.sumika.reader.CropBorders
 import io.github.cascodombra.sumika.reader.PageScale
 import io.github.cascodombra.sumika.reader.ReaderBackground
+import io.github.cascodombra.sumika.reader.ReaderOrientation
 import io.github.cascodombra.sumika.reader.ReaderPrefs
 import io.github.cascodombra.sumika.reader.ReaderSettings
+import io.github.cascodombra.sumika.reader.holdScrollDirection
+import io.github.cascodombra.sumika.reader.holdScrollSpeedDp
+import io.github.cascodombra.sumika.reader.resolveReaderBackground
+import io.github.cascodombra.sumika.reader.resolveReaderOrientation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +108,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -134,6 +145,7 @@ import io.github.cascodombra.sumika.data.ChapterEntity
 import io.github.cascodombra.sumika.data.MangaEntity
 import io.github.cascodombra.sumika.data.ReaderMode
 import io.github.cascodombra.sumika.designsystem.theme.DarkColors
+import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.reader.PageLoader
 import io.github.cascodombra.sumika.reader.PageState
 import kotlinx.coroutines.CancellationException
@@ -150,6 +162,8 @@ import kotlin.math.roundToInt
 /** Dopo quanto tempo senza girare pagina né toccare lo schermo si smette di contare il tempo di lettura. */
 private const val IDLE_AFTER_MS = 3 * 60 * 1000L
 private const val FLUSH_EVERY_MS = 15_000L
+/** Tempo minimo di pressione ferma prima che parta lo scorrimento continuo nella striscia. */
+private const val HOLD_SCROLL_DELAY_MS = 250L
 
 /** Lettore a schermo intero. Passando al capitolo seguente resta aperto e cambia solo il capitolo. */
 @Composable
@@ -158,6 +172,11 @@ fun ReaderScreen(startChapterId: Long, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val settings by remember { ReaderPrefs.flow(context) }.collectAsState()
+    var loadedMangaId by remember { mutableStateOf<Long?>(null) }
+    var seriesOrientation by remember { mutableStateOf<String?>(null) }
+    var seriesBackground by remember { mutableStateOf<String?>(null) }
+    val effectiveOrientation = resolveReaderOrientation(seriesOrientation, settings.orientation)
+    val effectiveBackground = resolveReaderBackground(seriesBackground, settings.background)
     // Full-size pages can otherwise occupy the shared image cache back on Home.
     // Keep a small working set, and leave the cache alone between chapters.
     DisposableEffect(context) {
@@ -168,8 +187,51 @@ fun ReaderScreen(startChapterId: Long, onBack: () -> Unit) {
     }
     Immersive(settings.fullscreen)
     KeepScreenOn(settings.keepScreenOn)
-    Box(Modifier.fillMaxSize().background(backgroundColor(settings.background))) {
-        key(chapterId) { ChapterReader(chapterId, onBack, onOpenChapter = { chapterId = it }) }
+    ApplyOrientation(effectiveOrientation)
+    Box(Modifier.fillMaxSize().background(backgroundColor(effectiveBackground, ThemeState.light))) {
+        key(chapterId) {
+            ChapterReader(
+                chapterId = chapterId,
+                onBack = onBack,
+                onOpenChapter = { chapterId = it },
+                seriesOrientation = seriesOrientation,
+                seriesBackground = seriesBackground,
+                onSeriesLoaded = { mangaId, o, b ->
+                    if (loadedMangaId != mangaId) {
+                        loadedMangaId = mangaId
+                        seriesOrientation = o
+                        seriesBackground = b
+                    }
+                },
+                onSeriesOrientation = { seriesOrientation = it },
+                onSeriesBackground = { seriesBackground = it },
+            )
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun screenOrientation(o: ReaderOrientation): Int = when (o) {
+    ReaderOrientation.FREE -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    ReaderOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    ReaderOrientation.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+}
+
+@Composable
+private fun ApplyOrientation(orientation: ReaderOrientation) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val original = remember(activity) { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    LaunchedEffect(activity, orientation) {
+        activity?.requestedOrientation = screenOrientation(orientation)
+    }
+    DisposableEffect(activity) {
+        onDispose { activity?.requestedOrientation = original }
     }
 }
 
@@ -195,10 +257,11 @@ private fun KeepScreenOn(enabled: Boolean) {
     }
 }
 
-private fun backgroundColor(b: ReaderBackground): Color = when (b) {
+private fun backgroundColor(b: ReaderBackground, lightTheme: Boolean): Color = when (b) {
     ReaderBackground.BLACK -> Color.Black
     ReaderBackground.GREY -> Color(0xFF2B2B2B)
     ReaderBackground.WHITE -> Color.White
+    ReaderBackground.AUTO -> if (lightTheme) Color.White else Color.Black
 }
 
 private sealed interface Load {
@@ -214,7 +277,16 @@ private sealed interface Load {
 }
 
 @Composable
-private fun ChapterReader(chapterId: Long, onBack: () -> Unit, onOpenChapter: (Long) -> Unit) {
+private fun ChapterReader(
+    chapterId: Long,
+    onBack: () -> Unit,
+    onOpenChapter: (Long) -> Unit,
+    seriesOrientation: String?,
+    seriesBackground: String?,
+    onSeriesLoaded: (Long, String?, String?) -> Unit,
+    onSeriesOrientation: (String?) -> Unit,
+    onSeriesBackground: (String?) -> Unit,
+) {
     val context = LocalContext.current
     val library = (context.applicationContext as SumikaApplication).library
     val scope = rememberCoroutineScope()
@@ -285,7 +357,16 @@ private fun ChapterReader(chapterId: Long, onBack: () -> Unit, onOpenChapter: (L
                 ) { Text(stringResource(R.string.update_retry)) }
             }
         }
-        is Load.Ready -> LoadedReader(l, onBack, onOpenChapter)
+        is Load.Ready -> LoadedReader(
+            state = l,
+            onBack = onBack,
+            onOpenChapter = onOpenChapter,
+            seriesOrientation = seriesOrientation,
+            seriesBackground = seriesBackground,
+            onSeriesLoaded = onSeriesLoaded,
+            onSeriesOrientation = onSeriesOrientation,
+            onSeriesBackground = onSeriesBackground,
+        )
     }
 }
 
@@ -312,7 +393,16 @@ private data class PageLook(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (Long) -> Unit) {
+private fun LoadedReader(
+    state: Load.Ready,
+    onBack: () -> Unit,
+    onOpenChapter: (Long) -> Unit,
+    seriesOrientation: String?,
+    seriesBackground: String?,
+    onSeriesLoaded: (Long, String?, String?) -> Unit,
+    onSeriesOrientation: (String?) -> Unit,
+    onSeriesBackground: (String?) -> Unit,
+) {
     val context = LocalContext.current
     val library = (context.applicationContext as SumikaApplication).library
     val scope = rememberCoroutineScope()
@@ -333,6 +423,9 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
     val privateReading = AppPrefs.incognito(context)
     val look = PageLook(settings.scale, pageColorFilter(settings), settings.cropBorders && !privateReading, settings.stripGap, settings.stripSidePadding)
 
+    LaunchedEffect(state.manga.id) {
+        onSeriesLoaded(state.manga.id, state.manga.readerOrientation, state.manga.readerBackground)
+    }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
     // Avanzamento: salvato poco dopo ogni cambio di pagina.
@@ -441,6 +534,8 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
             StripReader(
                 loader, start, jumpTo, look,
                 autoSpeedDp = if (autoRunning && !touching && !showUi) settings.autoScrollSpeed else 0,
+                holdEnabled = settings.holdToScroll && !showUi,
+                holdSpeedDp = holdScrollSpeedDp(settings.holdScrollSpeed),
                 onAutoEnd = { autoRunning = false },
                 onJumped = { jumpTo = null }, onPage = { current = it }, onTap = onTapZone, end = end,
             )
@@ -521,6 +616,16 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
                     mode = chosen
                     jumpTo = current
                     if (!privateReading) scope.launch { library.setReaderMode(state.manga.id, chosen) }
+                },
+                seriesOrientation = seriesOrientation,
+                onSeriesOrientation = { chosen ->
+                    onSeriesOrientation(chosen)
+                    if (!privateReading) scope.launch { library.setReaderOrientation(state.manga.id, chosen) }
+                },
+                seriesBackground = seriesBackground,
+                onSeriesBackground = { chosen ->
+                    onSeriesBackground(chosen)
+                    if (!privateReading) scope.launch { library.setReaderBackground(state.manga.id, chosen) }
                 },
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             )
@@ -664,6 +769,8 @@ private fun StripReader(
     jumpTo: Int?,
     look: PageLook,
     autoSpeedDp: Int,
+    holdEnabled: Boolean,
+    holdSpeedDp: Int,
     onAutoEnd: () -> Unit,
     onJumped: () -> Unit,
     onPage: (Int) -> Unit,
@@ -673,6 +780,8 @@ private fun StripReader(
     val count = loader.pages.size
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
     var size by remember { mutableStateOf(IntSize.Zero) }
+    val currentSize by rememberUpdatedState(size)
+    var holdDirection by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     LaunchedEffect(list) {
         snapshotFlow {
@@ -709,6 +818,22 @@ private fun StripReader(
             last = now
         }
     }
+    // Hold-to-scroll: scrolls smoothly while held still in the upper or lower third.
+    LaunchedEffect(holdDirection, holdSpeedDp) {
+        if (holdDirection == 0 || holdSpeedDp <= 0) return@LaunchedEffect
+        val pxPerSecond = with(density) { holdSpeedDp.dp.toPx() } * holdDirection
+        var last = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (last != 0L) {
+                val dy = pxPerSecond * (now - last) / 1_000_000_000f
+                list.scroll { scrollBy(dy) }
+                if (holdDirection > 0 && !list.canScrollForward) break
+                if (holdDirection < 0 && !list.canScrollBackward) break
+            }
+            last = now
+        }
+    }
     val side = (size.width * look.sidePercent / 100f)
     LazyColumn(
         state = list,
@@ -717,6 +842,48 @@ private fun StripReader(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { size = it }
+            .pointerInput(holdEnabled) {
+                if (!holdEnabled) {
+                    holdDirection = 0
+                    return@pointerInput
+                }
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val zoneDir = holdScrollDirection(down.position.y, currentSize.height)
+                    if (zoneDir == 0) return@awaitEachGesture
+                    // Returns null when the timeout expires without lifting, dragging, or adding a finger.
+                    val interrupted = withTimeoutOrNull(HOLD_SCROLL_DELAY_MS) {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val active = event.changes.filter { it.pressed }
+                            if (active.size != 1) return@withTimeoutOrNull true
+                            val change = active.first()
+                            if (change.id != down.id) return@withTimeoutOrNull true
+                            if ((change.position - down.position).getDistance() > slop) return@withTimeoutOrNull true
+                            if (change.isConsumed) return@withTimeoutOrNull true
+                        }
+                    }
+                    if (interrupted != null) return@awaitEachGesture
+                    holdDirection = zoneDir
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                // Consume lift so holding never triggers a tap toggle/page jump on release.
+                                change.consume()
+                                break
+                            }
+                            if (event.changes.count { it.pressed } > 1) break
+                            if ((change.position - down.position).getDistance() > slop) break
+                            change.consume()
+                        }
+                    } finally {
+                        holdDirection = 0
+                    }
+                }
+            }
             .pointerInput(Unit) { detectTapGestures { onTap(zoneOf(it, size, ReaderMode.LONG_STRIP)) } },
     ) {
         items(count, key = { it }) { index -> StripPage(loader, index, look) }

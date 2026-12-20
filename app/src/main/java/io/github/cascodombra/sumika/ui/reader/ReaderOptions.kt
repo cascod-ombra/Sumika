@@ -32,8 +32,10 @@ import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.data.ReaderMode
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.DarkColors
+import io.github.cascodombra.sumika.reader.HoldScrollSpeed
 import io.github.cascodombra.sumika.reader.PageScale
 import io.github.cascodombra.sumika.reader.ReaderBackground
+import io.github.cascodombra.sumika.reader.ReaderOrientation
 import io.github.cascodombra.sumika.reader.ReaderSettings
 import kotlin.math.roundToInt
 
@@ -47,6 +49,10 @@ fun ReaderOptions(
     onChange: ((ReaderSettings) -> ReaderSettings) -> Unit,
     seriesMode: ReaderMode? = null,
     onSeriesMode: (ReaderMode) -> Unit = {},
+    seriesOrientation: String? = null,
+    onSeriesOrientation: (String?) -> Unit = {},
+    seriesBackground: String? = null,
+    onSeriesBackground: (String?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
@@ -54,6 +60,23 @@ fun ReaderOptions(
         if (seriesMode != null) {
             Choices(ReaderMode.entries, seriesMode, { stringResource(modeLabel(it)) }, onSeriesMode)
             Hint(stringResource(R.string.reader_mode_hint))
+
+            Group(stringResource(R.string.ropt_group_series))
+            Hint(stringResource(R.string.ropt_series_hint))
+            Label(stringResource(R.string.ropt_orientation))
+            val pickedOrientation = ReaderOrientation.entries.firstOrNull { it.name == seriesOrientation }
+            Choices(
+                listOf<ReaderOrientation?>(null) + ReaderOrientation.entries,
+                pickedOrientation,
+                { o -> stringResource(if (o == null) R.string.ropt_follow_global else orientationLabel(o)) },
+            ) { o -> onSeriesOrientation(o?.name) }
+            Label(stringResource(R.string.ropt_background))
+            val pickedBackground = ReaderBackground.entries.firstOrNull { it.name == seriesBackground }
+            Choices(
+                listOf<ReaderBackground?>(null) + ReaderBackground.entries,
+                pickedBackground,
+                { b -> stringResource(if (b == null) R.string.ropt_follow_global else backgroundLabel(b)) },
+            ) { b -> onSeriesBackground(b?.name) }
         } else {
             Choices(ReaderMode.entries, settings.defaultMode, { stringResource(modeLabel(it)) }) { m -> onChange { it.copy(defaultMode = m) } }
             Hint(stringResource(R.string.ropt_default_mode_hint))
@@ -66,6 +89,9 @@ fun ReaderOptions(
         Label(stringResource(R.string.ropt_background))
         Hint(stringResource(R.string.ropt_background_hint))
         Choices(ReaderBackground.entries, settings.background, { stringResource(backgroundLabel(it)) }) { v -> onChange { it.copy(background = v) } }
+        Label(stringResource(R.string.ropt_orientation))
+        Hint(stringResource(R.string.ropt_orientation_hint))
+        Choices(ReaderOrientation.entries, settings.orientation, { stringResource(orientationLabel(it)) }) { v -> onChange { it.copy(orientation = v) } }
         Toggle(stringResource(R.string.ropt_crop), stringResource(R.string.ropt_crop_hint), settings.cropBorders) { v -> onChange { it.copy(cropBorders = v) } }
         Toggle(stringResource(R.string.ropt_page_number), null, settings.showPageNumber) { v -> onChange { it.copy(showPageNumber = v) } }
         Toggle(stringResource(R.string.ropt_fullscreen), null, settings.fullscreen) { v -> onChange { it.copy(fullscreen = v) } }
@@ -74,6 +100,11 @@ fun ReaderOptions(
         Group(stringResource(R.string.ropt_group_strip))
         Stepper(stringResource(R.string.ropt_strip_gap), settings.stripGap, 0..32, "dp") { v -> onChange { it.copy(stripGap = v) } }
         Stepper(stringResource(R.string.ropt_strip_side), settings.stripSidePadding, 0..25, "%") { v -> onChange { it.copy(stripSidePadding = v) } }
+        Toggle(stringResource(R.string.ropt_hold_scroll), stringResource(R.string.ropt_hold_scroll_hint), settings.holdToScroll) { v -> onChange { it.copy(holdToScroll = v) } }
+        if (settings.holdToScroll) {
+            Label(stringResource(R.string.ropt_hold_speed))
+            Choices(HoldScrollSpeed.entries, settings.holdScrollSpeed, { stringResource(holdSpeedLabel(it)) }) { v -> onChange { it.copy(holdScrollSpeed = v) } }
+        }
 
         Group(stringResource(R.string.ropt_group_colors))
         Stepper(stringResource(R.string.ropt_dim), settings.dim, 0..80, "%") { v -> onChange { it.copy(dim = v) } }
@@ -191,4 +222,17 @@ private fun backgroundLabel(b: ReaderBackground): Int = when (b) {
     ReaderBackground.BLACK -> R.string.ropt_bg_black
     ReaderBackground.GREY -> R.string.ropt_bg_grey
     ReaderBackground.WHITE -> R.string.ropt_bg_white
+    ReaderBackground.AUTO -> R.string.ropt_bg_auto
+}
+
+private fun orientationLabel(o: ReaderOrientation): Int = when (o) {
+    ReaderOrientation.FREE -> R.string.ropt_orient_free
+    ReaderOrientation.PORTRAIT -> R.string.ropt_orient_portrait
+    ReaderOrientation.LANDSCAPE -> R.string.ropt_orient_landscape
+}
+
+private fun holdSpeedLabel(s: HoldScrollSpeed): Int = when (s) {
+    HoldScrollSpeed.SLOW -> R.string.ropt_speed_slow
+    HoldScrollSpeed.NORMAL -> R.string.ropt_speed_normal
+    HoldScrollSpeed.FAST -> R.string.ropt_speed_fast
 }
