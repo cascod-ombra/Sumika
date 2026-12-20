@@ -70,7 +70,7 @@
     <string name="appearance_theme">App colour</string>
     <string name="appearance_theme_hint">Used by buttons, the tab bar and highlights across the app.</string>
     <string name="theme_green">Green</string>
-    <string name="theme_emerald">Emerald</string>
+    <string name="theme_white">White</string>
     <string name="theme_indigo">Indigo</string>
     <string name="theme_cyan">Cyan</string>
     <string name="theme_amber">Amber</string>
@@ -146,7 +146,7 @@
     <string name="ext_installed">Installed (%1$d)</string>
     <string name="ext_available">Available (%1$d)</string>
     <string name="ext_search">Search extensions</string>
-    <string name="ext_lang_any">All languages</string>
+    <string name="ext_lang_chip">Languages: %1$s</string>
     <string name="ext_lang_multi">Multi</string>
     <string name="ext_show_nsfw">Show 18+</string>
     <string name="ext_install">Install</string>
@@ -155,6 +155,7 @@
     <string name="ext_store_moved_anime">This is an anime repository: it was added to the anime extensions. Switch to Anime in Home to install them.</string>
     <string name="ext_store_moved_manga">This is a manga repository: it was added to the manga extensions. Switch to Manga in Home to install them.</string>
     <string name="ext_err_network">Could not reach the repository</string>
+    <string name="ext_err_offline">No connection to the repository. Check Wi-Fi or mobile data (and any VPN or private DNS), then try again.</string>
     <string name="ext_repo_trust_warning">Add only repositories you trust. Extensions run code inside Sumika and can see what you browse on their sites. Sumika does not check or host them.</string>
     <string name="ext_repo_where">Where do I find a repository?</string>
     <string name="language_english_only">Sumika is in English for now. Translations (Italian, French and more) will come in a later update.</string>
@@ -582,4 +583,13 @@
     <plurals name="wrapped_sources"><item quantity="one">%1$d source</item><item quantity="other">%1$d sources</item></plurals>
     <plurals name="wrapped_days"><item quantity="one">%1$d day</item><item quantity="other">%1$d days</item></plurals>
     <plurals name="wrapped_active_days"><item quantity="one">%1$d active day</item><item quantity="other">%1$d active days</item></plurals>
+    <string name="appearance_mode">Theme</string>
+    <string name="appearance_mode_light">White</string>
+    <string name="appearance_mode_dark">Black</string>
+    <string name="explore_languages_search">Search languages</string>
+    <string name="ext_repo_recommended">Recommended</string>
+    <string name="ext_repo_kind_manga">Manga · the most used community repository</string>
+    <string name="ext_repo_kind_anime">Anime · many sources, Italian ones too</string>
+    <string name="ext_repo_use">Use</string>
+    <string name="ext_repo_picked">Selected</string>
 </resources>

@@ -19,6 +19,14 @@ object AppPrefs {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_THEME, choice.key).apply()
     }
 
+    /** White theme unless the user picked the black one. */
+    fun lightTheme(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("light_theme", false)
+
+    fun setLightTheme(context: Context, on: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean("light_theme", on).apply()
+    }
+
     fun coverColors(context: Context): Boolean =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_COVER_COLORS, true)
 

@@ -57,7 +57,7 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
         )
         Row {
             options.forEachIndexed { i, label ->
-                val color by animateColorAsState(if (i == selected) SumikaColors.onAccent else Color.White, label = "segText")
+                val color by animateColorAsState(if (i == selected) SumikaColors.onAccent else SumikaColors.textPrimary, label = "segText")
                 Box(
                     Modifier
                         .width(segment)

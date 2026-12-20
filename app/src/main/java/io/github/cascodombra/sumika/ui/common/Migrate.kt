@@ -95,9 +95,9 @@ fun <S, T> MigrateScreen(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(SumikaColors.background).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = Color.White) }
+                IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = SumikaColors.textPrimary) }
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.migrate_title), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                    Text(stringResource(R.string.migrate_title), color = SumikaColors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Black)
                     Text(stringResource(R.string.migrate_from, fromSource), color = SumikaColors.textSecondary, fontSize = 13.sp)
                 }
             }
@@ -110,8 +110,8 @@ fun <S, T> MigrateScreen(
                 keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) searched = query.trim() }),
                 shape = RoundedCornerShape(50),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                    focusedBorderColor = SumikaColors.accent, unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                    focusedTextColor = SumikaColors.textPrimary, unfocusedTextColor = SumikaColors.textPrimary,
+                    focusedBorderColor = SumikaColors.accent, unfocusedBorderColor = SumikaColors.textPrimary.copy(alpha = 0.15f),
                     cursorColor = SumikaColors.accent,
                 ),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -121,7 +121,7 @@ fun <S, T> MigrateScreen(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
             if (sources.isEmpty()) {
-                Text(stringResource(R.string.migrate_no_sources), color = Color.White, modifier = Modifier.padding(20.dp))
+                Text(stringResource(R.string.migrate_no_sources), color = SumikaColors.textPrimary, modifier = Modifier.padding(20.dp))
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
                 items(sources, key = { "${sourceId(it)}:$searched" }) { s ->
@@ -158,7 +158,7 @@ private fun <S, T> SourceResults(
     val list = result?.getOrNull().orEmpty()
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(sourceName(source), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(sourceName(source), color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(
                 when {
                     result == null -> stringResource(R.string.global_searching)
@@ -203,13 +203,13 @@ private fun ConfirmMigration(
     AlertDialog(
         onDismissRequest = { if (!busy) onCancel() },
         containerColor = SumikaColors.elevatedSurface,
-        title = { Text(stringResource(R.string.migrate_confirm_title), color = Color.White) },
+        title = { Text(stringResource(R.string.migrate_confirm_title), color = SumikaColors.textPrimary) },
         text = {
             Column {
-                Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(title, color = SumikaColors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text(source, color = SumikaColors.textSecondary, fontSize = 13.sp)
                 Spacer(Modifier.height(14.dp))
-                Text(stringResource(R.string.migrate_include), color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.migrate_include), color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold)
                 Check(stringResource(R.string.migrate_chapters), chapters, !busy) { chapters = it }
                 if (withCategories) Check(stringResource(R.string.migrate_categories), categories, !busy) { categories = it }
                 Spacer(Modifier.height(8.dp))
@@ -242,7 +242,7 @@ private fun ConfirmMigration(
                 else Text(stringResource(R.string.migrate_start), color = SumikaColors.accent, fontWeight = FontWeight.Bold)
             }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onCancel) { Text(stringResource(R.string.cancel), color = Color.White) } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onCancel) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
     )
     return null
 }
@@ -254,7 +254,7 @@ private fun Check(label: String, checked: Boolean, enabled: Boolean, onChange: (
             checked = checked, onCheckedChange = onChange, enabled = enabled,
             colors = CheckboxDefaults.colors(checkedColor = SumikaColors.accent, checkmarkColor = SumikaColors.onAccent),
         )
-        Text(label, color = Color.White, fontSize = 15.sp)
+        Text(label, color = SumikaColors.textPrimary, fontSize = 15.sp)
     }
 }
 

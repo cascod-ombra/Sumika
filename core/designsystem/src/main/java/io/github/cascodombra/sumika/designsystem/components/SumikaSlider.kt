@@ -39,6 +39,8 @@ fun SumikaSlider(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     onValueChangeFinished: () -> Unit = {},
+    /** Track colour; overlays on dark pages pass a light one. */
+    track: Color = SumikaColors.textPrimary.copy(alpha = 0.18f),
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var held by remember { mutableStateOf(false) }
@@ -83,7 +85,7 @@ fun SumikaSlider(
         val h = 4.dp.toPx()
         val y = size.height / 2
         val x = left + width * (if (rtl) 1f - fraction else fraction)
-        drawRoundRect(Color.White.copy(alpha = 0.18f), Offset(left, y - h / 2), Size(width, h), CornerRadius(h / 2))
+        drawRoundRect(track, Offset(left, y - h / 2), Size(width, h), CornerRadius(h / 2))
         val activeStart = if (rtl) x else left
         drawRoundRect(accent, Offset(activeStart, y - h / 2), Size(if (rtl) left + width - x else x - left, h), CornerRadius(h / 2))
         drawCircle(accent, r, Offset(x, y))

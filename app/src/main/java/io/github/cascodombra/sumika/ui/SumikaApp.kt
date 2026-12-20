@@ -252,7 +252,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 .padding(horizontal = 16.dp, vertical = TabBarMargin)
                 .sumikaGlass(hazeState),
         )
-        openChapter?.let { id -> ReaderScreen(startChapterId = id, onBack = { openChapter = null }) }
+        openChapter?.let { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } }
         if (mode == ContentMode.ANIME) AnimeOverlays()
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })
@@ -267,9 +267,9 @@ private fun GlassTabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifi
     ) {
         Tab.entries.forEach { t ->
             val isSelected = t == selected
-            val color by animateColorAsState(if (isSelected) SumikaColors.accent else Color.White, label = "tabColor")
+            val color by animateColorAsState(if (isSelected) SumikaColors.accent else SumikaColors.textPrimary, label = "tabColor")
             // Pillola più scura dietro la scheda aperta.
-            val pill by animateColorAsState(if (isSelected) Color.Black.copy(alpha = 0.38f) else Color.Transparent, label = "tabPill")
+            val pill by animateColorAsState(if (isSelected) SumikaColors.textPrimary.copy(alpha = if (io.github.cascodombra.sumika.designsystem.theme.ThemeState.light) 0.07f else 0.38f) else Color.Transparent, label = "tabPill")
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
             val scale by animateFloatAsState(if (pressed) 0.88f else 1f, label = "tabPress")

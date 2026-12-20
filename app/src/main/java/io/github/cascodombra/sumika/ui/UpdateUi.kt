@@ -76,7 +76,7 @@ fun CheckUpdatesButton() {
     }) {
         Text(
             stringResource(if (state.checking) R.string.update_checking else R.string.update_check),
-            color = Color.White,
+            color = SumikaColors.textPrimary,
         )
     }
     result?.let { Text(stringResource(it), color = SumikaColors.textSecondary, fontSize = 13.sp) }
@@ -102,13 +102,13 @@ fun UpdateDialog() {
     AlertDialog(
         onDismissRequest = { if (!state.installing) updater.closeDialog() },
         containerColor = SumikaColors.elevatedSurface,
-        titleContentColor = Color.White,
+        titleContentColor = SumikaColors.textPrimary,
         title = { Text(stringResource(R.string.update_dialog_title, release.label)) },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                 val now = stringResource(R.string.update_dialog_current, BuildConfig.VERSION_NAME)
                 val important = if (release.important) " " + stringResource(R.string.update_dialog_important) else ""
-                Text(now + important, color = Color.White, fontSize = 14.sp)
+                Text(now + important, color = SumikaColors.textPrimary, fontSize = 14.sp)
                 if (release.notes.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
                     Text(release.notes, color = SumikaColors.textSecondary, fontSize = 13.sp)
@@ -118,7 +118,7 @@ fun UpdateDialog() {
                     release.apk == null ->
                         Text(stringResource(R.string.update_no_apk), color = SumikaColors.textSecondary, fontSize = 13.sp)
                     state.progress != null -> {
-                        Text(stringResource(R.string.update_downloading, state.progress ?: 0), color = Color.White, fontSize = 13.sp)
+                        Text(stringResource(R.string.update_downloading, state.progress ?: 0), color = SumikaColors.textPrimary, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(
                             progress = { (state.progress ?: 0) / 100f },
@@ -127,7 +127,7 @@ fun UpdateDialog() {
                         )
                     }
                     state.installing ->
-                        Text(stringResource(R.string.update_confirm_android), color = Color.White, fontSize = 13.sp)
+                        Text(stringResource(R.string.update_confirm_android), color = SumikaColors.textPrimary, fontSize = 13.sp)
                     !canInstall ->
                         Text(stringResource(R.string.update_need_permission), color = SumikaColors.textSecondary, fontSize = 13.sp)
                 }

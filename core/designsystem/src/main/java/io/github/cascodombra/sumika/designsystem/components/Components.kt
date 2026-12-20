@@ -54,7 +54,7 @@ fun ScreenHeader(title: String, modifier: Modifier = Modifier, actions: @Composa
     ) {
         Text(
             title,
-            color = Color.White,
+            color = SumikaColors.textPrimary,
             fontSize = 26.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp,
@@ -72,10 +72,10 @@ fun ScreenHeader(title: String, modifier: Modifier = Modifier, actions: @Composa
 fun PageHeader(title: String, backLabel: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = backLabel, tint = Color.White)
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = backLabel, tint = SumikaColors.textPrimary)
         }
         Spacer(Modifier.width(4.dp))
-        Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = SumikaColors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -84,7 +84,7 @@ fun PageHeader(title: String, backLabel: String, onBack: () -> Unit) {
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        color = Color.White,
+        color = SumikaColors.textPrimary,
         fontSize = 22.sp,
         fontWeight = FontWeight.ExtraBold,
         letterSpacing = (-0.4).sp,
@@ -96,7 +96,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun GroupTitle(text: String, hint: String? = null, modifier: Modifier = Modifier) {
     Column(modifier.padding(top = 22.dp, bottom = 4.dp)) {
-        Text(text, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(text, color = SumikaColors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         if (hint != null) {
             Spacer(Modifier.height(2.dp))
             Text(hint, color = SumikaColors.textSecondary, fontSize = 13.sp)
@@ -107,7 +107,7 @@ fun GroupTitle(text: String, hint: String? = null, modifier: Modifier = Modifier
 /** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. */
 @Composable
 fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) SumikaColors.accent else Color.White.copy(alpha = 0.10f), label = "pill")
+    val bg by animateColorAsState(if (selected) SumikaColors.accent else SumikaColors.textPrimary.copy(alpha = 0.10f), label = "pill")
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
@@ -119,7 +119,7 @@ fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
             label,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) SumikaColors.onAccent else Color.White,
+            color = if (selected) SumikaColors.onAccent else SumikaColors.textPrimary,
         )
     }
 }
@@ -134,7 +134,7 @@ fun NavigationRow(
     horizontalPadding: Dp = 16.dp,
     onClick: () -> Unit,
 ) = NavigationRow(
-    leading = { Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp)) },
+    leading = { Icon(icon, contentDescription = null, tint = SumikaColors.textPrimary, modifier = Modifier.size(24.dp)) },
     title = title,
     subtitle = subtitle,
     modifier = modifier,
@@ -162,7 +162,7 @@ fun NavigationRow(
         leading()
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(title, color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             if (subtitle != null) Text(subtitle, color = SumikaColors.textSecondary, fontSize = 13.sp)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = SumikaColors.textSecondary)
@@ -178,14 +178,14 @@ fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, icon:
     ) {
         if (icon != null) {
             Box(
-                Modifier.size(64.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.07f)),
+                Modifier.size(64.dp).clip(RoundedCornerShape(50)).background(SumikaColors.textPrimary.copy(alpha = 0.07f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, contentDescription = null, tint = SumikaColors.accent, modifier = Modifier.size(30.dp))
             }
             Spacer(Modifier.height(16.dp))
         }
-        Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(title, color = SumikaColors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(body, color = SumikaColors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
     }
@@ -198,7 +198,7 @@ fun SoftCard(modifier: Modifier = Modifier, content: @Composable RowScope.() -> 
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.07f))
+            .background(SumikaColors.textPrimary.copy(alpha = 0.07f))
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -224,7 +224,7 @@ fun SearchField(
             .fillMaxWidth()
             .height(52.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(Color.White)
+            .background(if (io.github.cascodombra.sumika.designsystem.theme.ThemeState.light) SumikaColors.cardSurface else SumikaColors.textPrimary)
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

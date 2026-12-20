@@ -29,7 +29,7 @@ fun SourceIcon(icon: String?) {
         contentAlignment = Alignment.Center,
     ) {
         if (icon == null || failed) {
-            Icon(Icons.Outlined.Public, null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(Icons.Outlined.Public, null, tint = SumikaColors.textPrimary, modifier = Modifier.size(22.dp))
         } else {
             AsyncImage(model = icon, contentDescription = null, onError = { failed = true }, modifier = Modifier.size(32.dp))
         }

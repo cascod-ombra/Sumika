@@ -389,7 +389,7 @@ fun AnimeLibrary() {
                         }
                     } else {
                         IconButton(onClick = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }) {
-                            Icon(Icons.Outlined.Sync, stringResource(R.string.anime_check_updates), tint = Color.White)
+                            Icon(Icons.Outlined.Sync, stringResource(R.string.anime_check_updates), tint = SumikaColors.textPrimary)
                         }
                     }
                 }
@@ -471,10 +471,10 @@ private fun AnimeUpdatesPage() {
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { PageHeader(stringResource(R.string.library_updates), stringResource(R.string.back)) { AnimeNav.libraryPage = null } }
                 if (progress.running) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(22.dp))
+                    CircularProgressIndicator(color = SumikaColors.textPrimary, strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(22.dp))
                 } else {
                     IconButton(onClick = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }) {
-                        Icon(Icons.Outlined.Sync, stringResource(R.string.anime_check_updates), tint = Color.White)
+                        Icon(Icons.Outlined.Sync, stringResource(R.string.anime_check_updates), tint = SumikaColors.textPrimary)
                     }
                 }
             }
@@ -558,7 +558,7 @@ fun AnimeDetailOverlay() {
 @Composable
 fun AnimeOverlays() {
     val episode = AnimeNav.playEpisode ?: return
-    AnimePlayerScreen(episodeId = episode, onBack = { AnimeNav.playEpisode = null })
+    io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { AnimePlayerScreen(episodeId = episode, onBack = { AnimeNav.playEpisode = null }) }
 }
 
 private const val REFRESH_AFTER_MS = 6 * 3600 * 1000L
@@ -704,7 +704,7 @@ private fun AnimeDetail(animeId: Long) {
                     )
                 }
                 Text(
-                    a.title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black, lineHeight = 34.sp,
+                    a.title, color = SumikaColors.textPrimary, fontSize = 30.sp, fontWeight = FontWeight.Black, lineHeight = 34.sp,
                     maxLines = 3, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 8.dp),
                 )
@@ -713,7 +713,7 @@ private fun AnimeDetail(animeId: Long) {
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 val by = listOfNotNull(a.author, a.artist?.takeIf { it != a.author }).joinToString(" · ")
-                if (by.isNotBlank()) Text(by, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                if (by.isNotBlank()) Text(by, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
                 Text(
                     listOf(
                         source?.name ?: stringResource(R.string.manga_missing_source_short),
@@ -734,12 +734,12 @@ private fun AnimeDetail(animeId: Long) {
                         ) {
                             Icon(
                                 if (a.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, null,
-                                tint = if (a.favorite) accent else Color.White, modifier = Modifier.size(18.dp),
+                                tint = if (a.favorite) accent else SumikaColors.textPrimary, modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 stringResource(if (a.favorite) R.string.manga_in_library else R.string.manga_add_library),
-                                color = if (a.favorite) accent else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                color = if (a.favorite) accent else SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                             )
                         }
                         if (next != null) {
@@ -768,7 +768,7 @@ private fun AnimeDetail(animeId: Long) {
         if (!description.isNullOrBlank()) item {
             var open by remember { mutableStateOf(false) }
             Text(
-                description, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp,
+                description, color = SumikaColors.textPrimary.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp,
                 maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 8.dp),
             )
@@ -780,7 +780,7 @@ private fun AnimeDetail(animeId: Long) {
             ) {
                 a.genreList.forEach { g ->
                     Text(
-                        g, color = Color.White, fontSize = 12.sp,
+                        g, color = SumikaColors.textPrimary, fontSize = 12.sp,
                         modifier = Modifier.clip(RoundedCornerShape(50)).background(SumikaColors.cardSurface).padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
@@ -790,10 +790,10 @@ private fun AnimeDetail(animeId: Long) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     pluralStringResource(R.plurals.anime_episodes, episodes.size, episodes.size),
-                    fontSize = 20.sp, fontWeight = FontWeight.Black, color = Color.White, modifier = Modifier.weight(1f),
+                    fontSize = 20.sp, fontWeight = FontWeight.Black, color = SumikaColors.textPrimary, modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { newestFirst = !newestFirst }) {
-                    Text(stringResource(if (newestFirst) R.string.manga_sort_newest else R.string.manga_sort_oldest), color = Color.White)
+                    Text(stringResource(if (newestFirst) R.string.manga_sort_newest else R.string.manga_sort_oldest), color = SumikaColors.textPrimary)
                 }
             }
         }
@@ -840,7 +840,7 @@ private fun EpisodeRow(ep: EpisodeEntity, accent: Color, current: Boolean, onCli
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    ep.name, color = if (ep.seen) SumikaColors.textSecondary else Color.White, fontSize = 15.sp,
+                    ep.name, color = if (ep.seen) SumikaColors.textSecondary else SumikaColors.textPrimary, fontSize = 15.sp,
                     fontWeight = if (current) FontWeight.Bold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -918,7 +918,7 @@ private fun ScoreTag(name: String, value: String, color: Color, onClick: () -> U
     ) {
         Text(name, color = color, fontSize = 12.sp, fontWeight = FontWeight.Black)
         Spacer(Modifier.width(6.dp))
-        Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -949,8 +949,8 @@ private fun AnimeMenu(
             @Composable
             fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(stringResource(label), color = Color.White) },
-                    leadingIcon = { Icon(icon, null, tint = Color.White) },
+                    text = { Text(stringResource(label), color = SumikaColors.textPrimary) },
+                    leadingIcon = { Icon(icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { open = false; action() },
                 )
             item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)

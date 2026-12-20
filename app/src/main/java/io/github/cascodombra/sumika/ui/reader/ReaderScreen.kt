@@ -132,7 +132,7 @@ import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.ChapterEntity
 import io.github.cascodombra.sumika.data.MangaEntity
 import io.github.cascodombra.sumika.data.ReaderMode
-import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.designsystem.theme.DarkColors
 import io.github.cascodombra.sumika.reader.PageLoader
 import io.github.cascodombra.sumika.reader.PageState
 import kotlinx.coroutines.CancellationException
@@ -241,7 +241,7 @@ private fun ChapterReader(chapterId: Long, onBack: () -> Unit, onOpenChapter: (L
 
     when (val l = load) {
         Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = SumikaColors.accent)
+            CircularProgressIndicator(color = DarkColors.accent)
         }
         is Load.Failed -> Column(
             Modifier.fillMaxSize().padding(32.dp),
@@ -250,14 +250,14 @@ private fun ChapterReader(chapterId: Long, onBack: () -> Unit, onOpenChapter: (L
         ) {
             Text(stringResource(R.string.reader_error_title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Text(l.message, color = SumikaColors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+            Text(l.message, color = DarkColors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
             Row {
                 TextButton(onClick = onBack) { Text(stringResource(R.string.back), color = Color.White) }
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = { attempt++ },
-                    colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkColors.accent, contentColor = DarkColors.onAccent),
                 ) { Text(stringResource(R.string.update_retry)) }
             }
         }
@@ -480,7 +480,7 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
     if (showOptions) {
         ModalBottomSheet(
             onDismissRequest = { showOptions = false },
-            containerColor = SumikaColors.elevatedSurface,
+            containerColor = DarkColors.elevatedSurface,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             Text(
@@ -616,16 +616,16 @@ private fun PagePlaceholder(index: Int, state: PageState, onRetry: () -> Unit, m
             if (state is PageState.Error) {
                 Text(stringResource(R.string.reader_page_error, index + 1), color = Color.White, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
-                Text(state.message, color = SumikaColors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
+                Text(state.message, color = DarkColors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = onRetry,
-                    colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkColors.accent, contentColor = DarkColors.onAccent),
                 ) { Text(stringResource(R.string.update_retry)) }
             } else {
-                CircularProgressIndicator(color = SumikaColors.accent, strokeWidth = 3.dp)
+                CircularProgressIndicator(color = DarkColors.accent, strokeWidth = 3.dp)
                 Spacer(Modifier.height(10.dp))
-                Text((index + 1).toString(), color = SumikaColors.textSecondary, fontSize = 14.sp)
+                Text((index + 1).toString(), color = DarkColors.textSecondary, fontSize = 14.sp)
             }
         }
     }
@@ -737,25 +737,25 @@ private fun EndCard(chapter: ChapterEntity, next: ChapterEntity?, onNext: () -> 
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(R.string.reader_finished), color = SumikaColors.textSecondary, fontSize = 14.sp)
+        Text(stringResource(R.string.reader_finished), color = DarkColors.textSecondary, fontSize = 14.sp)
         Spacer(Modifier.height(4.dp))
         Text(chapter.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(28.dp))
         if (next != null) {
-            Text(stringResource(R.string.reader_next), color = SumikaColors.textSecondary, fontSize = 14.sp)
+            Text(stringResource(R.string.reader_next), color = DarkColors.textSecondary, fontSize = 14.sp)
             Spacer(Modifier.height(4.dp))
             Text(next.name, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onNext,
-                colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                colors = ButtonDefaults.buttonColors(containerColor = DarkColors.accent, contentColor = DarkColors.onAccent),
             ) { Text(stringResource(R.string.reader_read_next), fontWeight = FontWeight.Bold) }
         } else {
-            Text(stringResource(R.string.reader_no_next), color = SumikaColors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.reader_no_next), color = DarkColors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onBack,
-                colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                colors = ButtonDefaults.buttonColors(containerColor = DarkColors.accent, contentColor = DarkColors.onAccent),
             ) { Text(stringResource(R.string.reader_back_to_series), fontWeight = FontWeight.Bold) }
         }
     }
@@ -799,12 +799,12 @@ private fun ReaderBars(
                 Text(manga.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        chapter.name, color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        chapter.name, color = DarkColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Icon(
                         androidx.compose.material.icons.Icons.Rounded.KeyboardArrowDown, stringResource(R.string.reader_chapters),
-                        tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp),
+                        tint = DarkColors.textSecondary, modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -850,6 +850,7 @@ private fun ReaderBars(
                     )
                     Text("${shownPage + 1}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
                     io.github.cascodombra.sumika.designsystem.components.SumikaSlider(
+                        track = Color.White.copy(alpha = 0.18f),
                         value = dragging ?: page.toFloat(),
                         onValueChange = { dragging = it },
                         onValueChangeFinished = {
@@ -859,7 +860,7 @@ private fun ReaderBars(
                         valueRange = 0f..(count - 1).coerceAtLeast(1).toFloat(),
                         modifier = Modifier.weight(1f),
                     )
-                    Text("$count", color = SumikaColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
+                    Text("$count", color = DarkColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
                     ChapterButton(
                         if (rtl) Icons.Outlined.SkipPrevious else Icons.Outlined.SkipNext,
                         stringResource(R.string.reader_next_chapter), hasNext, onNext,
@@ -898,7 +899,7 @@ private fun ChapterListSheet(
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SumikaColors.elevatedSurface,
+        containerColor = DarkColors.elevatedSurface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Text(
@@ -914,26 +915,26 @@ private fun ChapterListSheet(
                 val current = c.id == currentId
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(if (current) SumikaColors.accent.copy(alpha = 0.18f) else Color.Transparent)
+                        .background(if (current) DarkColors.accent.copy(alpha = 0.18f) else Color.Transparent)
                         .clickable(enabled = !current) { onOpen(c.id) }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            c.name, color = if (c.read && !current) SumikaColors.textSecondary else Color.White, fontSize = 15.sp,
+                            c.name, color = if (c.read && !current) DarkColors.textSecondary else Color.White, fontSize = 15.sp,
                             fontWeight = if (current) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         val sub = listOfNotNull(
                             c.dateUpload.takeIf { it > 0 }?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it)) },
                             c.scanlator?.takeIf { it.isNotBlank() },
                         ).joinToString(" · ")
-                        if (sub.isNotEmpty()) Text(sub, color = SumikaColors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (sub.isNotEmpty()) Text(sub, color = DarkColors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     when {
-                        current -> Text(stringResource(R.string.reader_reading_now), color = SumikaColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        c.read -> Text(stringResource(R.string.reader_read), color = SumikaColors.textSecondary, fontSize = 12.sp)
-                        c.lastPage > 0 -> Text(stringResource(R.string.reader_page_short, c.lastPage + 1), color = SumikaColors.textSecondary, fontSize = 12.sp)
+                        current -> Text(stringResource(R.string.reader_reading_now), color = DarkColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        c.read -> Text(stringResource(R.string.reader_read), color = DarkColors.textSecondary, fontSize = 12.sp)
+                        c.lastPage > 0 -> Text(stringResource(R.string.reader_page_short, c.lastPage + 1), color = DarkColors.textSecondary, fontSize = 12.sp)
                     }
                 }
             }

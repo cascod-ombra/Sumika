@@ -351,8 +351,8 @@ private fun SeriesMenu(
             @Composable
             fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(stringResource(label), color = Color.White) },
-                    leadingIcon = { Icon(icon, null, tint = Color.White) },
+                    text = { Text(stringResource(label), color = SumikaColors.textPrimary) },
+                    leadingIcon = { Icon(icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { open = false; action() },
                 )
             if (canMigrate) item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)
@@ -384,7 +384,7 @@ private fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SumikaColors.elevatedSurface,
-        title = { Text(stringResource(R.string.categories_pick), color = Color.White) },
+        title = { Text(stringResource(R.string.categories_pick), color = SumikaColors.textPrimary) },
         text = {
             Column {
                 categories.forEach { c ->
@@ -397,7 +397,7 @@ private fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
                             onCheckedChange = { if (it) chosen.add(c.id) else chosen.remove(c.id) },
                             colors = CheckboxDefaults.colors(checkedColor = SumikaColors.accent, checkmarkColor = SumikaColors.onAccent),
                         )
-                        Text(c.name, color = Color.White)
+                        Text(c.name, color = SumikaColors.textPrimary)
                     }
                 }
             }
@@ -407,7 +407,7 @@ private fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
                 Text(stringResource(R.string.ok), color = SumikaColors.accent)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = Color.White) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
     )
 }
 
@@ -479,7 +479,7 @@ private fun Header(
         }
         Text(
             manga.title,
-            color = Color.White,
+            color = SumikaColors.textPrimary,
             fontSize = 32.sp,
             fontWeight = FontWeight.Black,
             lineHeight = 36.sp,
@@ -509,7 +509,7 @@ private fun InfoRow(
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         val by = listOfNotNull(manga.author, manga.artist?.takeIf { it != manga.author }).joinToString(" · ")
-        if (by.isNotBlank()) Text(by, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+        if (by.isNotBlank()) Text(by, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
         Text(
             listOfNotNull(statusLabel(manga.status), sourceName).joinToString(" · "),
             color = SumikaColors.textSecondary,
@@ -530,13 +530,13 @@ private fun InfoRow(
                     Icon(
                         if (manga.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = null,
-                        tint = if (manga.favorite) accent else Color.White,
+                        tint = if (manga.favorite) accent else SumikaColors.textPrimary,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         stringResource(if (manga.favorite) R.string.manga_in_library else R.string.manga_add_library),
-                        color = if (manga.favorite) accent else Color.White,
+                        color = if (manga.favorite) accent else SumikaColors.textPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -604,7 +604,7 @@ private fun ScoreChip(name: String, value: String, color: Color, onClick: () -> 
     ) {
         Text(name, color = color, fontSize = 12.sp, fontWeight = FontWeight.Black)
         Spacer(Modifier.width(6.dp))
-        Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -651,7 +651,7 @@ private fun Genres(genres: List<String>) {
         genres.forEach { g ->
             Text(
                 g,
-                color = Color.White,
+                color = SumikaColors.textPrimary,
                 fontSize = 12.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
@@ -670,7 +670,7 @@ private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit,
     ) {
         Text(
             pluralStringResource(R.plurals.manga_chapters, count, count),
-            color = Color.White,
+            color = SumikaColors.textPrimary,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
@@ -732,7 +732,7 @@ private fun ChapterRow(
                 color = when {
                     current -> accent
                     chapter.read -> SumikaColors.textSecondary.copy(alpha = 0.7f)
-                    else -> Color.White
+                    else -> SumikaColors.textPrimary
                 },
                 fontSize = 15.sp,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,

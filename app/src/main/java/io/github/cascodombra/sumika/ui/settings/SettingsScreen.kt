@@ -202,12 +202,12 @@ private fun KofiRow() {
 private fun AppCard() {
     SoftCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
         Box(
-            Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
+            Modifier.size(52.dp).clip(CircleShape).background(SumikaColors.textPrimary.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center,
         ) { SumikaLogo(38.dp) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text("Sumika", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("Sumika", color = SumikaColors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
                 stringResource(R.string.settings_version, BuildConfig.VERSION_NAME, stringResource(themeLabel(ThemeState.choice))),
                 color = SumikaColors.textSecondary,
@@ -219,7 +219,7 @@ private fun AppCard() {
 
 fun themeLabel(choice: ThemeChoice): Int = when (choice) {
     ThemeChoice.GREEN -> R.string.theme_green
-    ThemeChoice.EMERALD -> R.string.theme_emerald
+    ThemeChoice.WHITE -> R.string.theme_white
     ThemeChoice.INDIGO -> R.string.theme_indigo
     ThemeChoice.CYAN -> R.string.theme_cyan
     ThemeChoice.AMBER -> R.string.theme_amber
@@ -233,6 +233,33 @@ fun themeLabel(choice: ThemeChoice): Int = when (choice) {
 @Composable
 private fun AppearancePage() {
     val context = LocalContext.current
+    GroupTitle(stringResource(R.string.appearance_mode))
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOf(false to R.string.appearance_mode_dark, true to R.string.appearance_mode_light).forEach { (light, label) ->
+            val selected = ThemeState.light == light
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (light) Color.White else Color.Black)
+                    .border(if (selected) 2.dp else 1.dp, if (selected) SumikaColors.accent else SumikaColors.outline, RoundedCornerShape(16.dp))
+                    .clickable {
+                        ThemeState.light = light
+                        AppPrefs.setLightTheme(context, light)
+                    }
+                    .padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val ink = if (light) Color(0xFF111114) else Color.White
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (selected) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Check, null, tint = ink, modifier = Modifier.size(18.dp))
+                    Text(stringResource(label), color = ink, fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(24.dp))
     GroupTitle(stringResource(R.string.appearance_theme), stringResource(R.string.appearance_theme_hint))
     Spacer(Modifier.height(12.dp))
     FlowRow(
@@ -260,7 +287,7 @@ private fun AppearancePage() {
                         .size(52.dp)
                         .clip(CircleShape)
                         .background(fill)
-                        .border(if (selected) 2.dp else 0.dp, if (selected) Color.White else Color.Transparent, CircleShape),
+                        .border(if (selected) 2.dp else 0.dp, if (selected) SumikaColors.textPrimary else Color.Transparent, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selected) Icon(Icons.Outlined.Check, contentDescription = null, tint = choice.onBase)
@@ -268,7 +295,7 @@ private fun AppearancePage() {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     stringResource(themeLabel(choice)),
-                    color = if (selected) Color.White else SumikaColors.textSecondary,
+                    color = if (selected) SumikaColors.textPrimary else SumikaColors.textSecondary,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 )
@@ -288,7 +315,7 @@ private fun AppearancePage() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.appearance_cover_colors), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.appearance_cover_colors), color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(2.dp))
             Text(stringResource(R.string.appearance_cover_colors_hint), color = SumikaColors.textSecondary, fontSize = 13.sp)
         }
@@ -339,14 +366,14 @@ private fun LogoColorPicker() {
                     Modifier
                         .size(56.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.06f))
+                        .background(SumikaColors.textPrimary.copy(alpha = 0.06f))
                         .border(2.dp, if (selected) tint else Color.Transparent, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { SumikaLogo(40.dp, tint = tint) }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     stringResource(logoLabel(option)),
-                    color = if (selected) Color.White else SumikaColors.textSecondary,
+                    color = if (selected) SumikaColors.textPrimary else SumikaColors.textSecondary,
                     fontSize = 12.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 )
@@ -389,13 +416,13 @@ private fun AppIconPicker() {
                         .size(56.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(icon.background)
-                        .border(2.dp, if (selected) Color.White else Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp)),
+                        .border(2.dp, if (selected) SumikaColors.textPrimary else SumikaColors.textPrimary.copy(alpha = 0.12f), RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center,
                 ) { SumikaLogo(36.dp, tint = icon.mark) }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     stringResource(iconLabel(icon)),
-                    color = if (selected) Color.White else SumikaColors.textSecondary,
+                    color = if (selected) SumikaColors.textPrimary else SumikaColors.textSecondary,
                     fontSize = 12.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 )

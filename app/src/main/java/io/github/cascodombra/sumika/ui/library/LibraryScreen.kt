@@ -155,7 +155,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
             ScreenHeader(stringResource(R.string.tab_library), modifier = Modifier.bleed(16.dp)) {
                 Box {
                     IconButton(onClick = { sortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Outlined.Sort, stringResource(R.string.library_sort), tint = Color.White)
+                        Icon(Icons.AutoMirrored.Outlined.Sort, stringResource(R.string.library_sort), tint = SumikaColors.textPrimary)
                     }
                     DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }, containerColor = SumikaColors.elevatedSurface) {
                         LibrarySort.entries.forEach { s ->
@@ -163,7 +163,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                                 text = {
                                     Text(
                                         stringResource(s.label) + if (s == sort) (if (ascending) "  ↑" else "  ↓") else "",
-                                        color = if (s == sort) SumikaColors.accent else Color.White,
+                                        color = if (s == sort) SumikaColors.accent else SumikaColors.textPrimary,
                                     )
                                 },
                                 onClick = {
@@ -177,7 +177,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     }
                 }
                 IconButton(onClick = { onPage(LibraryPage.HISTORY) }) {
-                    Icon(Icons.Outlined.History, stringResource(R.string.library_history), tint = Color.White)
+                    Icon(Icons.Outlined.History, stringResource(R.string.library_history), tint = SumikaColors.textPrimary)
                 }
                 // Check the library for new chapters, then show what was found; the dot counts new ones.
                 val freshTotal = rows.orEmpty().sumOf { it.fresh }
@@ -193,28 +193,28 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                                 Text(if (freshTotal > 99) "99+" else freshTotal.toString())
                             }
                         }) {
-                            Icon(Icons.Outlined.NewReleases, stringResource(R.string.library_check_updates), tint = Color.White)
+                            Icon(Icons.Outlined.NewReleases, stringResource(R.string.library_check_updates), tint = SumikaColors.textPrimary)
                         }
                     }
                 }
                 Box {
                     IconButton(onClick = { moreMenu = true }) {
-                        Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = Color.White)
+                        Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = SumikaColors.textPrimary)
                     }
                     DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = SumikaColors.elevatedSurface) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_updates), color = Color.White) },
-                            leadingIcon = { Icon(Icons.Outlined.NewReleases, null, tint = Color.White) },
+                            text = { Text(stringResource(R.string.library_updates), color = SumikaColors.textPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.NewReleases, null, tint = SumikaColors.textPrimary) },
                             onClick = { moreMenu = false; onPage(LibraryPage.UPDATES) },
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_downloads), color = Color.White) },
-                            leadingIcon = { Icon(Icons.Outlined.Download, null, tint = Color.White) },
+                            text = { Text(stringResource(R.string.library_downloads), color = SumikaColors.textPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.Download, null, tint = SumikaColors.textPrimary) },
                             onClick = { moreMenu = false; onPage(LibraryPage.DOWNLOADS) },
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_categories), color = Color.White) },
-                            leadingIcon = { Icon(Icons.Outlined.Category, null, tint = Color.White) },
+                            text = { Text(stringResource(R.string.library_categories), color = SumikaColors.textPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.Category, null, tint = SumikaColors.textPrimary) },
                             onClick = { moreMenu = false; onPage(LibraryPage.CATEGORIES) },
                         )
                     }

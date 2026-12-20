@@ -228,7 +228,7 @@ fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(16.dp),
     ) {
-        Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(title, color = SumikaColors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         Spacer(Modifier.height(4.dp))
         Text(body, color = SumikaColors.textSecondary, fontSize = 13.sp)
     }

@@ -16,7 +16,8 @@ class MainActivity : ComponentActivity() {
     private val openUpdates = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        ThemeState.light = AppPrefs.lightTheme(this)
+        applySystemBars()
         super.onCreate(savedInstanceState)
         ThemeState.choice = AppPrefs.theme(this)
         ThemeState.coverColors = AppPrefs.coverColors(this)
@@ -26,6 +27,7 @@ class MainActivity : ComponentActivity() {
         // Il logo all'avvio solo a un vero avvio, non dopo una rotazione o un cambio di lingua.
         val showSplash = savedInstanceState == null
         setContent {
+            androidx.compose.runtime.LaunchedEffect(ThemeState.light) { applySystemBars() }
             SumikaTheme {
                 SumikaApp(
                     showSplash = showSplash,
@@ -33,6 +35,17 @@ class MainActivity : ComponentActivity() {
                     onUpdatesOpened = { openUpdates.value = false },
                 )
             }
+        }
+    }
+
+    /** Dark status bar icons on the white theme, light ones on the black theme. */
+    private fun applySystemBars() {
+        val clear = android.graphics.Color.TRANSPARENT
+        val style = if (ThemeState.light) androidx.activity.SystemBarStyle.light(clear, clear) else androidx.activity.SystemBarStyle.dark(clear)
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        // The system launch screen is drawn before the app runs: tell Android which one to use next time.
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            splashScreen.setSplashScreenTheme(if (ThemeState.light) R.style.Theme_Sumika_Light else R.style.Theme_Sumika)
         }
     }
 

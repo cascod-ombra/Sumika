@@ -98,7 +98,7 @@ private fun dayLabel(res: android.content.res.Resources, at: Long): String {
 private fun DayHeader(text: String) {
     Text(
         text,
-        color = Color.White,
+        color = SumikaColors.textPrimary,
         fontSize = 15.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp),
@@ -122,7 +122,7 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
         onBack = onBack,
         actions = {
             IconButton(enabled = !progress.running, onClick = { scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) } }) {
-                Icon(Icons.Outlined.Refresh, stringResource(R.string.library_check_updates), tint = Color.White)
+                Icon(Icons.Outlined.Refresh, stringResource(R.string.library_check_updates), tint = SumikaColors.textPrimary)
             }
         },
     ) {
@@ -265,7 +265,7 @@ fun DownloadsPage(onBack: () -> Unit) {
         items(queue, key = { it.chapterId }) { d ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(d.mangaTitle, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(d.mangaTitle, color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(
                         d.error ?: if (d.total > 0) "${d.chapterName} · ${d.done}/${d.total}" else d.chapterName,
                         color = if (d.error != null) Color(0xFFFF8A95) else SumikaColors.textSecondary,
@@ -300,7 +300,7 @@ fun CategoriesPage(onBack: () -> Unit) {
     SubPage(
         title = stringResource(R.string.library_categories),
         onBack = onBack,
-        actions = { IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = Color.White) } },
+        actions = { IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary) } },
     ) {
         if (categories.isEmpty()) {
             item { EmptyState(stringResource(R.string.categories_empty_title), stringResource(R.string.categories_empty_body), icon = Icons.Outlined.Category) }
@@ -309,7 +309,7 @@ fun CategoriesPage(onBack: () -> Unit) {
             val count = links.count { it.categoryId == c.id }
             Row(Modifier.fillMaxWidth().clickable { editing = c }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(c.name, color = Color.White, fontWeight = FontWeight.Medium)
+                    Text(c.name, color = SumikaColors.textPrimary, fontWeight = FontWeight.Medium)
                     Text(pluralStringResource(R.plurals.library_count, count, count), color = SumikaColors.textSecondary, fontSize = 13.sp)
                 }
                 Icon(Icons.Outlined.Edit, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
@@ -340,7 +340,7 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (S
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SumikaColors.elevatedSurface,
-        title = { Text(title, color = Color.White) },
+        title = { Text(title, color = SumikaColors.textPrimary) },
         text = {
             OutlinedTextField(
                 value = text,
@@ -348,7 +348,7 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (S
                 singleLine = true,
                 keyboardOptions = KeyboardOptions.Default,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                    focusedTextColor = SumikaColors.textPrimary, unfocusedTextColor = SumikaColors.textPrimary,
                     focusedBorderColor = SumikaColors.accent, cursorColor = SumikaColors.accent,
                 ),
             )
@@ -356,6 +356,6 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (S
         confirmButton = {
             TextButton(enabled = text.isNotBlank(), onClick = { onDone(text.trim()) }) { Text(stringResource(R.string.ok), color = SumikaColors.accent) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = Color.White) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
     )
 }

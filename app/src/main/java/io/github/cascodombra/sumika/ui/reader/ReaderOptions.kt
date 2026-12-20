@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.data.ReaderMode
 import io.github.cascodombra.sumika.designsystem.components.PillChip
-import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.designsystem.theme.DarkColors
 import io.github.cascodombra.sumika.reader.PageScale
 import io.github.cascodombra.sumika.reader.ReaderBackground
 import io.github.cascodombra.sumika.reader.ReaderSettings
@@ -112,12 +112,12 @@ private fun Group(text: String) {
 
 @Composable
 private fun Label(text: String) {
-    Text(text, color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 6.dp))
+    Text(text, color = DarkColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 6.dp))
 }
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, color = SumikaColors.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    Text(text, color = DarkColors.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
 @Composable
@@ -138,13 +138,13 @@ private fun Toggle(title: String, hint: String?, checked: Boolean, onChange: (Bo
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 15.sp)
-            if (hint != null) Text(hint, color = SumikaColors.textSecondary, fontSize = 12.sp)
+            if (hint != null) Text(hint, color = DarkColors.textSecondary, fontSize = 12.sp)
         }
         Spacer(Modifier.width(12.dp))
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = SumikaColors.accent, checkedThumbColor = SumikaColors.onAccent),
+            colors = SwitchDefaults.colors(checkedTrackColor = DarkColors.accent, checkedThumbColor = DarkColors.onAccent),
         )
     }
 }
@@ -157,9 +157,10 @@ private fun Stepper(title: String, value: Int, range: IntRange, unit: String, st
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
         Row {
             Text(title, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text("$shown $unit", color = SumikaColors.textSecondary, fontSize = 13.sp)
+            Text("$shown $unit", color = DarkColors.textSecondary, fontSize = 13.sp)
         }
         io.github.cascodombra.sumika.designsystem.components.SumikaSlider(
+            track = Color.White.copy(alpha = 0.18f),
             value = if (dragging.isNaN()) value.toFloat() else dragging,
             onValueChange = { dragging = it },
             onValueChangeFinished = {

@@ -75,12 +75,12 @@ fun AnimeFilterSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = SumikaColors.darkSurface,
-        contentColor = Color.White,
+        contentColor = SumikaColors.textPrimary,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.filters_title), fontSize = 22.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = onReset) { Text(stringResource(R.string.filters_reset), color = Color.White) }
+                OutlinedButton(onClick = onReset) { Text(stringResource(R.string.filters_reset), color = SumikaColors.textPrimary) }
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = onApply,
@@ -190,7 +190,7 @@ private fun TagChip(label: String, state: Int, onClick: () -> Unit) {
     val (bg, fg) = when (state) {
         AnimeFilter.TriState.STATE_INCLUDE -> SumikaColors.accent to SumikaColors.onAccent
         AnimeFilter.TriState.STATE_EXCLUDE -> Color(0xFF5A1620) to Color(0xFFFF8A9A)
-        else -> SumikaColors.cardSurface to Color.White
+        else -> SumikaColors.cardSurface to SumikaColors.textPrimary
     }
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -209,7 +209,7 @@ private fun TagChip(label: String, state: Int, onClick: () -> Unit) {
 @Composable
 private fun SortChip(label: String, selected: Boolean, ascending: Boolean, onClick: () -> Unit) {
     val bg = if (selected) SumikaColors.accent else SumikaColors.cardSurface
-    val fg = if (selected) SumikaColors.onAccent else Color.White
+    val fg = if (selected) SumikaColors.onAccent else SumikaColors.textPrimary
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -255,8 +255,8 @@ private fun TextRow(label: String, value: String, onChange: (String) -> Unit) {
             value = value,
             onValueChange = onChange,
             singleLine = true,
-            textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-            cursorBrush = SolidColor(Color.White),
+            textStyle = TextStyle(color = SumikaColors.textPrimary, fontSize = 15.sp),
+            cursorBrush = SolidColor(SumikaColors.textPrimary),
             modifier = Modifier.fillMaxWidth(),
         )
     }

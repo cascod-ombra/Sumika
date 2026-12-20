@@ -48,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -98,6 +100,7 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val texts = problemTexts()
     val genericError = stringResource(R.string.ext_err_network)
+    val offlineError = stringResource(R.string.ext_err_offline)
     val movedToAnime = stringResource(R.string.ext_store_moved_anime)
     val movedToManga = stringResource(R.string.ext_store_moved_manga)
 
@@ -109,11 +112,13 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val deviceLocale = LocalConfiguration.current.locales[0]
     val deviceLang = deviceLocale.language
-    var lang by rememberSaveable { mutableStateOf(deviceLang) }
+    var savedLangs by remember(anime) { mutableStateOf(io.github.cascodombra.sumika.ui.common.SourceLanguages.saved(context, anime)) }
+    var langDialog by remember { mutableStateOf(false) }
     var showNsfw by rememberSaveable { mutableStateOf(false) }
 
     fun explain(e: Throwable): String = when (e) {
         is ExtensionManager.InstallException -> texts(e.problem)
+        is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException -> offlineError
         else -> e.message?.let { "$genericError ($it)" } ?: genericError
     }
 
@@ -146,15 +151,16 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
     }
 
     val installedByPkg = installed.associateBy { it.info.pkg }
-    val languages = remember(available) {
-        val all = available.flatMap { it.languages }.toSet()
-        listOf(deviceLang, "en", "all").distinct().filter { it in all }
+    // Same language choice as Explore: one place decides which languages you see.
+    val allLangs = remember(available) { io.github.cascodombra.sumika.ui.common.SourceLanguages.sorted(available.flatMap { it.languages }) }
+    val enabledLangs = remember(savedLangs, available) {
+        io.github.cascodombra.sumika.ui.common.SourceLanguages.enabled(savedLangs, deviceLang, available.map { it.languages.toSet() })
     }
-    val shown = remember(available, installed, query, lang, showNsfw) {
+    val shown = remember(available, installed, query, enabledLangs, showNsfw) {
         available.filter { a ->
             a.pkg !in installedByPkg &&
                 (showNsfw || !a.nsfw) &&
-                (lang == ANY || lang in a.languages || "all" in a.languages) &&
+                a.languages.any { it in enabledLangs || (it == "all" && "mul" in enabledLangs) } &&
                 (query.isBlank() || a.name.contains(query.trim(), ignoreCase = true))
         }
     }
@@ -182,7 +188,7 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
                     colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
                 ) { Text(stringResource(R.string.ext_repo_add), fontWeight = FontWeight.Bold) }
                 OutlinedButton(onClick = { picker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) {
-                    Text(stringResource(R.string.ext_install_file), color = Color.White)
+                    Text(stringResource(R.string.ext_install_file), color = SumikaColors.textPrimary)
                 }
                 if (working["file"] == true) Spinner()
             }
@@ -221,8 +227,11 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
-                    items(languages + ANY) { code ->
-                        PillChip(languageLabel(code), selected = code == lang) { lang = code }
+                    item {
+                        val on = allLangs.filter { it in enabledLangs }
+                        val names = on.take(3).joinToString(", ") { io.github.cascodombra.sumika.ui.common.englishName(it) } +
+                            if (on.size > 3) " +${on.size - 3}" else ""
+                        PillChip(stringResource(R.string.ext_lang_chip, names.ifEmpty { "—" }), selected = true) { langDialog = true }
                     }
                     item { PillChip(stringResource(R.string.ext_show_nsfw), selected = showNsfw) { showNsfw = !showNsfw } }
                 }
@@ -231,6 +240,18 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
                 AvailableRow(item, manager.supportedLibs, busy = working[item.pkg] == true) { run(item.pkg) { manager.installAvailable(item) } }
             }
         }
+    }
+
+    if (langDialog) {
+        io.github.cascodombra.sumika.ui.common.LanguagesDialog(
+            available = allLangs,
+            enabled = enabledLangs,
+            onChange = {
+                savedLangs = it
+                io.github.cascodombra.sumika.ui.common.SourceLanguages.save(context, anime, it)
+            },
+            onDismiss = { langDialog = false },
+        )
     }
 
     if (addOpen) {
@@ -275,20 +296,16 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
     }
 }
 
-private const val ANY = "*"
-
 /** Guida nel repository GitHub: spiega dove trovare un repository (l'app non ne suggerisce). */
-private const val REPO_GUIDE_URL = "https://github.com/cascod-ombra/Sumika/blob/main/docs/EXTENSIONS.md#dove-trovo-un-repository"
+/** Community repositories suggested in the Add dialog. Never added on their own: the user taps, then checks the key. */
+private class Recommended(val name: String, val kind: Int, val url: String)
 
-@Composable
-private fun languageLabel(code: String): String {
-    val display = LocalConfiguration.current.locales[0]
-    return when (code) {
-        ANY -> stringResource(R.string.ext_lang_any)
-        "all" -> stringResource(R.string.ext_lang_multi)
-        else -> Locale.forLanguageTag(code).getDisplayLanguage(display).replaceFirstChar(Char::uppercase)
-    }
-}
+private val RECOMMENDED = listOf(
+    Recommended("Keiyoushi", R.string.ext_repo_kind_manga, "https://github.com/keiyoushi/extensions/raw/repo/index.pb"),
+    Recommended("Yuzono", R.string.ext_repo_kind_anime, "https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json"),
+)
+
+private const val REPO_GUIDE_URL = "https://github.com/cascod-ombra/Sumika/blob/main/docs/EXTENSIONS.md#dove-trovo-un-repository"
 
 @Composable
 private fun SectionHeader(title: String, action: @Composable () -> Unit = {}) {
@@ -303,7 +320,7 @@ private fun RefreshButton(spinning: Boolean, onClick: () -> Unit) {
     if (spinning) {
         Spinner()
     } else {
-        IconButton(onClick = onClick) { Icon(Icons.Outlined.Refresh, stringResource(R.string.ext_refresh), tint = Color.White) }
+        IconButton(onClick = onClick) { Icon(Icons.Outlined.Refresh, stringResource(R.string.ext_refresh), tint = SumikaColors.textPrimary) }
     }
 }
 
@@ -319,7 +336,7 @@ private fun ExtIcon(url: String?, failed: Boolean = false) {
         if (failed) {
             Icon(Icons.Outlined.WarningAmber, null, tint = SumikaColors.accent)
         } else if (url.isNullOrBlank()) {
-            Icon(Icons.Outlined.Extension, null, tint = Color.White)
+            Icon(Icons.Outlined.Extension, null, tint = SumikaColors.textPrimary)
         } else {
             AsyncImage(model = url, contentDescription = null, modifier = Modifier.size(40.dp))
         }
@@ -329,7 +346,7 @@ private fun ExtIcon(url: String?, failed: Boolean = false) {
 @Composable
 private fun RowTexts(title: String, detail: String, extra: String? = null, modifier: Modifier) {
     Column(modifier) {
-        Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(detail, color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (extra != null) Text(extra, color = SumikaColors.accent, fontSize = 12.sp)
     }
@@ -339,7 +356,7 @@ private fun RowTexts(title: String, detail: String, extra: String? = null, modif
 private fun StoreRow(store: Store, error: String?, onRemove: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(SumikaColors.cardSurface), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Storefront, null, tint = Color.White)
+            Icon(Icons.Outlined.Storefront, null, tint = SumikaColors.textPrimary)
         }
         Spacer(Modifier.width(14.dp))
         RowTexts(store.name, store.indexUrl.substringAfter("://").substringBefore("/"), error, Modifier.weight(1f))
@@ -387,8 +404,8 @@ private fun AvailableRow(item: Available, supportedLibs: List<Double>, busy: Boo
 
 @Composable
 private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Color.White,
-    unfocusedTextColor = Color.White,
+    focusedTextColor = SumikaColors.textPrimary,
+    unfocusedTextColor = SumikaColors.textPrimary,
     focusedBorderColor = SumikaColors.accent,
     unfocusedBorderColor = SumikaColors.textSecondary,
     cursorColor = SumikaColors.accent,
@@ -402,7 +419,7 @@ private fun AddStoreDialog(onCancel: () -> Unit, onRead: (String) -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         containerColor = SumikaColors.elevatedSurface,
-        title = { Text(stringResource(R.string.ext_repo_add), color = Color.White) },
+        title = { Text(stringResource(R.string.ext_repo_add), color = SumikaColors.textPrimary) },
         text = {
             Column {
                 Row(
@@ -411,7 +428,7 @@ private fun AddStoreDialog(onCancel: () -> Unit, onRead: (String) -> Unit) {
                 ) {
                     Icon(Icons.Outlined.WarningAmber, null, tint = SumikaColors.accent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(stringResource(R.string.ext_repo_trust_warning), color = Color.White, fontSize = 13.sp)
+                    Text(stringResource(R.string.ext_repo_trust_warning), color = SumikaColors.textPrimary, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.ext_repo_add_body), color = SumikaColors.textSecondary, fontSize = 14.sp)
@@ -421,6 +438,29 @@ private fun AddStoreDialog(onCancel: () -> Unit, onRead: (String) -> Unit) {
                     contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
                 ) { Text(stringResource(R.string.ext_repo_where), color = SumikaColors.accent, fontWeight = FontWeight.Bold) }
                 Spacer(Modifier.height(4.dp))
+                Text(stringResource(R.string.ext_repo_recommended), color = SumikaColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                RECOMMENDED.forEach { rec ->
+                    val picked = link.trim() == rec.url
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SumikaColors.cardSurface)
+                            .border(if (picked) 2.dp else 0.dp, if (picked) SumikaColors.accent else Color.Transparent, RoundedCornerShape(12.dp))
+                            .clickable { link = rec.url }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(rec.name, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(rec.kind), color = SumikaColors.textSecondary, fontSize = 12.sp)
+                        }
+                        Text(stringResource(if (picked) R.string.ext_repo_picked else R.string.ext_repo_use), color = SumikaColors.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = link,
                     onValueChange = { link = it },
@@ -437,14 +477,14 @@ private fun AddStoreDialog(onCancel: () -> Unit, onRead: (String) -> Unit) {
                 Text(stringResource(R.string.ext_repo_read), color = SumikaColors.accent)
             }
         },
-        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.update_cancel), color = Color.White) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.update_cancel), color = SumikaColors.textPrimary) } },
     )
 }
 
 @Composable
 private fun Fingerprint(hex: String) = Text(
     hex.chunked(2).joinToString(":").uppercase(),
-    color = Color.White,
+    color = SumikaColors.textPrimary,
     fontSize = 12.sp,
     fontFamily = FontFamily.Monospace,
 )
@@ -454,18 +494,18 @@ private fun ConfirmStoreDialog(store: Store, onCancel: () -> Unit, onAdd: () -> 
     AlertDialog(
         onDismissRequest = onCancel,
         containerColor = SumikaColors.elevatedSurface,
-        title = { Text(stringResource(R.string.ext_repo_confirm_title, store.name), color = Color.White) },
+        title = { Text(stringResource(R.string.ext_repo_confirm_title, store.name), color = SumikaColors.textPrimary) },
         text = {
             Column {
                 Text(stringResource(R.string.ext_repo_confirm_body), color = SumikaColors.textSecondary, fontSize = 14.sp)
                 Spacer(Modifier.height(10.dp))
-                Text(store.indexUrl, color = Color.White, fontSize = 13.sp)
+                Text(store.indexUrl, color = SumikaColors.textPrimary, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Fingerprint(store.signingKey)
             }
         },
         confirmButton = { TextButton(onClick = onAdd) { Text(stringResource(R.string.ext_repo_confirm_yes), color = SumikaColors.accent) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.update_cancel), color = Color.White) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.update_cancel), color = SumikaColors.textPrimary) } },
     )
 }
 
@@ -474,18 +514,18 @@ private fun TrustDialog(info: Extension.Info, onCancel: () -> Unit, onTrust: () 
     AlertDialog(
         onDismissRequest = onCancel,
         containerColor = SumikaColors.elevatedSurface,
-        title = { Text(stringResource(R.string.ext_trust_title, info.name), color = Color.White) },
+        title = { Text(stringResource(R.string.ext_trust_title, info.name), color = SumikaColors.textPrimary) },
         text = {
             Column {
                 Text(stringResource(R.string.ext_trust_body), color = SumikaColors.textSecondary, fontSize = 14.sp)
                 Spacer(Modifier.height(10.dp))
-                Text(info.pkg, color = Color.White, fontSize = 13.sp)
+                Text(info.pkg, color = SumikaColors.textPrimary, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Fingerprint(info.signatures.last())
             }
         },
         confirmButton = { TextButton(onClick = onTrust) { Text(stringResource(R.string.ext_trust_yes), color = SumikaColors.accent) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.update_cancel), color = Color.White) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.update_cancel), color = SumikaColors.textPrimary) } },
     )
 }
 

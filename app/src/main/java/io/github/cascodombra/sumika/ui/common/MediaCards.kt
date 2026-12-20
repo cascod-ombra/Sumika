@@ -80,7 +80,7 @@ fun CoverCard(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
+        Text(title, color = SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
         if (subtitle != null) {
             Text(subtitle, color = SumikaColors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -97,7 +97,7 @@ fun SectionHeader(title: String, action: String? = null, onAction: (() -> Unit)?
             .padding(start = 16.dp, end = 8.dp, top = 22.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = SumikaColors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (action != null) Text(action, color = SumikaColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         if (onAction != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = SumikaColors.textSecondary)
     }
@@ -136,7 +136,7 @@ fun MediaListRow(
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (line1 != null) Text(line1, color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (line2 != null) Text(line2, color = SumikaColors.textSecondary.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -168,10 +168,10 @@ fun ContinueCard(cover: Any?, color: Color, title: String, line1: String, line2:
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, color = SumikaColors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
-            Text(line1, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (line2 != null) Text(line2, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 2)
+            Text(line1, color = SumikaColors.textPrimary.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line2 != null) Text(line2, color = SumikaColors.textPrimary.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 2)
         }
     }
 }

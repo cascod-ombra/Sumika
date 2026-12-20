@@ -8,11 +8,19 @@ import org.junit.Test
 class ThemeTest {
     @Test
     fun `chiave sconosciuta o mancante da il tema predefinito`() {
-        assertEquals(ThemeChoice.CRIMSON, ThemeChoice.fromKey(null))
-        assertEquals(ThemeChoice.CRIMSON, ThemeChoice.fromKey(""))
-        assertEquals(ThemeChoice.CRIMSON, ThemeChoice.fromKey("ghiaccio"))
-        // Chi aveva scelto il vecchio "Adattivo" torna al Cremisi.
-        assertEquals(ThemeChoice.CRIMSON, ThemeChoice.fromKey("adaptive"))
+        assertEquals(ThemeChoice.WHITE, ThemeChoice.fromKey(null))
+        assertEquals(ThemeChoice.WHITE, ThemeChoice.fromKey(""))
+        assertEquals(ThemeChoice.WHITE, ThemeChoice.fromKey("ghiaccio"))
+        // Old choices that no longer exist ("adaptive", "emerald") fall back to the default.
+        assertEquals(ThemeChoice.WHITE, ThemeChoice.fromKey("adaptive"))
+        assertEquals(ThemeChoice.WHITE, ThemeChoice.fromKey("emerald"))
+    }
+
+    @Test
+    fun `white accent turns to ink on the white theme`() {
+        assertEquals(Color.White, paletteOf(ThemeChoice.WHITE, light = false).accent)
+        assertEquals(Color(0xFF111114), paletteOf(ThemeChoice.WHITE, light = true).accent)
+        assertEquals(Color.White, paletteOf(ThemeChoice.WHITE, light = true).onAccent)
     }
 
     @Test

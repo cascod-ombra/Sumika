@@ -88,7 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cascodombra.sumika.R
-import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.designsystem.theme.DarkColors
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.delay
 
@@ -231,7 +231,7 @@ internal fun PlayerOverlay(
         s.error?.let {
             Column(
                 Modifier.align(Alignment.Center).padding(32.dp).widthIn(max = 420.dp)
-                    .background(SumikaColors.darkSurface.copy(alpha = 0.92f), RoundedCornerShape(18.dp)).padding(20.dp),
+                    .background(DarkColors.darkSurface.copy(alpha = 0.92f), RoundedCornerShape(18.dp)).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(stringResource(R.string.player_error, it), color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp)
@@ -417,7 +417,7 @@ private fun SeekBar(
     val active = drag != null
     val track by animateDpAsState(if (active) 6.dp else 3.dp, label = "track")
     val thumb by animateDpAsState(if (active) 18.dp else 12.dp, label = "thumb")
-    val accent = SumikaColors.accent
+    val accent = DarkColors.accent
     val durationNow by rememberUpdatedState(duration)
     Box(
         Modifier.fillMaxWidth().height(32.dp)
@@ -535,7 +535,7 @@ private fun GestureIndicator(kind: GestureKind, level: Float) {
             )
             Spacer(Modifier.height(10.dp))
             Box(Modifier.width(6.dp).height(120.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.25f)), contentAlignment = Alignment.BottomCenter) {
-                Box(Modifier.fillMaxWidth().fillMaxHeight(animated).background(SumikaColors.accent))
+                Box(Modifier.fillMaxWidth().fillMaxHeight(animated).background(DarkColors.accent))
             }
             Spacer(Modifier.height(8.dp))
             Text("${(level * 100).toInt()}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -553,14 +553,14 @@ private fun UpNextCard(name: String, onPlay: () -> Unit, onCancel: () -> Unit) {
     }
     val progress by animateFloatAsState(1f - left / UP_NEXT_SECONDS.toFloat(), label = "upnext")
     Column(
-        Modifier.width(300.dp).clip(RoundedCornerShape(18.dp)).background(SumikaColors.darkSurface.copy(alpha = 0.95f)).padding(16.dp),
+        Modifier.width(300.dp).clip(RoundedCornerShape(18.dp)).background(DarkColors.darkSurface.copy(alpha = 0.95f)).padding(16.dp),
     ) {
-        Text(stringResource(R.string.player_up_next_in, left), color = SumikaColors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.player_up_next_in, left), color = DarkColors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.2f))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(SumikaColors.accent))
+            Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(DarkColors.accent))
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -581,12 +581,12 @@ private fun PlainControl(icon: ImageVector, label: String, onClick: () -> Unit) 
 private fun ActionPill(icon: ImageVector?, label: String, accent: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier.clip(RoundedCornerShape(50))
-            .background(if (accent) SumikaColors.accent else Color.White.copy(alpha = 0.14f))
+            .background(if (accent) DarkColors.accent else Color.White.copy(alpha = 0.14f))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = if (accent) SumikaColors.onAccent else Color.White
+        val tint = if (accent) DarkColors.onAccent else Color.White
         if (icon != null) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(6.dp))

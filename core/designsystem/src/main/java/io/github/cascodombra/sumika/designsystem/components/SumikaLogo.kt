@@ -1,5 +1,12 @@
 package io.github.cascodombra.sumika.designsystem.components
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -63,7 +70,11 @@ enum class LogoColor(val key: String, val color: Color?) {
 /** Current logo colour as Compose state, so changing it in settings redraws every logo at once. */
 object LogoState {
     var color by mutableStateOf(LogoColor.INK)
-    val tint: Color get() = color.color ?: SumikaColors.accent
+    /** INK is off-white on the black theme and near-black ink on the white one. */
+    val tint: Color get() = when {
+        color == LogoColor.INK && io.github.cascodombra.sumika.designsystem.theme.ThemeState.light -> Color(0xFF1C1B19)
+        else -> color.color ?: SumikaColors.accent
+    }
 }
 
 /** Logo [width] wide; the height follows the artwork's proportions. */
@@ -83,14 +94,45 @@ fun SumikaLogo(width: Dp, modifier: Modifier = Modifier, tint: Color = LogoState
  */
 @Composable
 fun LaunchSplash(onDone: () -> Unit) {
-    val scale = remember { Animatable(0.82f) }
+    val scale = remember { Animatable(BEAT_START) }
     val alpha = remember { Animatable(1f) }
     LaunchedEffect(Unit) {
-        scale.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
-        delay(250)
-        alpha.animateTo(0f, tween(300))
+        // While the first screen is being built behind the logo, frames come late and an animation
+        // started at once would stutter. Hold still until three smooth frames in a row (at most 0.7 s).
+        val first = withFrameNanos { it }
+        var previous = first
+        var smooth = 0
+        while (smooth < 3 && previous - first < 700_000_000L) {
+            val now = withFrameNanos { it }
+            smooth = if (now - previous < 20_000_000L) smooth + 1 else 0
+            previous = now
+        }
+        // Two beats like a real heart, a strong one and a softer echo; the fade starts while the
+        // second beat settles, so there is no still pause before the app shows.
+        val up = CubicBezierEasing(0.35f, 0f, 0.25f, 1f)
+        val down = CubicBezierEasing(0.33f, 0f, 0.15f, 1f)
+        coroutineScope {
+            launch {
+                scale.animateTo(1.02f, keyframes {
+                    durationMillis = BEAT_MS
+                    BEAT_START at 0 using down
+                    1f at 240 using up
+                    1.085f at 350 using down
+                    0.985f at 510 using up
+                    1.05f at 615 using down
+                    1f at 860 using LinearEasing
+                })
+            }
+            launch {
+                alpha.animateTo(0f, keyframes {
+                    durationMillis = BEAT_MS
+                    1f at 740 using FastOutLinearInEasing
+                })
+            }
+        }
         onDone()
     }
+    // Read only in the graphics layer: the animation redraws without recomposing.
     Box(
         Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }.background(SumikaColors.background),
         contentAlignment = Alignment.Center,
@@ -98,3 +140,6 @@ fun LaunchSplash(onDone: () -> Unit) {
         SumikaLogo(150.dp, Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
     }
 }
+
+private const val BEAT_MS = 1040
+private const val BEAT_START = 0.86f

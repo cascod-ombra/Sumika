@@ -163,7 +163,7 @@ fun ExploreScreen(
         item {
             ScreenHeader(stringResource(R.string.tab_explore)) {
                 if (allLangs.size > 1) IconButton(onClick = { showLangs = true }) {
-                    Icon(androidx.compose.material.icons.Icons.Outlined.Translate, stringResource(R.string.explore_languages), tint = Color.White)
+                    Icon(androidx.compose.material.icons.Icons.Outlined.Translate, stringResource(R.string.explore_languages), tint = SumikaColors.textPrimary)
                 }
             }
         }
@@ -217,7 +217,7 @@ fun ExploreScreen(
             }
         } else {
             items(sources, key = { it.id }) { source ->
-                NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) }, title = source.name, subtitle = io.github.cascodombra.sumika.ui.common.languageName(source.lang())) { openQuery = ""; openId = source.id }
+                NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) }, title = source.name, subtitle = io.github.cascodombra.sumika.ui.common.englishName(source.lang())) { openQuery = ""; openId = source.id }
             }
         }
     }
@@ -263,7 +263,7 @@ private fun SourceBrowser(source: Source, initialQuery: String, onBack: () -> Un
                 Icon(
                     if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                     stringResource(if (favorite) R.string.source_unfavorite else R.string.source_favorite),
-                    tint = if (favorite) SumikaColors.accent else Color.White,
+                    tint = if (favorite) SumikaColors.accent else SumikaColors.textPrimary,
                 )
             }
         }
@@ -449,7 +449,7 @@ internal fun MangaCard(source: Source, manga: SManga, onClick: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text(
             manga.title,
-            color = Color.White,
+            color = SumikaColors.textPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 2,

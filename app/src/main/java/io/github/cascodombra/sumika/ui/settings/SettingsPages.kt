@@ -55,7 +55,7 @@ fun ToggleRow(title: String, hint: String?, checked: Boolean, onChange: (Boolean
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (hint != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(hint, color = SumikaColors.textSecondary, fontSize = 13.sp)
@@ -74,7 +74,7 @@ fun ToggleRow(title: String, hint: String?, checked: Boolean, onChange: (Boolean
 @Composable
 fun <T> ChoiceRow(title: String, hint: String?, options: List<T>, selected: T, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-        Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         if (hint != null) Text(hint, color = SumikaColors.textSecondary, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -88,7 +88,7 @@ fun <T> ChoiceRow(title: String, hint: String?, options: List<T>, selected: T, l
 fun ActionRow(title: String, value: String?, action: String, enabled: Boolean = true, onAction: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (value != null) Text(value, color = SumikaColors.textSecondary, fontSize = 13.sp)
         }
         TextButton(enabled = enabled, onClick = onAction) { Text(action, color = if (enabled) SumikaColors.accent else SumikaColors.textSecondary, fontWeight = FontWeight.Bold) }

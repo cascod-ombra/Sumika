@@ -109,7 +109,7 @@ import io.github.cascodombra.sumika.anime.VideoOption
 import io.github.cascodombra.sumika.data.AnimeEntity
 import io.github.cascodombra.sumika.data.EpisodeEntity
 import io.github.cascodombra.sumika.designsystem.components.PillChip
-import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.designsystem.theme.DarkColors
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.CancellationException
@@ -187,7 +187,7 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (val state = load) {
             Load.Loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = SumikaColors.accent)
+                CircularProgressIndicator(color = DarkColors.accent)
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.player_loading_videos), color = Color.White, fontSize = 14.sp)
             }
@@ -462,7 +462,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         ModalBottomSheet(
             onDismissRequest = { settings = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = SumikaColors.darkSurface,
+            containerColor = DarkColors.darkSurface,
             contentColor = Color.White,
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
@@ -488,7 +488,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 val textOff = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
                 if (sheetMode == SheetMode.SUBTITLES && subs.isEmpty()) {
                     SheetLabel(stringResource(R.string.player_subtitles))
-                    Text(stringResource(R.string.player_no_subtitles), color = SumikaColors.textSecondary, fontSize = 14.sp)
+                    Text(stringResource(R.string.player_no_subtitles), color = DarkColors.textSecondary, fontSize = 14.sp)
                 }
                 if ((all || sheetMode == SheetMode.SUBTITLES) && subs.isNotEmpty()) {
                     SheetLabel(stringResource(R.string.player_subtitles))
@@ -535,7 +535,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                         }
                         PillChip(stringResource(R.string.player_end_of_episode), sleepAtEnd) { sleepAtEnd = true; sleepAt = null; settings = false }
                     }
-                    if (left != null) Text(stringResource(R.string.player_sleep_left, left.toInt()), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    if (left != null) Text(stringResource(R.string.player_sleep_left, left.toInt()), color = DarkColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                     if (segments.isNotEmpty()) {
                         SheetLabel(stringResource(R.string.player_chapters))
                         segments.forEach { seg ->
@@ -543,7 +543,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { player.seekTo(seg.startMs); settings = false }
                                     .padding(vertical = 10.dp, horizontal = 4.dp),
                             ) {
-                                Text(TimeFormat.clock(seg.startMs), color = SumikaColors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
+                                Text(TimeFormat.clock(seg.startMs), color = DarkColors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
                                 Text(segmentName(seg), color = Color.White, fontSize = 14.sp)
                             }
                         }
@@ -556,18 +556,18 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                         val current = ep.id == episode.id
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .background(if (current) SumikaColors.accent.copy(alpha = 0.18f) else Color.Transparent)
+                                .background(if (current) DarkColors.accent.copy(alpha = 0.18f) else Color.Transparent)
                                 .clickable(enabled = !current) { settings = false; onEpisode(ep.id) }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                ep.name, color = if (ep.seen && !current) SumikaColors.textSecondary else Color.White,
+                                ep.name, color = if (ep.seen && !current) DarkColors.textSecondary else Color.White,
                                 fontSize = 15.sp, fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                             )
-                            if (current) Text(stringResource(R.string.player_now_playing), color = SumikaColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            else if (ep.seen) Text(stringResource(R.string.player_watched), color = SumikaColors.textSecondary, fontSize = 12.sp)
+                            if (current) Text(stringResource(R.string.player_now_playing), color = DarkColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            else if (ep.seen) Text(stringResource(R.string.player_watched), color = DarkColors.textSecondary, fontSize = 12.sp)
                         }
                     }
                 }
@@ -654,7 +654,7 @@ private fun RoundControl(
 ) {
     Box(
         Modifier.size(size.dp).clip(CircleShape)
-            .background(if (filled) SumikaColors.accent else Color.Black.copy(alpha = 0.35f))
+            .background(if (filled) DarkColors.accent else Color.Black.copy(alpha = 0.35f))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -662,7 +662,7 @@ private fun RoundControl(
             icon, label,
             tint = when {
                 !enabled -> Color.White.copy(alpha = 0.3f)
-                filled -> SumikaColors.onAccent
+                filled -> DarkColors.onAccent
                 else -> Color.White
             },
             modifier = Modifier.size((size * 0.55f).dp),
