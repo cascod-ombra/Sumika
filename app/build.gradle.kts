@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.cascodombra.sumika"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.01(alpha)"
+        versionCode = 2
+        versionName = "0.02(alpha)"
     }
 
     val storeFile = secret("SUMIKA_STORE_FILE")
