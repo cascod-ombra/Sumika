@@ -53,7 +53,8 @@ class SourceCallFactory(
 fun buildImageLoader(context: Context, calls: Call.Factory): ImageLoader =
     ImageLoader.Builder(context)
         .components { add(OkHttpNetworkFetcherFactory(callFactory = { calls })) }
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+        // 15% of the app's memory: covers stay quick without crowding out the reader.
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
         .diskCache {
             DiskCache.Builder()
                 .directory(context.cacheDir.resolve("covers").toOkioPath())

@@ -28,5 +28,11 @@ You need JDK 17 and the Android SDK.
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE). Sumika does not host or provide any content: sources
-come from the extensions chosen by the people who use it.
+Apache License 2.0, see [LICENSE](LICENSE).
+
+## Disclaimer
+
+Sumika does not host, provide or distribute any content. It ships with no sources: any content
+comes from third-party extensions and repositories that users add themselves. The developer is not
+affiliated with those extensions, repositories or websites and is not responsible for them or for
+what they serve. Use only sources you trust and are allowed to use where you live.

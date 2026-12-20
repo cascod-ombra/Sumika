@@ -52,6 +52,23 @@ android {
             // Without a key the release APK stays unsigned (it cannot be installed until it is signed).
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
+        // Release code without shrinking, signed with the debug key: used only to record the
+        // Baseline Profile (class names must stay readable). Never published.
+        create("benchmark") {
+            initWith(getByName("release"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".benchmark"
+            matchingFallbacks += listOf("release")
+        }
+        // The real release build, signed with the debug key: to measure speed and memory on a device.
+        create("staging") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".staging"
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {
@@ -72,6 +89,7 @@ ksp {
 }
 
 dependencies {
+    implementation(libs.androidx.profileinstaller)
     implementation(project(":core:designsystem"))
     implementation(project(":source-api"))
     implementation(libs.coil.compose)

@@ -20,6 +20,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Sumika"
 include(":app")
+include(":baselineprofile")
 include(":core:designsystem")
 include(":source-api")
 include(":samples:anime-test-extension")

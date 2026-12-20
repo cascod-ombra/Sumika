@@ -712,8 +712,18 @@ private fun StripPage(loader: PageLoader, index: Int, look: PageLook) {
                 return
             }
             val ratio = remember(shown) { imageRatio(shown) }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            // Very tall strips (some webtoons put a whole chapter in one image) are decoded at most
+            // MAX_STRIP_HEIGHT pixels tall: a full-width bitmap of them could take hundreds of MB.
+            val model = remember(shown, ratio) {
+                val r = ratio
+                if (r == null || r >= TALL_RATIO) shown
+                else coil3.request.ImageRequest.Builder(context).data(shown)
+                    .size(coil3.size.Size((MAX_STRIP_HEIGHT * r).toInt().coerceAtLeast(1), MAX_STRIP_HEIGHT))
+                    .build()
+            }
             AsyncImage(
-                model = shown,
+                model = model,
                 contentDescription = null,
                 contentScale = ContentScale.FillWidth,
                 colorFilter = look.filter,
@@ -723,6 +733,10 @@ private fun StripPage(loader: PageLoader, index: Int, look: PageLook) {
         else -> PagePlaceholder(index, s, onRetry = { loader.retry(index) }, modifier = Modifier.fillMaxWidth().height(520.dp))
     }
 }
+
+/** Taller than this (width / height) a strip page is capped; normal pages are untouched. */
+private const val TALL_RATIO = 0.25f
+private const val MAX_STRIP_HEIGHT = 12000
 
 private fun imageRatio(file: File): Float? {
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }

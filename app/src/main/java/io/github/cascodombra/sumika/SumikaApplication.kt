@@ -74,6 +74,20 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         engine.release()
     }
 
+    /**
+     * Gives memory back when Android asks: half the image cache when the app leaves the screen,
+     * all of it when Android is short of memory. Images come back from the disk cache.
+     */
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val cache = coil3.SingletonImageLoader.get(this).memoryCache ?: return
+        when {
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> cache.clear()
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> cache.trimToSize(cache.maxSize / 2)
+        }
+    }
+
     override fun newImageLoader(context: Context): ImageLoader =
         buildImageLoader(this, coverCalls)
 
