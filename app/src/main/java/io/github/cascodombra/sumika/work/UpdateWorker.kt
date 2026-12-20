@@ -91,6 +91,11 @@ object UpdateScheduler {
     suspend fun modesToCheck(context: Context): Set<ContentMode> =
         if (AppPrefs.checkBothModes(context)) ContentMode.entries.toSet() else setOf(ModeStore.get(context))
 
+    /** Runs the same background job once, now (debug builds only: used to test the worker for real). */
+    fun runOnceNow(context: Context) {
+        WorkManager.getInstance(context).enqueue(androidx.work.OneTimeWorkRequestBuilder<UpdateWorker>().build())
+    }
+
     fun apply(context: Context) {
         val hours = AppPrefs.updateHours(context)
         val wm = WorkManager.getInstance(context)

@@ -163,6 +163,10 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
                         },
                     )
                 }
+                SettingsPage.LIBRARY -> LibrarySettingsPage()
+                SettingsPage.DOWNLOADS -> DownloadSettingsPage()
+                SettingsPage.STORAGE -> StorageSettingsPage()
+                SettingsPage.SECURITY -> SecuritySettingsPage()
                 else -> EmptyState(
                     title = stringResource(R.string.settings_coming_title),
                     body = stringResource(R.string.settings_coming_body, page.phase),

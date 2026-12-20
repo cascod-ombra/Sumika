@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity() {
         ThemeState.choice = AppPrefs.theme(this)
         ThemeState.coverColors = AppPrefs.coverColors(this)
         LogoState.color = AppPrefs.logo(this)
+        io.github.cascodombra.sumika.ui.settings.applySecureScreen(window, AppPrefs.secureScreen(this))
         openUpdates.value = intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) == true
         // Il logo all'avvio solo a un vero avvio, non dopo una rotazione o un cambio di lingua.
         val showSplash = savedInstanceState == null

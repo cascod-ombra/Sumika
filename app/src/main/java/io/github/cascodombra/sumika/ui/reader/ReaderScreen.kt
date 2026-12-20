@@ -314,6 +314,21 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
         library.saveProgress(state.chapter.id, current.coerceAtMost(count - 1), count)
     }
 
+    // "Delete after reading": a downloaded chapter read to the end is deleted when the reader leaves it
+    // (not while its pages are still on screen).
+    val finished = current >= count - 1
+    val finishedState = androidx.compose.runtime.rememberUpdatedState(finished)
+    val appContext = LocalContext.current.applicationContext
+    androidx.compose.runtime.DisposableEffect(state.chapter.id) {
+        onDispose {
+            if (finishedState.value && io.github.cascodombra.sumika.AppPrefs.deleteAfterRead(appContext) &&
+                !io.github.cascodombra.sumika.AppPrefs.incognito(appContext)
+            ) {
+                (appContext as SumikaApplication).downloads.delete(state.manga.id, state.chapter.id)
+            }
+        }
+    }
+
     // Tempo di lettura: solo con il lettore in primo piano e qualcuno che legge davvero
     // (lo scorrimento automatico conta come lettura).
     val lifecycle = LocalLifecycleOwner.current.lifecycle

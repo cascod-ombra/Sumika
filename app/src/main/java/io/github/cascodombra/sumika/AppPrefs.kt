@@ -69,6 +69,10 @@ object AppPrefs {
     fun deleteAfterRead(context: Context): Boolean = prefs(context).getBoolean("delete_after_read", false)
     fun setDeleteAfterRead(context: Context, on: Boolean) = prefs(context).edit().putBoolean("delete_after_read", on).apply()
 
+    /** Hide the app content from screenshots and the recent-apps preview. */
+    fun secureScreen(context: Context): Boolean = prefs(context).getBoolean("secure_screen", false)
+    fun setSecureScreen(context: Context, on: Boolean) = prefs(context).edit().putBoolean("secure_screen", on).apply()
+
     /** Incognito: reading saves no history, progress or read time. */
     fun incognito(context: Context): Boolean = prefs(context).getBoolean("incognito", false)
     fun setIncognito(context: Context, on: Boolean) = prefs(context).edit().putBoolean("incognito", on).apply()
