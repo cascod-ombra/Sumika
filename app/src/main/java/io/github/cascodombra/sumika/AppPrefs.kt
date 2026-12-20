@@ -86,6 +86,10 @@ object AppPrefs {
         prefs(context).edit().putString(if (anime) "favorite_anime_sources" else "favorite_sources", list.joinToString(",")).apply()
     }
 
+    /** Series page: chapters grouped by volume when the names allow it. */
+    fun chaptersByVolume(context: Context): Boolean = prefs(context).getBoolean("chapters_by_volume", true)
+    fun setChaptersByVolume(context: Context, on: Boolean) = prefs(context).edit().putBoolean("chapters_by_volume", on).apply()
+
     /** Library grid: sort key, direction and active filter. */
     fun librarySort(context: Context): String = prefs(context).getString("library_sort", "LAST_READ")!!
     fun setLibrarySort(context: Context, key: String) = prefs(context).edit().putString("library_sort", key).apply()

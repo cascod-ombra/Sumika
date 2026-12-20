@@ -1,5 +1,9 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -188,6 +192,10 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit, onOpe
     val accent by animateColorAsState(target, label = "coverAccent")
     val onAccent = onColorFor(accent)
     val ordered = if (newestFirst) chapters else chapters.asReversed()
+    val volumes = remember(ordered) { io.github.cascodombra.sumika.data.Volumes.group(ordered) { it.name } }
+    var byVolume by remember { mutableStateOf(io.github.cascodombra.sumika.AppPrefs.chaptersByVolume(context)) }
+    val openVolumes = remember(m.id) { androidx.compose.runtime.mutableStateListOf<String>() }
+    val closedVolumes = remember(m.id) { androidx.compose.runtime.mutableStateListOf<String>() }
     val continueWith = remember(chapters) { continueChapter(chapters) }
     val downloads = app.downloads
     val isLocal = m.source == io.github.cascodombra.sumika.local.LocalSource.ID
@@ -248,6 +256,8 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit, onOpe
                 count = chapters.size,
                 newestFirst = newestFirst,
                 onSort = { newestFirst = !newestFirst },
+                byVolume = if (volumes != null) byVolume else null,
+                onByVolume = { byVolume = it; io.github.cascodombra.sumika.AppPrefs.setChaptersByVolume(context, it) },
                 onDownloadUnread = if (isLocal) null else ({ download(chapters.filter { !it.read }.asReversed()) }),
             )
         }
@@ -276,7 +286,7 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit, onOpe
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-                items(ordered, key = { it.id }) { chapter ->
+                val chapterRow: @Composable (ChapterEntity) -> Unit = { chapter ->
                     ChapterRow(
                         chapter = chapter,
                         accent = accent,
@@ -296,6 +306,20 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit, onOpe
                             }
                         }),
                     )
+                }
+                if (byVolume && volumes != null) {
+                    volumes.forEach { (vol, list) ->
+                        val gid = vol ?: "-"
+                        val open = gid in openVolumes || list.any { it.id == continueWith?.id } && gid !in closedVolumes
+                        item(key = "vol-$gid") {
+                            VolumeHeader(vol, list.size, list.count { it.read }, open) {
+                                if (open) { openVolumes.remove(gid); closedVolumes.add(gid) } else { openVolumes.add(gid); closedVolumes.remove(gid) }
+                            }
+                        }
+                        if (open) items(list, key = { it.id }) { chapterRow(it) }
+                    }
+                } else {
+                    items(ordered, key = { it.id }) { chapterRow(it) }
                 }
             }
         }
@@ -661,7 +685,7 @@ private fun Genres(genres: List<String>) {
 }
 
 @Composable
-private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit, onDownloadUnread: (() -> Unit)?) {
+private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit, byVolume: Boolean?, onByVolume: (Boolean) -> Unit, onDownloadUnread: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 18.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -673,6 +697,13 @@ private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
         )
+        if (byVolume != null) IconButton(onClick = { onByVolume(!byVolume) }) {
+            Icon(
+                if (byVolume) Icons.AutoMirrored.Outlined.List else Icons.Outlined.CollectionsBookmark,
+                stringResource(if (byVolume) R.string.manga_view_chapters else R.string.manga_view_volumes),
+                tint = if (byVolume) SumikaColors.accent else SumikaColors.textSecondary,
+            )
+        }
         if (onDownloadUnread != null) IconButton(onClick = onDownloadUnread) {
             Icon(Icons.Rounded.Download, stringResource(R.string.manga_download_unread), tint = SumikaColors.textSecondary)
         }
@@ -786,4 +817,34 @@ private fun statusLabel(status: Int): String? = when (status) {
     SManga.ON_HIATUS -> stringResource(R.string.status_hiatus)
     SManga.UPCOMING -> stringResource(R.string.status_upcoming)
     else -> null
+}
+
+/** A volume's row in the grouped list: number, chapters read, and an arrow to open or close it. */
+@Composable
+private fun VolumeHeader(volume: String?, count: Int, read: Int, open: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(SumikaColors.cardSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (volume != null) stringResource(R.string.manga_volume, volume) else stringResource(R.string.manga_no_volume),
+                color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+            )
+            Text(
+                pluralStringResource(R.plurals.manga_chapters, count, count) + " · " + stringResource(R.string.manga_volume_read, read, count),
+                color = if (read == count) SumikaColors.accent else SumikaColors.textSecondary, fontSize = 13.sp,
+            )
+        }
+        Icon(
+            if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            null, tint = SumikaColors.textSecondary,
+        )
+    }
 }

@@ -605,4 +605,9 @@
     <string name="home_unfinished">Left unfinished</string>
     <string name="home_unfinished_sub">%1$d left · %2$s</string>
     <string name="home_from_library">From your library</string>
+    <string name="manga_volume">Volume %1$s</string>
+    <string name="manga_no_volume">No volume</string>
+    <string name="manga_volume_read">%1$d of %2$d read</string>
+    <string name="manga_view_volumes">Group by volume</string>
+    <string name="manga_view_chapters">Show as one list</string>
 </resources>
