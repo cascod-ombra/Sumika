@@ -743,4 +743,30 @@
     <string name="scanlator_move_up">Move up</string>
     <string name="scanlator_move_down">Move down</string>
     <string name="save">Save</string>
+    <!-- App lock and hidden categories -->
+    <string name="settings_app_lock">App lock</string>
+    <string name="settings_app_lock_hint">Require biometrics or your device screen lock to open Sumika.</string>
+    <string name="settings_app_lock_unavailable">No secure lock screen is set. Add a PIN, pattern, password, or biometric in Android settings to turn on App lock.</string>
+    <string name="settings_app_lock_timeout">Lock after</string>
+    <string name="settings_app_lock_timeout_hint">How long Sumika can stay in the background before locking.</string>
+    <string name="lock_timeout_immediately">Immediately</string>
+    <string name="lock_timeout_1m">1 minute</string>
+    <string name="lock_timeout_5m">5 minutes</string>
+    <string name="lock_timeout_15m">15 minutes</string>
+    <string name="lock_timeout_1h">1 hour</string>
+    <string name="app_lock_title">Sumika is locked</string>
+    <string name="app_lock_body">Unlock to access your library and settings.</string>
+    <string name="app_lock_unlock">Unlock</string>
+    <string name="app_lock_prompt_title">Unlock Sumika</string>
+    <string name="app_lock_prompt_settings_title">Confirm identity</string>
+    <string name="app_lock_prompt_categories_title">Confirm identity</string>
+    <string name="app_lock_prompt_hidden_title">Show hidden categories</string>
+    <string name="categories_hidden">Hidden</string>
+    <string name="categories_hidden_badge">Hidden</string>
+    <string name="categories_hidden_no_lock_warning">No secure lock screen is set. Anyone using this device can reveal hidden categories.</string>
+    <string name="categories_hide_confirm_title">Hide this category without lock?</string>
+    <string name="categories_hide_confirm_body">This device has no secure lock screen, so anyone using it can reveal hidden categories from the Library menu.</string>
+    <string name="categories_hide_confirm_action">Hide</string>
+    <string name="library_show_hidden">Show hidden</string>
+    <string name="library_hide_hidden">Hide hidden</string>
 </resources>

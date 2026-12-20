@@ -28,13 +28,19 @@ private suspend fun <T> fetch(load: () -> T): T? = try {
 }
 
 @Composable
-internal fun rememberSuggestions(type: String): Suggestions {
+internal fun rememberSuggestions(
+    type: String,
+    hiddenKeys: HiddenSeriesKeys? = HiddenSeriesKeys(),
+): Suggestions {
     val app = LocalContext.current.applicationContext as SumikaApplication
     val local by remember(type) {
         val db = app.library.db
         if (type == "MANGA") db.manga().interests() else db.anime().interests()
     }.collectAsStateWithLifecycle(null)
-    val localProfile = local ?: return Suggestions()
+    val keys = hiddenKeys ?: return Suggestions()
+    val localProfile = remember(local, keys) {
+        local?.let { filterHiddenInterests(it, keys) }
+    } ?: return Suggestions()
     val connected by app.tracking.connected.collectAsStateWithLifecycle()
     val remote by key(type, connected) {
         produceState(emptyList<Interest>(), type, connected) {

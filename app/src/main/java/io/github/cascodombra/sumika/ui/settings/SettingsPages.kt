@@ -28,12 +28,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
@@ -42,6 +44,9 @@ import io.github.cascodombra.sumika.anime.PlayerSettings
 import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.security.AppLock
+import io.github.cascodombra.sumika.security.LockTimeout
+import io.github.cascodombra.sumika.security.findFragmentActivity
 import io.github.cascodombra.sumika.work.UpdateScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -50,9 +55,19 @@ import java.io.File
 
 /** On/off setting: title, hint, switch on the right. The whole row toggles. */
 @Composable
-fun ToggleRow(title: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun ToggleRow(
+    title: String,
+    hint: String?,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 10.dp),
+        Modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier.clickable { onChange(!checked) } else Modifier)
+            .alpha(if (enabled) 1f else 0.55f)
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -65,6 +80,7 @@ fun ToggleRow(title: String, hint: String?, checked: Boolean, onChange: (Boolean
         Spacer(Modifier.width(12.dp))
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(checkedTrackColor = SumikaColors.accent, checkedThumbColor = SumikaColors.onAccent),
         )
@@ -254,13 +270,40 @@ fun SecuritySettingsPage() {
     val context = LocalContext.current
     var incognito by remember { mutableStateOf(AppPrefs.incognito(context)) }
     var secure by remember { mutableStateOf(AppPrefs.secureScreen(context)) }
+    val lockEnabled by AppLock.enabled.collectAsStateWithLifecycle()
+    val lockTimeout by AppLock.timeout.collectAsStateWithLifecycle()
+    val lockAvailable by AppLock.available.collectAsStateWithLifecycle()
+    val authTitle = stringResource(R.string.app_lock_prompt_settings_title)
+
     ToggleRow(stringResource(R.string.settings_incognito), stringResource(R.string.settings_incognito_hint), incognito) {
         incognito = it; AppPrefs.setIncognito(context, it)
     }
     ToggleRow(stringResource(R.string.settings_secure_screen), stringResource(R.string.settings_secure_screen_hint), secure) {
         secure = it
         AppPrefs.setSecureScreen(context, it)
-        (context as? Activity)?.window?.let { w -> applySecureScreen(w, it) }
+        (context.findFragmentActivity() ?: (context as? Activity))?.window?.let { w -> applySecureScreen(w, it || AppLock.locked.value) }
+    }
+    ToggleRow(
+        title = stringResource(R.string.settings_app_lock),
+        hint = stringResource(if (lockAvailable) R.string.settings_app_lock_hint else R.string.settings_app_lock_unavailable),
+        checked = lockEnabled && lockAvailable,
+        enabled = lockAvailable,
+    ) { desired ->
+        val activity = context.findFragmentActivity() ?: return@ToggleRow
+        AppLock.authenticate(
+            activity = activity,
+            title = authTitle,
+            onSuccess = { AppLock.setEnabled(context, desired) },
+        )
+    }
+    if (lockAvailable && lockEnabled) {
+        ChoiceRow(
+            title = stringResource(R.string.settings_app_lock_timeout),
+            hint = stringResource(R.string.settings_app_lock_timeout_hint),
+            options = LockTimeout.entries,
+            selected = lockTimeout,
+            label = { stringResource(it.labelRes) },
+        ) { AppLock.setTimeout(context, it) }
     }
 }
 

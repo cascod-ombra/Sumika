@@ -117,6 +117,12 @@ object AppPrefs {
     fun secureScreen(context: Context): Boolean = prefs(context).getBoolean("secure_screen", false)
     fun setSecureScreen(context: Context, on: Boolean) = prefs(context).edit().putBoolean("secure_screen", on).apply()
 
+    /** App lock enabled state and background timeout key. */
+    fun appLockEnabled(context: Context): Boolean = prefs(context).getBoolean("app_lock_enabled", false)
+    fun setAppLockEnabled(context: Context, on: Boolean) = prefs(context).edit().putBoolean("app_lock_enabled", on).apply()
+    fun appLockTimeout(context: Context): String = prefs(context).getString("app_lock_timeout", "immediately") ?: "immediately"
+    fun setAppLockTimeout(context: Context, key: String) = prefs(context).edit().putString("app_lock_timeout", key).apply()
+
     /** Incognito: reading saves no history, progress or read time. */
     fun incognito(context: Context): Boolean = prefs(context).getBoolean("incognito", false)
     fun setIncognito(context: Context, on: Boolean) = prefs(context).edit().putBoolean("incognito", on).apply()
