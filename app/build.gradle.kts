@@ -27,6 +27,7 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "0.02(alpha)"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     val storeFile = secret("SUMIKA_STORE_FILE")
@@ -112,6 +113,8 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.process)
+    implementation(libs.androidx.biometric)
     implementation(libs.haze)
     implementation(libs.haze.blur)
     implementation(libs.okhttp)
@@ -122,4 +125,8 @@ dependencies {
     coreLibraryDesugaring(libs.android.desugar)
     testImplementation(libs.junit)
     testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }

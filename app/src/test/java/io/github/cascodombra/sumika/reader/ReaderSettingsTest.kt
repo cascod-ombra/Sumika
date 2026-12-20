@@ -2,6 +2,8 @@ package io.github.cascodombra.sumika.reader
 
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -55,6 +57,7 @@ class ReaderSettingsTest {
         assertEquals(ReaderOrientation.FREE, defaults.orientation)
         assertTrue(defaults.holdToScroll)
         assertEquals(HoldScrollSpeed.NORMAL, defaults.holdScrollSpeed)
+        assertFalse(defaults.tapZones)
 
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
         val custom = ReaderSettings(
@@ -62,9 +65,68 @@ class ReaderSettingsTest {
             orientation = ReaderOrientation.LANDSCAPE,
             holdToScroll = false,
             holdScrollSpeed = HoldScrollSpeed.FAST,
+            tapZones = true,
         )
         val encoded = json.encodeToString(ReaderSettings.serializer(), custom)
         assertEquals(custom, json.decodeFromString(ReaderSettings.serializer(), encoded))
         assertEquals(defaults, json.decodeFromString(ReaderSettings.serializer(), "{}"))
+    }
+
+    @Test
+    fun `migrateTapZonesOffV3 handles fresh install`() {
+        val result = migrateTapZonesOffV3(rawJson = null, alreadyMigrated = false)
+        assertTrue(result.migrated)
+        assertNull(result.updatedJson)
+    }
+
+    @Test
+    fun `migrateTapZonesOffV3 disables tapZones for existing user and keeps other fields`() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        val raw = """{"dim":25,"tapZones":true,"defaultMode":"RIGHT_TO_LEFT","futureKey":"keep"}"""
+        val result = migrateTapZonesOffV3(rawJson = raw, alreadyMigrated = false, json = json)
+        assertTrue(result.migrated)
+        val updated = result.updatedJson!!
+        val decoded = json.decodeFromString(ReaderSettings.serializer(), updated)
+        assertFalse(decoded.tapZones)
+        assertEquals(25, decoded.dim)
+        assertTrue(updated.contains("futureKey"))
+    }
+
+    @Test
+    fun `migrateTapZonesOffV3 sets tapZones false when legacy JSON omitted it`() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        val raw = """{"dim":15}"""
+        val result = migrateTapZonesOffV3(rawJson = raw, alreadyMigrated = false, json = json)
+        assertTrue(result.migrated)
+        val updated = result.updatedJson!!
+        assertTrue(updated.contains("\"tapZones\":false"))
+        val decoded = json.decodeFromString(ReaderSettings.serializer(), updated)
+        assertFalse(decoded.tapZones)
+        assertEquals(15, decoded.dim)
+    }
+
+    @Test
+    fun `migrateTapZonesOffV3 skips when already migrated so re-enabling is preserved`() {
+        val raw = """{"tapZones":true,"dim":10}"""
+        val result = migrateTapZonesOffV3(rawJson = raw, alreadyMigrated = true)
+        assertFalse(result.migrated)
+        assertNull(result.updatedJson)
+    }
+
+    @Test
+    fun `migrateTapZonesOffV3 avoids rewriting when already false`() {
+        val raw = """{"tapZones":false,"dim":10}"""
+        val result = migrateTapZonesOffV3(rawJson = raw, alreadyMigrated = false)
+        assertTrue(result.migrated)
+        assertNull(result.updatedJson)
+    }
+
+    @Test
+    fun `migrateTapZonesOffV3 handles corrupt and non-object JSON safely`() {
+        for (bad in listOf("", "   ", "{corrupt", "123", "[1,2,3]")) {
+            val result = migrateTapZonesOffV3(rawJson = bad, alreadyMigrated = false)
+            assertTrue(result.migrated)
+            assertNull(result.updatedJson)
+        }
     }
 }

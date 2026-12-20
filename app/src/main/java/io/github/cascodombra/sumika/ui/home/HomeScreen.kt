@@ -47,6 +47,9 @@ import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.HistoryRow
+import io.github.cascodombra.sumika.data.categoryLinkMap
+import io.github.cascodombra.sumika.data.filterHiddenSeries
+import io.github.cascodombra.sumika.data.hiddenSeriesKeys
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.SumikaLogo
@@ -55,6 +58,7 @@ import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.image.coverRequest
 import io.github.cascodombra.sumika.image.effectiveCover
 import io.github.cascodombra.sumika.image.resolveEffectiveCover
+import io.github.cascodombra.sumika.security.AppLock
 import io.github.cascodombra.sumika.ui.common.ContinueCard
 import io.github.cascodombra.sumika.ui.common.CoverCard
 import io.github.cascodombra.sumika.ui.common.CoverRow
@@ -82,24 +86,59 @@ fun MangaHome(
     val app = context.applicationContext as SumikaApplication
     val library = app.library
     val res = context.resources
-    val history by remember { library.history(30) }.collectAsStateWithLifecycle(null)
-    val updates by remember { library.updates(20) }.collectAsStateWithLifecycle(emptyList())
-    val rows by remember { library.library() }.collectAsStateWithLifecycle(emptyList())
+    val history by remember { library.history() }.collectAsStateWithLifecycle(null)
+    val updates by remember { library.updates() }.collectAsStateWithLifecycle(emptyList())
+    val rowsState by remember { library.library() }.collectAsStateWithLifecycle(null)
+    val categoriesState by remember { library.categories() }.collectAsStateWithLifecycle(null)
+    val linkListState by remember { library.categoryLinks() }.collectAsStateWithLifecycle(null)
+    val rows = rowsState.orEmpty()
+    val categories = categoriesState.orEmpty()
+    val linkList = linkListState.orEmpty()
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
+    val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
+    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed) {
+        history?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.manga.id }.take(30) }
+    }
+    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed) {
+        filterHiddenSeries(updates, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId }.take(20)
+    }
+    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed) {
+        filterHiddenSeries(rows, links, hiddenIds, hiddenRevealed) { r -> r.manga.id }
+    }
+    val hiddenKeys = remember(categoriesState, linkListState, rowsState, history, links, hiddenIds, hiddenRevealed) {
+        when {
+            hiddenRevealed -> io.github.cascodombra.sumika.data.HiddenSeriesKeys()
+            categoriesState == null -> null
+            hiddenIds.isEmpty() -> io.github.cascodombra.sumika.data.HiddenSeriesKeys()
+            linkListState == null || rowsState == null || history == null -> null
+            else -> hiddenSeriesKeys(
+                items = rows.map { it.manga } + history.orEmpty().map { it.manga },
+                links = links,
+                hiddenCategoryIds = hiddenIds,
+                revealed = false,
+                seriesId = { it.id },
+                anilistId = { it.anilistId },
+                malId = { it.malId },
+                title = { it.title },
+            )
+        }
+    }
     val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
     val extensions by app.extensions.extensions.collectAsStateWithLifecycle()
     val favorites = remember(extensions) { AppPrefs.favoriteSources(context, false).mapNotNull { library.source(it) as? CatalogueSource } }
-    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("MANGA")
+    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("MANGA", hiddenKeys)
     val becauseOf = discovery.source
     val because = discovery.because
     val recs = discovery.recommended
     val now = remember { System.currentTimeMillis() }
-    val left = remember(rows) { unfinished(rows, now, lastAt = { it.manga.lastReadAt }, left = { it.unread }, total = { it.total }) }
-    val pick = remember(rows.size) { dailyPick(rows) }
+    val left = remember(visibleRows) { unfinished(visibleRows, now, lastAt = { it.manga.lastReadAt }, left = { it.unread }, total = { it.total }) }
+    val pick = remember(visibleRows) { dailyPick(visibleRows) }
 
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
-        val list = history.orEmpty()
+        val list = visibleHistory.orEmpty()
         val cont = list.firstOrNull()
         if (cont != null) {
             item(key = "continue") {
@@ -131,11 +170,11 @@ fun MangaHome(
                 }
             }
         }
-        if (updates.isNotEmpty()) {
+        if (visibleUpdates.isNotEmpty()) {
             item(key = "updates") {
                 Column {
                     SectionHeader(stringResource(R.string.home_new_chapters), stringResource(R.string.home_see_all), onSeeUpdates)
-                    CoverRow(updates, key = { it.chapter.id }) { u ->
+                    CoverRow(visibleUpdates, key = { it.chapter.id }) { u ->
                         CoverCard(
                             title = u.mangaTitle,
                             cover = coverRequest(context, library.source(u.mangaSource), effectiveCover(u)),
@@ -202,7 +241,7 @@ fun MangaHome(
                 }
             }
         }
-        if (history?.isEmpty() == true && updates.isEmpty() && rows.isEmpty()) {
+        if (visibleHistory?.isEmpty() == true && visibleUpdates.isEmpty() && visibleRows.isEmpty()) {
             item {
                 EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = Icons.Outlined.AutoStories)
             }

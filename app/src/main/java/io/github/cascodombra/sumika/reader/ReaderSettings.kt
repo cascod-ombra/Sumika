@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Come si adatta la pagina allo schermo nelle modalità a pagine. */
 enum class PageScale { FIT_SCREEN, FIT_WIDTH, FIT_HEIGHT, ORIGINAL, SMART }
@@ -36,7 +38,7 @@ data class ReaderSettings(
     val keepScreenOn: Boolean = true,
     val fullscreen: Boolean = true,
     val showPageNumber: Boolean = true,
-    val tapZones: Boolean = true,
+    val tapZones: Boolean = false,
     val invertTapZones: Boolean = false,
     val volumeKeys: Boolean = false,
     val invertVolumeKeys: Boolean = false,
@@ -78,13 +80,55 @@ fun holdScrollDirection(y: Float, height: Int): Int {
     }
 }
 
+/** Pref key tracking the one-time release-3 migration that turns tap zones off once. */
+const val KEY_MIGRATION_TAP_ZONES_OFF_V3 = "migration_tap_zones_off_v3"
+
+/** Outcome of running [migrateTapZonesOffV3]. */
+data class TapZonesMigrationResult(
+    /** True when the migration ran now and the caller should record the pref key as done. */
+    val migrated: Boolean,
+    /** Non-null when `reader_settings` JSON should be overwritten with this updated JSON string. */
+    val updatedJson: String?,
+)
+
+private val readerSettingsJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+
+/**
+ * Pure one-time migration for versionCode 3: sets `tapZones = false` in saved `reader_settings`
+ * JSON once per install. If [alreadyMigrated] is true, does nothing so users who re-enable tap
+ * zones keep their choice forever.
+ */
+fun migrateTapZonesOffV3(
+    rawJson: String?,
+    alreadyMigrated: Boolean,
+    json: Json = readerSettingsJson,
+): TapZonesMigrationResult {
+    if (alreadyMigrated) return TapZonesMigrationResult(migrated = false, updatedJson = null)
+    if (rawJson.isNullOrBlank()) return TapZonesMigrationResult(migrated = true, updatedJson = null)
+    val obj = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
+        ?: return TapZonesMigrationResult(migrated = true, updatedJson = null)
+    if (obj["tapZones"] == JsonPrimitive(false)) {
+        return TapZonesMigrationResult(migrated = true, updatedJson = null)
+    }
+    val updated = JsonObject(obj + ("tapZones" to JsonPrimitive(false)))
+    return TapZonesMigrationResult(
+        migrated = true,
+        updatedJson = json.encodeToString(JsonObject.serializer(), updated),
+    )
+}
+
 /** Archivio delle opzioni: un oggetto JSON nelle preferenze, letto una volta e poi tenuto in memoria. */
 object ReaderPrefs {
     private const val FILE = "sumika_prefs"
     private const val KEY = "reader_settings"
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val json = readerSettingsJson
     private val state = MutableStateFlow(ReaderSettings())
     private var loaded = false
+
+    /** Ensures one-time reader settings migrations have run on app startup. */
+    fun migrateIfNeeded(context: Context) {
+        load(context)
+    }
 
     fun flow(context: Context): StateFlow<ReaderSettings> {
         load(context)
@@ -108,7 +152,20 @@ object ReaderPrefs {
         if (loaded) return
         loaded = true
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY, null)
+        val originalRaw = prefs.getString(KEY, null)
+        val migration = migrateTapZonesOffV3(
+            rawJson = originalRaw,
+            alreadyMigrated = prefs.getBoolean(KEY_MIGRATION_TAP_ZONES_OFF_V3, false),
+            json = json,
+        )
+        val raw = migration.updatedJson ?: originalRaw
+        if (migration.migrated) {
+            val editor = prefs.edit().putBoolean(KEY_MIGRATION_TAP_ZONES_OFF_V3, true)
+            if (migration.updatedJson != null) {
+                editor.putString(KEY, migration.updatedJson)
+            }
+            editor.apply()
+        }
         var settings = raw?.let { runCatching { json.decodeFromString(ReaderSettings.serializer(), it) }.getOrNull() } ?: ReaderSettings()
         // Prima le opzioni avevano solo la modalità predefinita, salvata a parte.
         if (raw == null) {

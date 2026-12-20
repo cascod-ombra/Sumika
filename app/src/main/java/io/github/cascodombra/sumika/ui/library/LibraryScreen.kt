@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -43,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +67,9 @@ import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.LibraryRow
+import io.github.cascodombra.sumika.data.categoryLinkMap
+import io.github.cascodombra.sumika.data.filterHiddenSeries
+import io.github.cascodombra.sumika.data.visibleCategories
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.PillChip
@@ -71,6 +77,8 @@ import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.image.coverRequest
 import io.github.cascodombra.sumika.image.effectiveCover
+import io.github.cascodombra.sumika.security.AppLock
+import io.github.cascodombra.sumika.security.findFragmentActivity
 import io.github.cascodombra.sumika.ui.common.CoverCard
 import kotlinx.coroutines.launch
 
@@ -145,15 +153,56 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var newCategory by remember { mutableStateOf(false) }
     var categoriesFor by remember { mutableStateOf<Long?>(null) }
-    val links = remember(linkList) { linkList.groupBy({ it.mangaId }, { it.categoryId }).mapValues { it.value.toSet() } }
-    val shown = remember(rows, filter, sort, ascending, category, links, downloadedSeries, query) {
+    val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
+    val visibleCats = remember(categories, hiddenRevealed) { visibleCategories(categories, hiddenRevealed) { it.hidden } }
+    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed) {
+        rows?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.manga.id } }
+    }
+    val activeCategory = category?.takeIf { id -> visibleCats.any { it.id == id } }
+    LaunchedEffect(visibleCats, category) {
+        if (category != null && visibleCats.none { it.id == category }) category = null
+    }
+    val shown = remember(visibleRows, filter, sort, ascending, activeCategory, links, downloadedSeries, query) {
         val q = query.trim()
-        arrangeLibrary(rows.orEmpty(), filter, sort, ascending, category, links, downloadedSeries)
+        arrangeLibrary(visibleRows.orEmpty(), filter, sort, ascending, activeCategory, links, downloadedSeries)
             .filter { q.isEmpty() || it.manga.title.contains(q, ignoreCase = true) }
     }
     val res = context.resources
+    val showHiddenPromptTitle = stringResource(R.string.app_lock_prompt_hidden_title)
 
-    val fresh = rows.orEmpty().sumOf { it.fresh }
+    val fresh = visibleRows.orEmpty().sumOf { it.fresh }
+    val menuEntries = buildList {
+        add(
+            LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), fresh) {
+                if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
+                onPage(LibraryPage.UPDATES)
+            },
+        )
+        add(LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) })
+        add(LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { onPage(LibraryPage.CATEGORIES) })
+        if (hiddenIds.isNotEmpty() || hiddenRevealed) {
+            if (hiddenRevealed) {
+                add(LibraryMenuEntry(Icons.Outlined.VisibilityOff, stringResource(R.string.library_hide_hidden)) {
+                    AppLock.setHiddenRevealed(false)
+                })
+            } else {
+                add(LibraryMenuEntry(Icons.Outlined.Visibility, stringResource(R.string.library_show_hidden)) {
+                    if (AppLock.canAuthenticate(context)) {
+                        val activity = context.findFragmentActivity() ?: return@LibraryMenuEntry
+                        AppLock.authenticate(
+                            activity = activity,
+                            title = showHiddenPromptTitle,
+                            onSuccess = { AppLock.setHiddenRevealed(true) },
+                        )
+                    } else {
+                        AppLock.setHiddenRevealed(true)
+                    }
+                })
+            }
+        }
+    }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(108.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
@@ -180,19 +229,12 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     onHistory = { onPage(LibraryPage.HISTORY) },
                     running = progress.running,
                     fresh = fresh,
-                    menu = listOf(
-                        LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), fresh) {
-                            if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
-                            onPage(LibraryPage.UPDATES)
-                        },
-                        LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) },
-                        LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { onPage(LibraryPage.CATEGORIES) },
-                    ),
+                    menu = menuEntries,
                 )
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            CategoryChips(categories.map { it.id to it.name }, category, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
+            CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             SearchField(
@@ -204,11 +246,11 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        if (rows != null && shown.isEmpty()) {
+        if (visibleRows != null && shown.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(
                     title = stringResource(R.string.library_empty_title),
-                    body = stringResource(if (rows!!.isEmpty()) R.string.library_empty_body else R.string.library_empty_filtered),
+                    body = stringResource(if (visibleRows.isEmpty()) R.string.library_empty_body else R.string.library_empty_filtered),
                     icon = Icons.AutoMirrored.Outlined.LibraryBooks,
                 )
             }

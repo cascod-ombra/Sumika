@@ -3,8 +3,19 @@ package io.github.cascodombra.sumika.ui.anime
 import io.github.cascodombra.sumika.ui.library.LibraryActions
 import io.github.cascodombra.sumika.ui.library.LibraryMenuEntry
 import io.github.cascodombra.sumika.ui.library.CategoryChips
+import io.github.cascodombra.sumika.ui.library.CategoryManageRow
+import io.github.cascodombra.sumika.ui.library.HideWithoutLockDialog
 import io.github.cascodombra.sumika.ui.library.NameDialog
+import io.github.cascodombra.sumika.ui.library.NoLockWarningBanner
 import io.github.cascodombra.sumika.ui.library.bleed
+import io.github.cascodombra.sumika.data.categoryLinkMap
+import io.github.cascodombra.sumika.data.filterHiddenSeries
+import io.github.cascodombra.sumika.data.hiddenSeriesKeys
+import io.github.cascodombra.sumika.data.visibleCategories
+import io.github.cascodombra.sumika.security.AppLock
+import io.github.cascodombra.sumika.security.findFragmentActivity
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import io.github.cascodombra.sumika.ui.common.DownloadState
 import io.github.cascodombra.sumika.ui.common.ItemDownload
 import io.github.cascodombra.sumika.ui.common.ListAction
@@ -187,25 +198,60 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
     val engine = engine()
     val library = engine.library
     val res = context.resources
-    val history by remember { library.history(30) }.collectAsStateWithLifecycle(null)
-    val updates by remember { library.updates(20) }.collectAsStateWithLifecycle(emptyList())
-    val rows by remember { library.library() }.collectAsStateWithLifecycle(emptyList())
+    val history by remember { library.history() }.collectAsStateWithLifecycle(null)
+    val updates by remember { library.updates() }.collectAsStateWithLifecycle(emptyList())
+    val rowsState by remember { library.library() }.collectAsStateWithLifecycle(null)
+    val categoriesState by remember { library.categories() }.collectAsStateWithLifecycle(null)
+    val linkListState by remember { library.categoryLinks() }.collectAsStateWithLifecycle(null)
+    val rows = rowsState.orEmpty()
+    val categories = categoriesState.orEmpty()
+    val linkList = linkListState.orEmpty()
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }
+    val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
+    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed) {
+        history?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.anime.id }.take(30) }
+    }
+    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed) {
+        filterHiddenSeries(updates, links, hiddenIds, hiddenRevealed) { u -> u.episode.animeId }.take(20)
+    }
+    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed) {
+        filterHiddenSeries(rows, links, hiddenIds, hiddenRevealed) { r -> r.anime.id }
+    }
+    val hiddenKeys = remember(categoriesState, linkListState, rowsState, history, links, hiddenIds, hiddenRevealed) {
+        when {
+            hiddenRevealed -> io.github.cascodombra.sumika.data.HiddenSeriesKeys()
+            categoriesState == null -> null
+            hiddenIds.isEmpty() -> io.github.cascodombra.sumika.data.HiddenSeriesKeys()
+            linkListState == null || rowsState == null || history == null -> null
+            else -> hiddenSeriesKeys(
+                items = rows.map { it.anime } + history.orEmpty().map { it.anime },
+                links = links,
+                hiddenCategoryIds = hiddenIds,
+                revealed = false,
+                seriesId = { it.id },
+                anilistId = { it.anilistId },
+                malId = { it.malId },
+                title = { it.title },
+            )
+        }
+    }
     val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
     val extensions by engine.extensions.extensions.collectAsStateWithLifecycle()
     val favorites = remember(extensions) { AppPrefs.favoriteSources(context, true).mapNotNull { library.source(it) as? AnimeCatalogueSource } }
     val scope = rememberCoroutineScope()
-    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("ANIME")
+    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("ANIME", hiddenKeys)
     val becauseOf = discovery.source
     val because = discovery.because
     val recs = discovery.recommended
     val now = remember { System.currentTimeMillis() }
-    val left = remember(rows) { io.github.cascodombra.sumika.ui.home.unfinished(rows, now, lastAt = { it.anime.lastWatchedAt }, left = { it.unseen }, total = { it.total }) }
-    val pick = remember(rows.size) { io.github.cascodombra.sumika.ui.home.dailyPick(rows) }
+    val left = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.unfinished(visibleRows, now, lastAt = { it.anime.lastWatchedAt }, left = { it.unseen }, total = { it.total }) }
+    val pick = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.dailyPick(visibleRows) }
     val search: (String) -> Unit = { AnimeNav.pendingSearch = it; onOpenExplore() }
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
-        val list = history.orEmpty()
+        val list = visibleHistory.orEmpty()
         val cont = list.firstOrNull()
         if (cont != null) {
             item(key = "continue") {
@@ -239,11 +285,11 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 }
             }
         }
-        if (updates.isNotEmpty()) {
+        if (visibleUpdates.isNotEmpty()) {
             item(key = "updates") {
                 Column {
                     SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES; onOpenLibrary() }
-                    CoverRow(updates, key = { it.episode.id }) { u ->
+                    CoverRow(visibleUpdates, key = { it.episode.id }) { u ->
                         CoverCard(
                             title = u.animeTitle,
                             cover = animeCoverRequest(context, library.source(u.animeSource), effectiveCover(u)),
@@ -313,7 +359,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 }
             }
         }
-        if (history?.isEmpty() == true && updates.isEmpty() && rows.isEmpty()) {
+        if (visibleHistory?.isEmpty() == true && visibleUpdates.isEmpty() && visibleRows.isEmpty()) {
             item {
                 EmptyState(stringResource(R.string.anime_home_empty_title), stringResource(R.string.anime_home_empty_body), icon = Icons.Outlined.Movie)
             }
@@ -418,12 +464,53 @@ fun AnimeLibrary() {
     var query by rememberSaveable { mutableStateOf("") }
     var newCategory by remember { mutableStateOf(false) }
     var categoriesFor by remember { mutableStateOf<Long?>(null) }
-    val links = remember(linkList) { linkList.groupBy({ it.animeId }, { it.categoryId }).mapValues { it.value.toSet() } }
-    val shown = remember(rows, filter, sort, ascending, category, links, query) {
-        arrangeAnime(rows.orEmpty(), filter, sort, ascending, category, links, query)
+    val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
+    val visibleCats = remember(categories, hiddenRevealed) { visibleCategories(categories, hiddenRevealed) { it.hidden } }
+    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed) {
+        rows?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.anime.id } }
     }
+    val activeCategory = category?.takeIf { id -> visibleCats.any { it.id == id } }
+    LaunchedEffect(visibleCats, category) {
+        if (category != null && visibleCats.none { it.id == category }) category = null
+    }
+    val shown = remember(visibleRows, filter, sort, ascending, activeCategory, links, query) {
+        arrangeAnime(visibleRows.orEmpty(), filter, sort, ascending, activeCategory, links, query)
+    }
+    val showHiddenPromptTitle = stringResource(R.string.app_lock_prompt_hidden_title)
 
-    val fresh = rows.orEmpty().sumOf { it.fresh }
+    val fresh = visibleRows.orEmpty().sumOf { it.fresh }
+    val menuEntries = buildList {
+        add(
+            LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), fresh) {
+                if (!progress.running) scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) }
+                AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
+            },
+        )
+        add(LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { AnimeNav.libraryPage = AnimeLibraryPage.DOWNLOADS })
+        add(LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES })
+        if (hiddenIds.isNotEmpty() || hiddenRevealed) {
+            if (hiddenRevealed) {
+                add(LibraryMenuEntry(Icons.Outlined.VisibilityOff, stringResource(R.string.library_hide_hidden)) {
+                    AppLock.setHiddenRevealed(false)
+                })
+            } else {
+                add(LibraryMenuEntry(Icons.Outlined.Visibility, stringResource(R.string.library_show_hidden)) {
+                    if (AppLock.canAuthenticate(context)) {
+                        val activity = context.findFragmentActivity() ?: return@LibraryMenuEntry
+                        AppLock.authenticate(
+                            activity = activity,
+                            title = showHiddenPromptTitle,
+                            onSuccess = { AppLock.setHiddenRevealed(true) },
+                        )
+                    } else {
+                        AppLock.setHiddenRevealed(true)
+                    }
+                })
+            }
+        }
+    }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(108.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
@@ -449,19 +536,12 @@ fun AnimeLibrary() {
                     onHistory = { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY },
                     running = progress.running,
                     fresh = fresh,
-                    menu = listOf(
-                        LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), fresh) {
-                            if (!progress.running) scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) }
-                            AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
-                        },
-                        LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { AnimeNav.libraryPage = AnimeLibraryPage.DOWNLOADS },
-                        LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES },
-                    ),
+                    menu = menuEntries,
                 )
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            CategoryChips(categories.map { it.id to it.name }, category, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
+            CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             SearchField(
@@ -473,11 +553,11 @@ fun AnimeLibrary() {
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        if (rows != null && shown.isEmpty()) {
+        if (visibleRows != null && shown.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(
                     title = stringResource(R.string.library_empty_title),
-                    body = stringResource(if (rows.orEmpty().isEmpty()) R.string.anime_library_empty_body else R.string.library_empty_filtered),
+                    body = stringResource(if (visibleRows.isEmpty()) R.string.anime_library_empty_body else R.string.library_empty_filtered),
                     icon = Icons.Outlined.Movie,
                 )
             }
@@ -746,39 +826,65 @@ private fun AnimeDownloadsPage() {
     }
 }
 
-/** Anime categories: create, rename and delete, like the manga Categories page. */
+/** Anime categories: create, rename, hide, and delete, like the manga Categories page. */
 @Composable
 private fun AnimeCategoriesPage() {
+    val context = LocalContext.current
     val library = engine().library
     val scope = rememberCoroutineScope()
     val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
     val links by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    val lockAvailable by AppLock.available.collectAsStateWithLifecycle()
+    val authTitle = stringResource(R.string.app_lock_prompt_categories_title)
     var editing by remember { mutableStateOf<io.github.cascodombra.sumika.data.AnimeCategoryEntity?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var confirmHideId by remember { mutableStateOf<Long?>(null) }
     BackHandler { AnimeNav.libraryPage = null }
     io.github.cascodombra.sumika.ui.library.SubPage(
         title = stringResource(R.string.library_categories),
         onBack = { AnimeNav.libraryPage = null },
         actions = { IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary) } },
     ) {
+        if (!lockAvailable) {
+            item(key = "no-lock-warning") { NoLockWarningBanner() }
+        }
         if (categories.isEmpty()) {
             item { EmptyState(stringResource(R.string.categories_empty_title), stringResource(R.string.categories_empty_body), icon = Icons.Outlined.Category) }
         }
         items(categories.size, key = { categories[it].id }) { i ->
             val c = categories[i]
             val count = links.count { it.categoryId == c.id }
-            Row(Modifier.fillMaxWidth().clickable { editing = c }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(c.name, color = SumikaColors.textPrimary, fontWeight = FontWeight.Medium)
-                    Text(pluralStringResource(R.plurals.library_count, count, count), color = SumikaColors.textSecondary, fontSize = 13.sp)
-                }
-                Icon(Icons.Outlined.Edit, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                IconButton(onClick = { scope.launch { library.deleteCategory(c.id) } }) {
-                    Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.categories_delete), tint = SumikaColors.textSecondary)
-                }
-            }
+            CategoryManageRow(
+                name = c.name,
+                count = count,
+                hidden = c.hidden,
+                onEdit = { editing = c },
+                onDelete = { scope.launch { library.deleteCategory(c.id) } },
+                onToggleHidden = { next ->
+                    if (AppLock.canAuthenticate(context)) {
+                        val activity = context.findFragmentActivity() ?: return@CategoryManageRow
+                        AppLock.authenticate(
+                            activity = activity,
+                            title = authTitle,
+                            onSuccess = { scope.launch { library.setCategoryHidden(c.id, next) } },
+                        )
+                    } else if (next) {
+                        confirmHideId = c.id
+                    } else {
+                        scope.launch { library.setCategoryHidden(c.id, false) }
+                    }
+                },
+            )
         }
+    }
+    confirmHideId?.let { id ->
+        HideWithoutLockDialog(
+            onDismiss = { confirmHideId = null },
+            onConfirm = {
+                confirmHideId = null
+                scope.launch { library.setCategoryHidden(id, true) }
+            },
+        )
     }
     if (creating || editing != null) {
         NameDialog(
@@ -840,6 +946,14 @@ private fun AnimeUpdatesPage() {
     val library = engine.library
     val res = context.resources
     val updates by remember { library.updates() }.collectAsStateWithLifecycle(null)
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }
+    val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
+    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed) {
+        updates?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.episode.animeId } }
+    }
     val progress by engine.updater.progress.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     BackHandler { AnimeNav.libraryPage = null }
@@ -859,8 +973,8 @@ private fun AnimeUpdatesPage() {
         if (progress.running) item {
             Text(stringResource(R.string.updates_checking, progress.done, progress.total), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
         }
-        val list = updates.orEmpty()
-        if (updates != null && list.isEmpty()) item {
+        val list = visibleUpdates.orEmpty()
+        if (visibleUpdates != null && list.isEmpty()) item {
             EmptyState(stringResource(R.string.anime_updates_empty_title), stringResource(R.string.updates_empty_body))
         }
         items(list, key = { it.episode.id }) { u ->
@@ -891,6 +1005,14 @@ private fun AnimeHistoryPage() {
     val library = engine().library
     val res = context.resources
     val history by remember { library.history() }.collectAsStateWithLifecycle(null)
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }
+    val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
+    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed) {
+        history?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.anime.id } }
+    }
     val scope = rememberCoroutineScope()
     var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
     BackHandler { AnimeNav.libraryPage = null }
@@ -903,8 +1025,8 @@ private fun AnimeHistoryPage() {
         if (AppPrefs.incognito(context)) item {
             Text(stringResource(R.string.history_incognito), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         }
-        val list = history.orEmpty()
-        if (history != null && list.isEmpty()) item {
+        val list = visibleHistory.orEmpty()
+        if (visibleHistory != null && list.isEmpty()) item {
             EmptyState(stringResource(R.string.anime_history_empty_title), stringResource(R.string.anime_history_empty_body), icon = Icons.Outlined.History)
         }
         items(list, key = { it.anime.id }) { h ->

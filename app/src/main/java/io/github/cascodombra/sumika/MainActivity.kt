@@ -2,16 +2,24 @@ package io.github.cascodombra.sumika
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cascodombra.sumika.designsystem.components.LogoState
 import io.github.cascodombra.sumika.designsystem.theme.SumikaTheme
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
+import io.github.cascodombra.sumika.security.AppLock
 import io.github.cascodombra.sumika.ui.SumikaApp
+import io.github.cascodombra.sumika.ui.security.LockScreen
+import io.github.cascodombra.sumika.ui.settings.applySecureScreen
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     /** Set when the "new chapters" notification is tapped: the app opens the Updates page. */
     private val openUpdates = mutableStateOf(false)
 
@@ -19,22 +27,37 @@ class MainActivity : ComponentActivity() {
         ThemeState.light = AppPrefs.lightTheme(this)
         applySystemBars()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) AppLock.reattachIfNeeded(this)
+        AppLock.onForegroundCheck()
         handleLogin(intent)
         ThemeState.choice = AppPrefs.theme(this)
         ThemeState.coverColors = AppPrefs.coverColors(this)
         LogoState.color = AppPrefs.logo(this)
-        io.github.cascodombra.sumika.ui.settings.applySecureScreen(window, AppPrefs.secureScreen(this))
+        applySecureScreen(window, AppPrefs.secureScreen(this) || AppLock.locked.value)
         openUpdates.value = intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) == true
-        // Il logo all'avvio solo a un vero avvio, non dopo una rotazione o un cambio di lingua.
-        val showSplash = savedInstanceState == null
+        // Show the launch logo only on a real start when unlocked, never after rotation or while locked.
+        val showSplashOnStart = savedInstanceState == null && !AppLock.locked.value
         setContent {
-            androidx.compose.runtime.LaunchedEffect(ThemeState.light) { applySystemBars() }
+            val locked by AppLock.locked.collectAsStateWithLifecycle()
+            val lockError by AppLock.lockError.collectAsStateWithLifecycle()
+            val stateHolder = rememberSaveableStateHolder()
+            val showSplash by rememberSaveable { mutableStateOf(showSplashOnStart) }
+            LaunchedEffect(ThemeState.light) { applySystemBars() }
+            LaunchedEffect(locked) {
+                applySecureScreen(window, AppPrefs.secureScreen(this@MainActivity) || locked)
+            }
             SumikaTheme {
-                SumikaApp(
-                    showSplash = showSplash,
-                    openUpdates = openUpdates.value,
-                    onUpdatesOpened = { openUpdates.value = false },
-                )
+                if (locked) {
+                    LockScreen(errorMessage = lockError, onUnlock = { AppLock.unlock(this@MainActivity) })
+                } else {
+                    stateHolder.SaveableStateProvider("sumika_app") {
+                        SumikaApp(
+                            showSplash = showSplash,
+                            openUpdates = openUpdates.value,
+                            onUpdatesOpened = { openUpdates.value = false },
+                        )
+                    }
+                }
             }
         }
     }
@@ -42,12 +65,34 @@ class MainActivity : ComponentActivity() {
     // Folder sync (if the user set one up): pull other devices' progress on opening, push ours on leaving.
     override fun onStart() {
         super.onStart()
+        AppLock.onForegroundCheck()
         io.github.cascodombra.sumika.backup.FolderSync.schedule(this)
     }
 
+    override fun onResume() {
+        super.onResume()
+        AppLock.refreshAvailability(this)
+        if (AppLock.consumeAutoPrompt()) {
+            AppLock.unlock(this)
+        }
+    }
+
     override fun onStop() {
+        if (!isChangingConfigurations && !isInPictureInPictureMode) {
+            AppLock.onActivityStopping(window, AppPrefs.secureScreen(this))
+            io.github.cascodombra.sumika.backup.FolderSync.schedule(this)
+        }
         super.onStop()
-        if (!isChangingConfigurations) io.github.cascodombra.sumika.backup.FolderSync.schedule(this)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        AppLock.onWindowFocusChanged(hasFocus)
+    }
+
+    override fun onDestroy() {
+        AppLock.onActivityDestroyed(isChangingConfigurations)
+        super.onDestroy()
     }
 
     /** Dark status bar icons on the white theme, light ones on the black theme. */

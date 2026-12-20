@@ -27,11 +27,16 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,12 +60,17 @@ import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.CategoryEntity
+import io.github.cascodombra.sumika.data.categoryLinkMap
+import io.github.cascodombra.sumika.data.filterHiddenSeries
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.PageHeader
+import io.github.cascodombra.sumika.designsystem.components.SoftCard
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.image.coverRequest
 import io.github.cascodombra.sumika.image.effectiveCover
+import io.github.cascodombra.sumika.security.AppLock
+import io.github.cascodombra.sumika.security.findFragmentActivity
 import io.github.cascodombra.sumika.ui.common.MediaListRow
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.launch
@@ -116,7 +126,18 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
     val app = context.applicationContext as SumikaApplication
     val scope = rememberCoroutineScope()
     val updates by remember { app.library.updates() }.collectAsStateWithLifecycle(null)
+    val categories by remember { app.library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val linkList by remember { app.library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
+    val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
+    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed) {
+        updates?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId } }
+    }
     val progress by app.libraryUpdater.progress.collectAsState()
+    val visibleFoundCount = remember(progress.found, links, hiddenIds, hiddenRevealed) {
+        filterHiddenSeries(progress.found, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId }.size
+    }
     val res = context.resources
     SubPage(
         title = stringResource(R.string.library_updates),
@@ -138,7 +159,7 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
                     )
                 } else if (progress.lastRunAt > 0) {
                     Text(
-                        pluralStringResource(R.plurals.updates_result, progress.found.size, progress.found.size, TimeFormat.ago(res, progress.lastRunAt)),
+                        pluralStringResource(R.plurals.updates_result, visibleFoundCount, visibleFoundCount, TimeFormat.ago(res, progress.lastRunAt)),
                         color = SumikaColors.textSecondary, fontSize = 13.sp,
                     )
                     if (progress.failed.isNotEmpty()) {
@@ -150,7 +171,7 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
                 }
             }
         }
-        val list = updates
+        val list = visibleUpdates
         if (list != null && list.isEmpty() && !progress.running) {
             item { EmptyState(stringResource(R.string.updates_empty_title), stringResource(R.string.updates_empty_body), icon = Icons.Outlined.NewReleases) }
         }
@@ -194,17 +215,25 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
     val app = context.applicationContext as SumikaApplication
     val scope = rememberCoroutineScope()
     val history by remember { app.library.history() }.collectAsStateWithLifecycle(null)
+    val categories by remember { app.library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val linkList by remember { app.library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
+    val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
+    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed) {
+        history?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.manga.id } }
+    }
     var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val res = context.resources
     SubPage(stringResource(R.string.library_history), onBack) {
         if (AppPrefs.incognito(context)) {
             item { Text(stringResource(R.string.history_incognito), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
         }
-        if (history?.isEmpty() == true) {
+        if (visibleHistory?.isEmpty() == true) {
             item { EmptyState(stringResource(R.string.history_empty_title), stringResource(R.string.history_empty_body), icon = Icons.Outlined.History) }
         }
         var lastDay: String? = null
-        history.orEmpty().forEach { h ->
+        visibleHistory.orEmpty().forEach { h ->
             val day = dayLabel(res, h.manga.lastReadAt)
             if (day != lastDay) {
                 lastDay = day
@@ -301,37 +330,144 @@ fun DownloadsPage(onBack: () -> Unit) {
     }
 }
 
-/** Categories: create, rename and delete. Series are assigned from their page. */
+/** Shared warning banner shown in category management when no device lock screen is configured. */
+@Composable
+fun NoLockWarningBanner() {
+    SoftCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = SumikaColors.accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(stringResource(R.string.categories_hidden_no_lock_warning), color = SumikaColors.textSecondary, fontSize = 13.sp)
+    }
+}
+
+/** Shared confirmation dialog before hiding a category on a device without a secure lock screen. */
+@Composable
+fun HideWithoutLockDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    GlassDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SumikaColors.elevatedSurface,
+        title = { Text(stringResource(R.string.categories_hide_confirm_title), color = SumikaColors.textPrimary) },
+        text = { Text(stringResource(R.string.categories_hide_confirm_body), color = SumikaColors.textSecondary) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.categories_hide_confirm_action), color = SumikaColors.accent) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) }
+        },
+    )
+}
+
+/** Shared row for managing a category (rename, delete, and toggle Hidden). */
+@Composable
+fun CategoryManageRow(
+    name: String,
+    count: Int,
+    hidden: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onToggleHidden: (Boolean) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(name, color = SumikaColors.textPrimary, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                val countText = pluralStringResource(R.plurals.library_count, count, count)
+                Text(
+                    if (hidden) "$countText · ${stringResource(R.string.categories_hidden_badge)}" else countText,
+                    color = SumikaColors.textSecondary,
+                    fontSize = 13.sp,
+                )
+            }
+            Icon(Icons.Outlined.Edit, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.categories_delete), tint = SumikaColors.textSecondary)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().clickable { onToggleHidden(!hidden) }.padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                contentDescription = null,
+                tint = if (hidden) SumikaColors.accent else SumikaColors.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stringResource(R.string.categories_hidden),
+                color = SumikaColors.textSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = hidden,
+                onCheckedChange = onToggleHidden,
+                colors = SwitchDefaults.colors(checkedTrackColor = SumikaColors.accent, checkedThumbColor = SumikaColors.onAccent),
+            )
+        }
+    }
+}
+
+/** Categories: create, rename, hide, and delete. Series are assigned from their page. */
 @Composable
 fun CategoriesPage(onBack: () -> Unit) {
-    val app = LocalContext.current.applicationContext as SumikaApplication
+    val context = LocalContext.current
+    val app = context.applicationContext as SumikaApplication
     val scope = rememberCoroutineScope()
     val categories by remember { app.library.categories() }.collectAsStateWithLifecycle(emptyList())
     val links by remember { app.library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    val lockAvailable by AppLock.available.collectAsStateWithLifecycle()
+    val authTitle = stringResource(R.string.app_lock_prompt_categories_title)
     var editing by remember { mutableStateOf<CategoryEntity?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var confirmHideId by remember { mutableStateOf<Long?>(null) }
     SubPage(
         title = stringResource(R.string.library_categories),
         onBack = onBack,
         actions = { IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary) } },
     ) {
+        if (!lockAvailable) {
+            item(key = "no-lock-warning") { NoLockWarningBanner() }
+        }
         if (categories.isEmpty()) {
             item { EmptyState(stringResource(R.string.categories_empty_title), stringResource(R.string.categories_empty_body), icon = Icons.Outlined.Category) }
         }
         items(categories, key = { it.id }) { c ->
             val count = links.count { it.categoryId == c.id }
-            Row(Modifier.fillMaxWidth().clickable { editing = c }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(c.name, color = SumikaColors.textPrimary, fontWeight = FontWeight.Medium)
-                    Text(pluralStringResource(R.plurals.library_count, count, count), color = SumikaColors.textSecondary, fontSize = 13.sp)
-                }
-                Icon(Icons.Outlined.Edit, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                IconButton(onClick = { scope.launch { app.library.deleteCategory(c.id) } }) {
-                    Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.categories_delete), tint = SumikaColors.textSecondary)
-                }
-            }
+            CategoryManageRow(
+                name = c.name,
+                count = count,
+                hidden = c.hidden,
+                onEdit = { editing = c },
+                onDelete = { scope.launch { app.library.deleteCategory(c.id) } },
+                onToggleHidden = { next ->
+                    if (AppLock.canAuthenticate(context)) {
+                        val activity = context.findFragmentActivity() ?: return@CategoryManageRow
+                        AppLock.authenticate(
+                            activity = activity,
+                            title = authTitle,
+                            onSuccess = { scope.launch { app.library.setCategoryHidden(c.id, next) } },
+                        )
+                    } else if (next) {
+                        confirmHideId = c.id
+                    } else {
+                        scope.launch { app.library.setCategoryHidden(c.id, false) }
+                    }
+                },
+            )
         }
+    }
+    confirmHideId?.let { id ->
+        HideWithoutLockDialog(
+            onDismiss = { confirmHideId = null },
+            onConfirm = {
+                confirmHideId = null
+                scope.launch { app.library.setCategoryHidden(id, true) }
+            },
+        )
     }
     if (creating || editing != null) {
         NameDialog(
