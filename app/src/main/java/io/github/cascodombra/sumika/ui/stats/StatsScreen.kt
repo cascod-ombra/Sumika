@@ -87,6 +87,7 @@ fun AnalyticsRows() {
     var open by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<Stats?>(null) }
     var empty by remember { mutableStateOf(false) }
+    var wokeAnime by remember { mutableStateOf(false) }
 
     ExpandRow(Icons.Outlined.Insights, stringResource(R.string.analytics_stats), stringResource(R.string.analytics_stats_sub), open) { open = !open }
     SubRows(open) {
@@ -94,9 +95,20 @@ fun AnalyticsRows() {
             scope.launch { app.library.stats()?.let { stats = it } ?: run { empty = true } }
         }
         SubRow(Icons.Outlined.SmartDisplay, stringResource(R.string.analytics_stats_anime)) {
-            // The anime engine starts only here, on tap.
+            // The anime engine starts only here, on tap, and goes back to sleep when the page closes.
+            if (!app.animeEngineRunning) wokeAnime = true
             scope.launch { app.animeEngine().library.stats()?.let { stats = it } ?: run { empty = true } }
         }
+    }
+
+    // Woken in Manga mode just for these numbers: put it back to sleep when they are closed.
+    suspend fun sleepAgain() {
+        if (wokeAnime && io.github.cascodombra.sumika.mode.ModeStore.get(context) != io.github.cascodombra.sumika.ContentMode.ANIME) app.releaseAnimeEngine()
+        wokeAnime = false
+    }
+    androidx.compose.runtime.LaunchedEffect(stats == null && !empty) { if (stats == null && !empty) sleepAgain() }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { if (wokeAnime) app.appScope.launch { sleepAgain() } }
     }
 
     if (empty) {
