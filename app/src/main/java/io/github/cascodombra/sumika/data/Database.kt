@@ -57,6 +57,10 @@ data class MangaEntity(
     /** Voto MyAnimeList, 0–10. */
     @ColumnInfo(name = "mal_score") val malScore: Double? = null,
     @ColumnInfo(name = "scores_at") val scoresAt: Long = 0,
+    val note: String? = null,
+    @ColumnInfo(name = "custom_cover") val customCover: String? = null,
+    @ColumnInfo(name = "reader_orientation") val readerOrientation: String? = null,
+    @ColumnInfo(name = "reader_background") val readerBackground: String? = null,
 ) {
     val genreList: List<String> get() = genres?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
 }
@@ -115,6 +119,18 @@ interface MangaDao {
 
     @Query("UPDATE manga SET reader_mode = :mode WHERE id = :id")
     suspend fun setReaderMode(id: Long, mode: String?)
+
+    @Query("UPDATE manga SET note = :note WHERE id = :id")
+    suspend fun setNote(id: Long, note: String?)
+
+    @Query("UPDATE manga SET custom_cover = :path WHERE id = :id")
+    suspend fun setCustomCover(id: Long, path: String?)
+
+    @Query("UPDATE manga SET reader_orientation = :orientation WHERE id = :id")
+    suspend fun setReaderOrientation(id: Long, orientation: String?)
+
+    @Query("UPDATE manga SET reader_background = :background WHERE id = :id")
+    suspend fun setReaderBackground(id: Long, background: String?)
 
     @Query("UPDATE manga SET cover_color = :color, cover_color_done = 1 WHERE id = :id")
     suspend fun setCoverColor(id: Long, color: Int?)
@@ -281,6 +297,7 @@ data class CategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     @ColumnInfo(name = "sort") val order: Int = 0,
+    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
 )
 
 @Entity(
@@ -307,6 +324,9 @@ interface CategoryDao {
 
     @Query("UPDATE category SET name = :name WHERE id = :id")
     suspend fun rename(id: Long, name: String)
+
+    @Query("UPDATE category SET hidden = :hidden WHERE id = :id")
+    suspend fun setHidden(id: Long, hidden: Boolean)
 
     @Query("DELETE FROM category WHERE id = :id")
     suspend fun delete(id: Long)
@@ -342,6 +362,7 @@ data class AnimeCategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     @ColumnInfo(name = "sort") val order: Int = 0,
+    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
 )
 
 @Entity(
@@ -372,6 +393,9 @@ interface AnimeCategoryDao {
     @Query("UPDATE anime_category SET name = :name WHERE id = :id")
     suspend fun rename(id: Long, name: String)
 
+    @Query("UPDATE anime_category SET hidden = :hidden WHERE id = :id")
+    suspend fun setHidden(id: Long, hidden: Boolean)
+
     @Query("DELETE FROM anime_category WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -396,6 +420,58 @@ interface AnimeCategoryDao {
         link(ids.map { AnimeCategoryLink(animeId, it) })
     }
 }
+
+/** Ranked scanlator priority per manga series. Lower rank is preferred. */
+@Entity(
+    tableName = "scanlator_priority",
+    primaryKeys = ["manga_id", "scanlator"],
+    foreignKeys = [ForeignKey(entity = MangaEntity::class, parentColumns = ["id"], childColumns = ["manga_id"], onDelete = ForeignKey.CASCADE)],
+)
+data class ScanlatorPriority(
+    @ColumnInfo(name = "manga_id") val mangaId: Long,
+    val scanlator: String,
+    val rank: Int,
+)
+
+@Dao
+interface ScanlatorPriorityDao {
+    @Query("SELECT * FROM scanlator_priority WHERE manga_id = :mangaId ORDER BY rank")
+    fun observe(mangaId: Long): Flow<List<ScanlatorPriority>>
+
+    @Query("SELECT * FROM scanlator_priority WHERE manga_id = :mangaId ORDER BY rank")
+    suspend fun list(mangaId: Long): List<ScanlatorPriority>
+
+    @Query("DELETE FROM scanlator_priority WHERE manga_id = :mangaId")
+    suspend fun clear(mangaId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(items: List<ScanlatorPriority>)
+
+    @Transaction
+    suspend fun replace(mangaId: Long, items: List<ScanlatorPriority>) {
+        clear(mangaId)
+        if (items.isNotEmpty()) insert(items)
+    }
+}
+
+/** Version 7 -> 8: per-title notes, custom covers, reader options, hidden categories and scanlator priority. */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_7_8_SQL.forEach(db::execSQL)
+    }
+}
+
+internal val MIGRATION_7_8_SQL = listOf(
+    "ALTER TABLE `manga` ADD COLUMN `note` TEXT",
+    "ALTER TABLE `manga` ADD COLUMN `custom_cover` TEXT",
+    "ALTER TABLE `manga` ADD COLUMN `reader_orientation` TEXT",
+    "ALTER TABLE `manga` ADD COLUMN `reader_background` TEXT",
+    "ALTER TABLE `anime` ADD COLUMN `note` TEXT",
+    "ALTER TABLE `anime` ADD COLUMN `custom_cover` TEXT",
+    "ALTER TABLE `category` ADD COLUMN `hidden` INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE `anime_category` ADD COLUMN `hidden` INTEGER NOT NULL DEFAULT 0",
+    "CREATE TABLE IF NOT EXISTS `scanlator_priority` (`manga_id` INTEGER NOT NULL, `scanlator` TEXT NOT NULL, `rank` INTEGER NOT NULL, PRIMARY KEY(`manga_id`, `scanlator`), FOREIGN KEY(`manga_id`) REFERENCES `manga`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+)
 
 /** Version 6 -> 7: anime categories. Nothing existing changes. */
 val MIGRATION_6_7 = object : Migration(6, 7) {
@@ -478,9 +554,9 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     entities = [
         MangaEntity::class, ChapterEntity::class, CategoryEntity::class, MangaCategory::class,
         AnimeEntity::class, EpisodeEntity::class, ActivityEntity::class, Track::class,
-        AnimeCategoryEntity::class, AnimeCategoryLink::class,
+        AnimeCategoryEntity::class, AnimeCategoryLink::class, ScanlatorPriority::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class SumikaDatabase : RoomDatabase() {
@@ -492,11 +568,12 @@ abstract class SumikaDatabase : RoomDatabase() {
     abstract fun tracks(): TrackDao
     abstract fun activity(): ActivityDao
     abstract fun animeCategories(): AnimeCategoryDao
+    abstract fun scanlatorPriorities(): ScanlatorPriorityDao
 
     companion object {
         fun build(context: Context): SumikaDatabase =
             Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build()
     }
 }

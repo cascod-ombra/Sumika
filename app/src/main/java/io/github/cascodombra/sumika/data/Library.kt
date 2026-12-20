@@ -28,6 +28,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     private val chapterDao = db.chapters()
     private val categoryDao = db.categories()
     private val activityDao = db.activity()
+    private val scanlatorDao = db.scanlatorPriorities()
 
     fun source(id: Long): Source? =
         if (id == io.github.cascodombra.sumika.local.LocalSource.ID) local else extensions.source(id)
@@ -45,9 +46,15 @@ class Library(private val context: Context, private val extensions: ExtensionMan
 
     suspend fun addCategory(name: String) = categoryDao.insert(CategoryEntity(name = name.trim()))
     suspend fun renameCategory(id: Long, name: String) = categoryDao.rename(id, name.trim())
+    suspend fun setCategoryHidden(id: Long, hidden: Boolean) = categoryDao.setHidden(id, hidden)
     suspend fun deleteCategory(id: Long) = categoryDao.delete(id)
     suspend fun categoriesOf(mangaId: Long): List<Long> = categoryDao.categoriesOf(mangaId)
     suspend fun setCategories(mangaId: Long, ids: List<Long>) = categoryDao.setCategories(mangaId, ids)
+
+    fun scanlatorPriority(mangaId: Long): Flow<List<ScanlatorPriority>> = scanlatorDao.observe(mangaId)
+    suspend fun scanlatorPriorityOnce(mangaId: Long): List<ScanlatorPriority> = scanlatorDao.list(mangaId)
+    suspend fun setScanlatorPriority(mangaId: Long, scanlators: List<String>) =
+        scanlatorDao.replace(mangaId, scanlators.distinct().mapIndexed { i, name -> ScanlatorPriority(mangaId, name, i) })
 
     /** Removes a series from the history: its read time and last-read dates go back to zero. */
     suspend fun clearHistory(mangaId: Long) {
@@ -171,6 +178,10 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         mangaDao.setFavorite(mangaId, favorite, System.currentTimeMillis())
 
     suspend fun setReaderMode(mangaId: Long, mode: ReaderMode?) = mangaDao.setReaderMode(mangaId, mode?.name)
+    suspend fun setNote(mangaId: Long, note: String?) = mangaDao.setNote(mangaId, note?.ifBlank { null })
+    suspend fun setCustomCover(mangaId: Long, path: String?) = mangaDao.setCustomCover(mangaId, path)
+    suspend fun setReaderOrientation(mangaId: Long, orientation: String?) = mangaDao.setReaderOrientation(mangaId, orientation)
+    suspend fun setReaderBackground(mangaId: Long, background: String?) = mangaDao.setReaderBackground(mangaId, background)
     suspend fun setCoverColor(mangaId: Long, color: Int?) = mangaDao.setCoverColor(mangaId, color)
     // In chunks: Android 8-11 allow at most 999 values in one query, and long series have more chapters.
     suspend fun setRead(ids: List<Long>, read: Boolean) {

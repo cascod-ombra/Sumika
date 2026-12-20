@@ -45,6 +45,8 @@ data class AnimeEntity(
     @ColumnInfo(name = "anilist_score") val anilistScore: Int? = null,
     @ColumnInfo(name = "mal_score") val malScore: Double? = null,
     @ColumnInfo(name = "scores_at") val scoresAt: Long = 0,
+    val note: String? = null,
+    @ColumnInfo(name = "custom_cover") val customCover: String? = null,
 ) {
     val genreList: List<String> get() = genres?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
 }
@@ -130,6 +132,12 @@ interface AnimeDao {
 
     @Query("UPDATE anime SET cover_color = :color, cover_color_done = 1 WHERE id = :id")
     suspend fun setCoverColor(id: Long, color: Int?)
+
+    @Query("UPDATE anime SET note = :note WHERE id = :id")
+    suspend fun setNote(id: Long, note: String?)
+
+    @Query("UPDATE anime SET custom_cover = :path WHERE id = :id")
+    suspend fun setCustomCover(id: Long, path: String?)
 
     @Query("UPDATE anime SET watch_millis = watch_millis + :ms, last_watched_at = :now WHERE id = :id")
     suspend fun addWatchTime(id: Long, ms: Long, now: Long)

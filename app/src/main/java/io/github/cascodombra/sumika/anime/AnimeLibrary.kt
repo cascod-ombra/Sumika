@@ -46,6 +46,7 @@ class AnimeLibrary(private val context: Context, private val db: SumikaDatabase,
     fun categoryLinks() = categoryDao.links()
     suspend fun addCategory(name: String) = categoryDao.insert(io.github.cascodombra.sumika.data.AnimeCategoryEntity(name = name.trim()))
     suspend fun renameCategory(id: Long, name: String) = categoryDao.rename(id, name.trim())
+    suspend fun setCategoryHidden(id: Long, hidden: Boolean) = categoryDao.setHidden(id, hidden)
     suspend fun deleteCategory(id: Long) = categoryDao.delete(id)
     suspend fun categoriesOf(animeId: Long): List<Long> = categoryDao.categoriesOf(animeId)
     suspend fun setCategories(animeId: Long, ids: List<Long>) = categoryDao.setCategories(animeId, ids)
@@ -162,6 +163,8 @@ class AnimeLibrary(private val context: Context, private val db: SumikaDatabase,
 
     suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
+    suspend fun setNote(animeId: Long, note: String?) = animeDao.setNote(animeId, note?.ifBlank { null })
+    suspend fun setCustomCover(animeId: Long, path: String?) = animeDao.setCustomCover(animeId, path)
     // In chunks: Android 8-11 allow at most 999 values in one query.
     suspend fun setSeen(ids: List<Long>, seen: Boolean) {
         if (AppPrefs.incognito(context)) return

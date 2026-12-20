@@ -11,6 +11,7 @@ import io.github.cascodombra.sumika.data.ChapterEntity
 import io.github.cascodombra.sumika.data.EpisodeEntity
 import io.github.cascodombra.sumika.data.MangaCategory
 import io.github.cascodombra.sumika.data.MangaEntity
+import io.github.cascodombra.sumika.data.ScanlatorPriority
 import io.github.cascodombra.sumika.data.SumikaDatabase
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -56,7 +57,10 @@ data class SumikaBackup(
 }
 
 @Serializable
-data class BCategory(val name: String, val order: Int)
+data class BCategory(val name: String, val order: Int, val hidden: Boolean = false)
+
+@Serializable
+data class BScanlator(val name: String, val rank: Int)
 
 @Serializable
 data class BActivity(val item: String, val day: Int, val hour: Int, val millis: Long, val at: Long)
@@ -82,6 +86,10 @@ data class BManga(
     val categories: List<String> = emptyList(),
     val chapters: List<BChapter> = emptyList(),
     val activity: List<BActivity> = emptyList(),
+    val note: String? = null,
+    val readerOrientation: String? = null,
+    val readerBackground: String? = null,
+    val scanlators: List<BScanlator> = emptyList(),
 )
 
 @Serializable
@@ -119,6 +127,7 @@ data class BAnime(
     val episodes: List<BEpisode> = emptyList(),
     val activity: List<BActivity> = emptyList(),
     val categories: List<String> = emptyList(),
+    val note: String? = null,
 )
 
 @Serializable
@@ -155,6 +164,7 @@ object Backups {
         val manga = db.manga().keptOnce().map { m ->
             val chapters = db.chapters().list(m.id)
             val urlOf = chapters.associate { it.id to it.url }
+            val scanlators = db.scanlatorPriorities().list(m.id).map { BScanlator(it.scanlator, it.rank) }
             BManga(
                 m.source, m.url, m.title, m.author, m.artist, m.description, m.genres, m.status, m.thumbnailUrl,
                 m.favorite, m.dateAdded, m.readerMode, m.readMillis, m.lastReadAt, m.anilistId, m.malId,
@@ -164,6 +174,10 @@ object Backups {
                 },
                 activity.filter { it.kind == ActivityEntity.KIND_MANGA && it.seriesId == m.id }
                     .mapNotNull { a -> urlOf[a.itemId]?.let { BActivity(it, a.day, a.hour, a.millis, a.at) } },
+                note = m.note,
+                readerOrientation = m.readerOrientation,
+                readerBackground = m.readerBackground,
+                scanlators = scanlators,
             )
         }
         val animeCats = db.animeCategories().allOnce()
@@ -181,6 +195,7 @@ object Backups {
                 activity.filter { it.kind == ActivityEntity.KIND_ANIME && it.seriesId == a.id }
                     .mapNotNull { x -> urlOf[x.itemId]?.let { BActivity(it, x.day, x.hour, x.millis, x.at) } },
                 categories = animeLinks[a.id].orEmpty().filterNotNull(),
+                note = a.note,
             )
         }
         val settings = if (!withSettings) emptyMap() else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
@@ -188,8 +203,8 @@ object Backups {
             .mapNotNull { (k, v) -> settingToJson(v)?.let { k to it } }.toMap()
         return SumikaBackup(
             createdAt = now, manga = manga, anime = anime,
-            categories = cats.map { BCategory(it.name, it.order) },
-            animeCategories = animeCats.map { BCategory(it.name, it.order) }, settings = settings,
+            categories = cats.map { BCategory(it.name, it.order, it.hidden) },
+            animeCategories = animeCats.map { BCategory(it.name, it.order, it.hidden) }, settings = settings,
         )
     }
 
@@ -227,8 +242,8 @@ object Backups {
         db.withTransaction {
             val existing = db.categories().allOnce().associateBy { it.name }.toMutableMap()
             for (c in b.categories) if (c.name !in existing) {
-                val id = db.categories().insert(CategoryEntity(name = c.name, order = c.order))
-                existing[c.name] = CategoryEntity(id, c.name, c.order)
+                val id = db.categories().insert(CategoryEntity(name = c.name, order = c.order, hidden = c.hidden))
+                existing[c.name] = CategoryEntity(id, c.name, c.order, c.hidden)
             }
             for (m in b.manga) {
                 val found = db.manga().find(m.source, m.url)
@@ -239,6 +254,7 @@ object Backups {
                             description = m.description, genres = m.genres, status = m.status, thumbnailUrl = m.thumbnailUrl,
                             favorite = m.favorite, dateAdded = m.dateAdded, readerMode = m.readerMode,
                             readMillis = m.readMillis, lastReadAt = m.lastReadAt, anilistId = m.anilistId, malId = m.malId,
+                            note = m.note, readerOrientation = m.readerOrientation, readerBackground = m.readerBackground,
                         ),
                     )
                 } else {
@@ -251,6 +267,9 @@ object Backups {
                             lastReadAt = maxOf(found.lastReadAt, m.lastReadAt),
                             anilistId = found.anilistId ?: m.anilistId,
                             malId = found.malId ?: m.malId,
+                            note = found.note?.ifBlank { null } ?: m.note,
+                            readerOrientation = found.readerOrientation ?: m.readerOrientation,
+                            readerBackground = found.readerBackground ?: m.readerBackground,
                         ),
                     )
                     found.id
@@ -280,6 +299,9 @@ object Backups {
                 chapters += m.chapters.size
                 val cats = m.categories.mapNotNull { existing[it]?.id }
                 if (cats.isNotEmpty()) db.categories().link(cats.map { MangaCategory(id, it) })
+                if (m.scanlators.isNotEmpty() && db.scanlatorPriorities().list(id).isEmpty()) {
+                    db.scanlatorPriorities().insert(m.scanlators.map { ScanlatorPriority(id, it.name, it.rank) })
+                }
                 if (m.activity.isNotEmpty()) {
                     val ids = db.chapters().list(id).associate { it.url to it.id }
                     for (a in m.activity) ids[a.item]?.let { db.activity().insert(ActivityEntity(ActivityEntity.KIND_MANGA, it, id, a.day, a.hour, a.millis, a.at)) }
@@ -287,8 +309,8 @@ object Backups {
             }
             val animeExisting = db.animeCategories().allOnce().associateBy { it.name }.toMutableMap()
             for (c in b.animeCategories) if (c.name !in animeExisting) {
-                val id = db.animeCategories().insert(AnimeCategoryEntity(name = c.name, order = c.order))
-                animeExisting[c.name] = AnimeCategoryEntity(id, c.name, c.order)
+                val id = db.animeCategories().insert(AnimeCategoryEntity(name = c.name, order = c.order, hidden = c.hidden))
+                animeExisting[c.name] = AnimeCategoryEntity(id, c.name, c.order, c.hidden)
             }
             for (a in b.anime) {
                 val found = db.anime().find(a.source, a.url)
@@ -299,6 +321,7 @@ object Backups {
                             status = a.status, thumbnailUrl = a.thumbnailUrl, backgroundUrl = a.backgroundUrl,
                             favorite = a.favorite, dateAdded = a.dateAdded, watchMillis = a.watchMillis,
                             lastWatchedAt = a.lastWatchedAt, anilistId = a.anilistId, malId = a.malId,
+                            note = a.note,
                         ),
                     )
                 } else {
@@ -309,6 +332,7 @@ object Backups {
                             watchMillis = maxOf(found.watchMillis, a.watchMillis),
                             lastWatchedAt = maxOf(found.lastWatchedAt, a.lastWatchedAt),
                             anilistId = found.anilistId ?: a.anilistId, malId = found.malId ?: a.malId,
+                            note = found.note?.ifBlank { null } ?: a.note,
                         ),
                     )
                     found.id

@@ -1,7 +1,10 @@
 package io.github.cascodombra.sumika
 
+import io.github.cascodombra.sumika.backup.BAnime
+import io.github.cascodombra.sumika.backup.BCategory
 import io.github.cascodombra.sumika.backup.BChapter
 import io.github.cascodombra.sumika.backup.BManga
+import io.github.cascodombra.sumika.backup.BScanlator
 import io.github.cascodombra.sumika.backup.Backups
 import io.github.cascodombra.sumika.backup.OCategory
 import io.github.cascodombra.sumika.backup.OChapter
@@ -14,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -72,5 +76,52 @@ class BackupFormatTest {
         assertTrue(Backups.isPrivateSetting("anilist_token"))
         assertTrue(Backups.isPrivateSetting("mal_auth_state"))
         assertFalse(Backups.isPrivateSetting("favorite_sources"))
+    }
+
+    @Test fun `older backup without new fields still decodes`() {
+        val raw = """
+            {
+              "format": "sumika-backup",
+              "createdAt": 123,
+              "manga": [{"source": 1, "url": "/m", "title": "Manga"}],
+              "anime": [{"source": 2, "url": "/a", "title": "Anime"}],
+              "categories": [{"name": "Reading", "order": 0}],
+              "animeCategories": [{"name": "Watching", "order": 0}]
+            }
+        """.trimIndent().toByteArray()
+        val (b, other) = Backups.read(ByteArrayInputStream(raw))
+        assertFalse(other)
+        val m = b.manga.single()
+        assertNull(m.note)
+        assertNull(m.readerOrientation)
+        assertNull(m.readerBackground)
+        assertTrue(m.scanlators.isEmpty())
+        assertNull(b.anime.single().note)
+        assertFalse(b.categories.single().hidden)
+        assertFalse(b.animeCategories.single().hidden)
+    }
+
+    @Test fun `new fields round-trip in backup JSON`() {
+        val b = SumikaBackup(
+            createdAt = 999,
+            manga = listOf(
+                BManga(
+                    source = 1,
+                    url = "/m",
+                    title = "Manga",
+                    note = "Great series",
+                    readerOrientation = "PORTRAIT",
+                    readerBackground = "BLACK",
+                    scanlators = listOf(BScanlator("Group A", 0), BScanlator("Group B", 1)),
+                ),
+            ),
+            anime = listOf(BAnime(source = 2, url = "/a", title = "Anime", note = "Rewatch")),
+            categories = listOf(BCategory("Secret", 1, hidden = true)),
+            animeCategories = listOf(BCategory("Hidden Anime", 2, hidden = true)),
+        )
+        val encoded = Json { encodeDefaults = false }.encodeToString(SumikaBackup.serializer(), b).toByteArray()
+        val (back, other) = Backups.read(ByteArrayInputStream(encoded))
+        assertFalse(other)
+        assertEquals(b, back)
     }
 }
