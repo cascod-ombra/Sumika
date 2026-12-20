@@ -2,6 +2,7 @@ package io.github.cascodombra.sumika.ui.explore
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,13 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.online.HttpSource
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
@@ -72,14 +69,17 @@ import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
 import io.github.cascodombra.sumika.designsystem.components.SectionTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.extension.Extension
+import io.github.cascodombra.sumika.image.coverRequest
+import io.github.cascodombra.sumika.image.prefetchCovers
 import io.github.cascodombra.sumika.ui.SearchPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Esplora: le sorgenti delle estensioni caricate; toccandone una si sfoglia il suo catalogo. */
 @Composable
-fun ExploreScreen(onOpenExtensions: () -> Unit) {
+fun ExploreScreen(onOpenExtensions: () -> Unit, onOpenManga: (Source, SManga) -> Unit) {
     val manager = (LocalContext.current.applicationContext as SumikaApplication).extensions
     val extensions by manager.extensions.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -96,7 +96,7 @@ fun ExploreScreen(onOpenExtensions: () -> Unit) {
     val open = openId?.let { id -> sources.firstOrNull { it.id == id } }
     if (open != null) {
         BackHandler { openId = null }
-        SourceBrowser(open, onBack = { openId = null })
+        SourceBrowser(open, onBack = { openId = null }, onOpen = { onOpenManga(open, it) })
         return
     }
 
@@ -141,7 +141,7 @@ private enum class Listing(val label: Int) { POPULAR(R.string.source_popular), L
 
 /** Catalogo di una sorgente: Popolari o Recenti, a griglia, con le pagine successive caricate scorrendo. */
 @Composable
-private fun SourceBrowser(source: Source, onBack: () -> Unit) {
+private fun SourceBrowser(source: Source, onBack: () -> Unit, onOpen: (SManga) -> Unit) {
     var listing by rememberSaveable(source.id) { mutableStateOf(Listing.POPULAR) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
@@ -151,35 +151,62 @@ private fun SourceBrowser(source: Source, onBack: () -> Unit) {
                 PillChip(stringResource(l.label), selected = l == listing) { listing = l }
             }
         }
-        key(source.id, listing) { MangaGrid(source, listing) }
+        key(source.id, listing) { MangaGrid(source, listing, onOpen) }
     }
 }
 
+/** Pagine già caricate di ogni catalogo: riaprendo una sorgente la griglia è subito pronta. */
+private class Catalog {
+    val items = mutableStateListOf<SManga>()
+    var page by mutableIntStateOf(1)
+    var hasNext by mutableStateOf(true)
+    var loadedAt = 0L
+    /** Ultima pagina scaricata con successo. */
+    var requested = 0
+}
+
+private val catalogs = HashMap<String, Catalog>()
+private const val CATALOG_TTL_MS = 10 * 60 * 1000L
+
 @Composable
-private fun MangaGrid(source: Source, listing: Listing) {
-    val items = remember { mutableStateListOf<SManga>() }
-    var page by remember { mutableIntStateOf(1) }
-    var hasNext by remember { mutableStateOf(true) }
+private fun MangaGrid(source: Source, listing: Listing, onOpen: (SManga) -> Unit) {
+    val context = LocalContext.current
+    val catalog = remember(source.id, listing) {
+        val key = "${source.id}:$listing"
+        catalogs[key]?.takeIf { System.currentTimeMillis() - it.loadedAt < CATALOG_TTL_MS }
+            ?: Catalog().also { catalogs[key] = it }
+    }
+    val items = catalog.items
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     val grid = rememberLazyGridState()
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - 6 } }
 
-    LaunchedEffect(page, retry) {
-        if (!hasNext) return@LaunchedEffect
+    LaunchedEffect(catalog.page, retry) {
+        if (!catalog.hasNext) return@LaunchedEffect
+        // Pagina già in memoria (ritorno alla sorgente): niente da scaricare.
+        if (catalog.requested >= catalog.page) return@LaunchedEffect
         loading = true
         error = null
         try {
             val result: MangasPage = withContext(Dispatchers.IO) {
                 when (listing) {
-                    Listing.POPULAR -> source.getPopularManga(page)
-                    Listing.LATEST -> source.getLatestUpdates(page)
+                    Listing.POPULAR -> source.getPopularManga(catalog.page)
+                    Listing.LATEST -> source.getLatestUpdates(catalog.page)
                 }
             }
             val seen = items.mapTo(HashSet()) { it.url }
-            items.addAll(result.mangas.filter { seen.add(it.url) })
-            hasNext = result.hasNextPage && result.mangas.isNotEmpty()
+            val fresh = result.mangas.filter { seen.add(it.url) }
+            val first = items.isEmpty()
+            items.addAll(fresh)
+            catalog.hasNext = result.hasNextPage && result.mangas.isNotEmpty()
+            catalog.loadedAt = System.currentTimeMillis()
+            catalog.requested = catalog.page
+            // Le prime righe le carica la griglia; il resto si scarica in anticipo poco dopo.
+            delay(700)
+            // Solo le prossime 9: alcuni siti mandano copertine da diversi MB, non si spreca traffico.
+            prefetchCovers(context, source, fresh.drop(if (first) 12 else 0).take(9).mapNotNull { it.thumbnail_url })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -189,8 +216,9 @@ private fun MangaGrid(source: Source, listing: Listing) {
         }
     }
     LaunchedEffect(nearEnd, loading, error) {
-        if (nearEnd && !loading && error == null && hasNext && items.isNotEmpty()) page++
+        if (nearEnd && !loading && error == null && catalog.hasNext && items.isNotEmpty()) catalog.page++
     }
+    val hasNext = catalog.hasNext
 
     when {
         items.isEmpty() && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -211,7 +239,7 @@ private fun MangaGrid(source: Source, listing: Listing) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp),
         ) {
-            itemsIndexed(items, key = { _, m -> m.url }) { _, manga -> MangaCard(source, manga) }
+            itemsIndexed(items, key = { _, m -> m.url }) { _, manga -> MangaCard(source, manga) { onOpen(manga) } }
             if (loading || error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -232,22 +260,10 @@ private fun MangaGrid(source: Source, listing: Listing) {
 
 /** Copertina 2:3 con il titolo sotto, su due righe. */
 @Composable
-private fun MangaCard(source: Source, manga: SManga) {
+private fun MangaCard(source: Source, manga: SManga, onClick: () -> Unit) {
     val context = LocalContext.current
-    val request = remember(manga.thumbnail_url) {
-        val headers = (source as? HttpSource)?.headers
-        ImageRequest.Builder(context)
-            .data(manga.thumbnail_url)
-            .apply {
-                if (headers != null) {
-                    val nh = NetworkHeaders.Builder()
-                    headers.forEach { (k, v) -> nh[k] = v }
-                    httpHeaders(nh.build())
-                }
-            }
-            .build()
-    }
-    Column {
+    val request = remember(manga.thumbnail_url) { coverRequest(context, source, manga.thumbnail_url) }
+    Column(Modifier.clickable(onClick = onClick)) {
         AsyncImage(
             model = request,
             contentDescription = manga.title,

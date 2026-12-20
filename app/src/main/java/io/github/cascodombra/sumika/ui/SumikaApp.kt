@@ -60,6 +60,14 @@ import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.ui.settings.SettingsPage
 import io.github.cascodombra.sumika.ui.settings.SettingsScreen
 import io.github.cascodombra.sumika.ui.explore.ExploreScreen
+import io.github.cascodombra.sumika.ui.manga.MangaScreen
+import io.github.cascodombra.sumika.ui.reader.ReaderScreen
+import io.github.cascodombra.sumika.SumikaApplication
+import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.SManga
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 /** Schede in basso: icona a contorno, piena quando la scheda è aperta. */
 enum class Tab(val label: Int, val icon: ImageVector, val selectedIcon: ImageVector) {
@@ -78,10 +86,20 @@ fun SumikaApp(showSplash: Boolean) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var splash by rememberSaveable { mutableStateOf(showSplash) }
+    // Pagine aperte sopra le schede: la serie (con la barra in basso) e il lettore (a schermo intero).
+    var openManga by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openChapter by rememberSaveable { mutableStateOf<Long?>(null) }
     val hazeState = rememberHazeState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val library = (context.applicationContext as SumikaApplication).library
+    val showManga: (Source, SManga) -> Unit = { source, manga ->
+        scope.launch { openManga = library.open(source, manga) }
+    }
 
     // Indietro da una scheda qualsiasi torna alla Home prima di chiudere l'app.
-    BackHandler(enabled = tab != Tab.HOME && settingsPage == null) { tab = Tab.HOME }
+    BackHandler(enabled = tab != Tab.HOME && settingsPage == null && openManga == null) { tab = Tab.HOME }
+    BackHandler(enabled = openManga != null && openChapter == null) { openManga = null }
 
     Box(Modifier.fillMaxSize().background(SumikaColors.background)) {
         CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
@@ -97,15 +115,23 @@ fun SumikaApp(showSplash: Boolean) {
                     Tab.EXPLORE -> ExploreScreen(onOpenExtensions = {
                         settingsPage = SettingsPage.EXTENSIONS
                         tab = Tab.SETTINGS
-                    })
+                    }, onOpenManga = showManga)
                     Tab.LIBRARY -> LibraryScreen()
                     Tab.SETTINGS -> SettingsScreen(page = settingsPage, onPage = { settingsPage = it })
+                }
+            }
+        }
+        openManga?.let { id ->
+            CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
+                Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
+                    MangaScreen(mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it })
                 }
             }
         }
         GlassTabBar(
             selected = tab,
             onSelect = { t ->
+                openManga = null
                 // Un secondo tocco su Impostazioni torna all'elenco delle categorie.
                 if (t == Tab.SETTINGS && tab == Tab.SETTINGS) settingsPage = null
                 tab = t
@@ -116,6 +142,7 @@ fun SumikaApp(showSplash: Boolean) {
                 .padding(horizontal = 16.dp, vertical = TabBarMargin)
                 .sumikaGlass(hazeState),
         )
+        openChapter?.let { id -> ReaderScreen(startChapterId = id, onBack = { openChapter = null }) }
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })
     }

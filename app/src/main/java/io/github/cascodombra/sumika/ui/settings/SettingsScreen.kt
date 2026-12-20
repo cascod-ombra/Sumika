@@ -28,7 +28,7 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
@@ -40,9 +40,18 @@ import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import io.github.cascodombra.sumika.reader.ReaderPrefs
+import io.github.cascodombra.sumika.ui.reader.ReaderOptions
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -82,7 +91,7 @@ enum class SettingsPage(
     val phase: Int,
 ) {
     READER(R.string.settings_reader, R.string.settings_reader_sub, Icons.Outlined.AutoStories, R.string.settings_group_reading, 1),
-    DOWNLOADS(R.string.settings_downloads, R.string.settings_downloads_sub, Icons.Outlined.Download, R.string.settings_group_reading, 3),
+    DOWNLOADS(R.string.settings_downloads, R.string.settings_downloads_sub, Icons.Rounded.Download, R.string.settings_group_reading, 3),
     LIBRARY(R.string.settings_library, R.string.settings_library_sub, Icons.Outlined.CollectionsBookmark, R.string.settings_group_library, 3),
     TRACKING(R.string.settings_tracking, R.string.settings_tracking_sub, Icons.Outlined.Sync, R.string.settings_group_library, 4),
     BACKUP(R.string.settings_backup, R.string.settings_backup_sub, Icons.Outlined.Backup, R.string.settings_group_library, 4),
@@ -134,6 +143,20 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
                 SettingsPage.APPEARANCE -> AppearancePage()
                 SettingsPage.LANGUAGE -> LanguagePage()
                 SettingsPage.ABOUT -> AboutPage()
+                SettingsPage.READER -> {
+                    val context = LocalContext.current
+                    val settings by remember { ReaderPrefs.flow(context) }.collectAsState()
+                    // Le opzioni hanno già il loro margine laterale.
+                    ReaderOptions(
+                        settings = settings,
+                        onChange = { ReaderPrefs.update(context, it) },
+                        modifier = Modifier.layout { m, c ->
+                            val extra = 16.dp.roundToPx() * 2
+                            val p = m.measure(c.copy(maxWidth = c.maxWidth + extra, minWidth = c.minWidth))
+                            layout(p.width - extra, p.height) { p.place(-extra / 2, 0) }
+                        },
+                    )
+                }
                 else -> EmptyState(
                     title = stringResource(R.string.settings_coming_title),
                     body = stringResource(R.string.settings_coming_body, page.phase),
@@ -182,7 +205,6 @@ private fun AppCard() {
 }
 
 fun themeLabel(choice: ThemeChoice): Int = when (choice) {
-    ThemeChoice.ADAPTIVE -> R.string.theme_adaptive
     ThemeChoice.GREEN -> R.string.theme_green
     ThemeChoice.EMERALD -> R.string.theme_emerald
     ThemeChoice.INDIGO -> R.string.theme_indigo
@@ -219,12 +241,7 @@ private fun AppearancePage() {
                     }
                     .padding(vertical = 8.dp),
             ) {
-                val fill = if (choice == ThemeChoice.ADAPTIVE) {
-                    // Adattivo: un cerchio con più colori, perché cambia con la copertina.
-                    Brush.sweepGradient(listOf(Color(0xFFEE2A4A), Color(0xFFF59E0B), Color(0xFF10B981), Color(0xFF06B6D4), Color(0xFF6366F1), Color(0xFFEE2A4A)))
-                } else {
-                    Brush.linearGradient(listOf(choice.base, choice.base))
-                }
+                val fill = Brush.linearGradient(listOf(choice.base, choice.base))
                 Box(
                     Modifier
                         .size(52.dp)
@@ -233,7 +250,7 @@ private fun AppearancePage() {
                         .border(if (selected) 2.dp else 0.dp, if (selected) Color.White else Color.Transparent, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (selected) Icon(Icons.Outlined.Check, contentDescription = null, tint = if (choice == ThemeChoice.ADAPTIVE) Color.White else choice.onBase)
+                    if (selected) Icon(Icons.Outlined.Check, contentDescription = null, tint = choice.onBase)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -244,6 +261,33 @@ private fun AppearancePage() {
                 )
             }
         }
+    }
+    Spacer(Modifier.height(22.dp))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable {
+                ThemeState.coverColors = !ThemeState.coverColors
+                AppPrefs.setCoverColors(context, ThemeState.coverColors)
+            }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.appearance_cover_colors), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            Text(stringResource(R.string.appearance_cover_colors_hint), color = SumikaColors.textSecondary, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = ThemeState.coverColors,
+            onCheckedChange = {
+                ThemeState.coverColors = it
+                AppPrefs.setCoverColors(context, it)
+            },
+            colors = SwitchDefaults.colors(checkedTrackColor = SumikaColors.accent, checkedThumbColor = SumikaColors.onAccent),
+        )
     }
 }
 

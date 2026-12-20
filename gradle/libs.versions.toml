@@ -20,6 +20,10 @@ injekt = "1.16.1"
 quickjs = "547f5b1597"
 preference = "1.2.1"
 zstd-kmp = "0.4.0"
+ksp = "2.3.16"
+room = "2.8.5"
+telephoto = "0.19.0"
+palette = "1.0.0"
 
 [libraries]
 androidx-core = { module = "androidx.core:core-ktx", version.ref = "core" }
@@ -55,7 +59,14 @@ quickjs = { module = "com.github.zhanghai.quickjs-java:quickjs-android", version
 androidx-preference = { module = "androidx.preference:preference-ktx", version.ref = "preference" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 
+androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
+androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+telephoto-coil3 = { module = "me.saket.telephoto:zoomable-image-coil3", version.ref = "telephoto" }
+androidx-palette = { module = "androidx.palette:palette-ktx", version.ref = "palette" }
+
 [plugins]
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

@@ -1,0 +1,820 @@
+package io.github.cascodombra.sumika.ui.reader
+
+import android.app.Activity
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import kotlinx.coroutines.Dispatchers
+import io.github.cascodombra.sumika.reader.CropBorders
+import io.github.cascodombra.sumika.reader.PageScale
+import io.github.cascodombra.sumika.reader.ReaderBackground
+import io.github.cascodombra.sumika.reader.ReaderPrefs
+import io.github.cascodombra.sumika.reader.ReaderSettings
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import coil3.compose.AsyncImage
+import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.data.ChapterEntity
+import io.github.cascodombra.sumika.data.MangaEntity
+import io.github.cascodombra.sumika.data.ReaderMode
+import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.reader.PageLoader
+import io.github.cascodombra.sumika.reader.PageState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
+import me.saket.telephoto.zoomable.rememberZoomableImageState
+import me.saket.telephoto.zoomable.rememberZoomableState
+import java.io.File
+import kotlin.math.roundToInt
+
+/** Dopo quanto tempo senza girare pagina né toccare lo schermo si smette di contare il tempo di lettura. */
+private const val IDLE_AFTER_MS = 3 * 60 * 1000L
+private const val FLUSH_EVERY_MS = 15_000L
+
+/** Lettore a schermo intero. Passando al capitolo seguente resta aperto e cambia solo il capitolo. */
+@Composable
+fun ReaderScreen(startChapterId: Long, onBack: () -> Unit) {
+    var chapterId by rememberSaveable { mutableLongStateOf(startChapterId) }
+    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val settings by remember { ReaderPrefs.flow(context) }.collectAsState()
+    Immersive(settings.fullscreen)
+    KeepScreenOn(settings.keepScreenOn)
+    Box(Modifier.fillMaxSize().background(backgroundColor(settings.background))) {
+        key(chapterId) { ChapterReader(chapterId, onBack, onOpenChapter = { chapterId = it }) }
+    }
+}
+
+/** Nasconde barra di stato e di navigazione finché il lettore è aperto; un trascinamento dal bordo le mostra. */
+@Composable
+private fun Immersive(enabled: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(enabled) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (enabled) controller?.hide(WindowInsetsCompat.Type.systemBars()) else controller?.show(WindowInsetsCompat.Type.systemBars())
+        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+@Composable
+private fun KeepScreenOn(enabled: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(enabled) {
+        view.keepScreenOn = enabled
+        onDispose { view.keepScreenOn = false }
+    }
+}
+
+private fun backgroundColor(b: ReaderBackground): Color = when (b) {
+    ReaderBackground.BLACK -> Color.Black
+    ReaderBackground.GREY -> Color(0xFF2B2B2B)
+    ReaderBackground.WHITE -> Color.White
+}
+
+private sealed interface Load {
+    data object Loading : Load
+    data class Failed(val message: String) : Load
+    data class Ready(
+        val manga: MangaEntity,
+        val chapter: ChapterEntity,
+        val loader: PageLoader,
+        val next: ChapterEntity?,
+        val previous: ChapterEntity?,
+    ) : Load
+}
+
+@Composable
+private fun ChapterReader(chapterId: Long, onBack: () -> Unit, onOpenChapter: (Long) -> Unit) {
+    val context = LocalContext.current
+    val library = (context.applicationContext as SumikaApplication).library
+    val scope = rememberCoroutineScope()
+    var attempt by remember { mutableIntStateOf(0) }
+    val missingSource = stringResource(R.string.manga_missing_source)
+    val noPages = stringResource(R.string.reader_no_pages)
+
+    val load by produceState<Load>(Load.Loading, chapterId, attempt) {
+        value = Load.Loading
+        value = try {
+            val chapter = library.chapter(chapterId) ?: error("Chapter not found")
+            val manga = library.mangaOnce(chapter.mangaId) ?: error("Series not found")
+            val source = library.source(manga.source) ?: error(missingSource)
+            val pages = library.pages(chapter, manga)
+            if (pages.isEmpty()) error(noPages)
+            val (next, previous) = library.neighbours(chapter)
+            val dir = PageLoader.chapterDir(context.cacheDir, chapterId)
+            Load.Ready(manga, chapter, PageLoader(source, pages, dir, scope), next, previous)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val root = generateSequence(e) { it.cause }.last()
+            Load.Failed(root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName)
+        }
+    }
+
+    when (val l = load) {
+        Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = SumikaColors.accent)
+        }
+        is Load.Failed -> Column(
+            Modifier.fillMaxSize().padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(R.string.reader_error_title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text(l.message, color = SumikaColors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+            Row {
+                TextButton(onClick = onBack) { Text(stringResource(R.string.back), color = Color.White) }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { attempt++ },
+                    colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                ) { Text(stringResource(R.string.update_retry)) }
+            }
+        }
+        is Load.Ready -> LoadedReader(l, onBack, onOpenChapter)
+    }
+}
+
+/** Filtro colore delle pagine: scala di grigi e/o colori invertiti. */
+private fun pageColorFilter(s: ReaderSettings): ColorFilter? {
+    if (!s.grayscale && !s.invertColors) return null
+    val m = ColorMatrix()
+    if (s.grayscale) m.setToSaturation(0f)
+    if (s.invertColors) {
+        val invert = ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))
+        m.timesAssign(invert)
+    }
+    return ColorFilter.colorMatrix(m)
+}
+
+/** Opzioni di visualizzazione che servono a ogni pagina. */
+private data class PageLook(
+    val scale: PageScale,
+    val filter: ColorFilter?,
+    val crop: Boolean,
+    val gapDp: Int,
+    val sidePercent: Int,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (Long) -> Unit) {
+    val context = LocalContext.current
+    val library = (context.applicationContext as SumikaApplication).library
+    val scope = rememberCoroutineScope()
+    val settings by remember { ReaderPrefs.flow(context) }.collectAsState()
+    val loader = state.loader
+    val count = loader.pages.size
+    var mode by remember { mutableStateOf(library.readerModeFor(state.manga, settings.defaultMode)) }
+    val start = if (state.chapter.read) 0 else state.chapter.lastPage.coerceIn(0, count - 1)
+    var current by remember { mutableIntStateOf(start) }
+    var showUi by remember { mutableStateOf(false) }
+    var showOptions by remember { mutableStateOf(false) }
+    var autoRunning by remember { mutableStateOf(false) }
+    var touching by remember { mutableStateOf(false) }
+    var lastActivity by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var jumpTo by remember { mutableStateOf<Int?>(null) }
+    val focus = remember { FocusRequester() }
+    val look = PageLook(settings.scale, pageColorFilter(settings), settings.cropBorders, settings.stripGap, settings.stripSidePadding)
+
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+
+    // Avanzamento: salvato poco dopo ogni cambio di pagina.
+    LaunchedEffect(current) {
+        lastActivity = System.currentTimeMillis()
+        loader.focus(current.coerceAtMost(count - 1))
+        delay(400)
+        library.saveProgress(state.chapter.id, current.coerceAtMost(count - 1), count)
+    }
+
+    // Tempo di lettura: solo con il lettore in primo piano e qualcuno che legge davvero
+    // (lo scorrimento automatico conta come lettura).
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var pending = 0L
+            try {
+                while (true) {
+                    delay(1000)
+                    if (autoRunning || System.currentTimeMillis() - lastActivity < IDLE_AFTER_MS) pending += 1000
+                    if (pending >= FLUSH_EVERY_MS) {
+                        library.addReadTime(state.chapter.id, state.manga.id, pending)
+                        pending = 0
+                    }
+                }
+            } finally {
+                if (pending > 0) withContext(NonCancellable) { library.addReadTime(state.chapter.id, state.manga.id, pending) }
+            }
+        }
+    }
+
+    // Cambio pagina automatico nelle modalità a pagine; si ferma all'ultima pagina.
+    LaunchedEffect(autoRunning, mode, settings.autoPageSeconds) {
+        if (!autoRunning || mode == ReaderMode.LONG_STRIP) return@LaunchedEffect
+        while (true) {
+            delay(settings.autoPageSeconds * 1000L)
+            if (touching || showUi) continue
+            if (current >= count) { autoRunning = false; break }
+            jumpTo = current + 1
+        }
+    }
+
+    val turn: (Int) -> Unit = { delta ->
+        lastActivity = System.currentTimeMillis()
+        showUi = false
+        jumpTo = (current + delta).coerceIn(0, count)
+    }
+    val onTapZone: (Zone) -> Unit = { zone ->
+        lastActivity = System.currentTimeMillis()
+        val z = when {
+            !settings.tapZones -> Zone.MENU
+            settings.invertTapZones && zone == Zone.NEXT -> Zone.PREVIOUS
+            settings.invertTapZones && zone == Zone.PREVIOUS -> Zone.NEXT
+            else -> zone
+        }
+        when (z) {
+            Zone.MENU -> showUi = !showUi
+            Zone.NEXT -> turn(1)
+            Zone.PREVIOUS -> turn(-1)
+        }
+    }
+    val end: @Composable () -> Unit = {
+        EndCard(state.chapter, state.next, onNext = { state.next?.let { onOpenChapter(it.id) } }, onBack = onBack)
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .focusRequester(focus)
+            .focusable()
+            .onPreviewKeyEvent { e ->
+                if (!settings.volumeKeys) return@onPreviewKeyEvent false
+                val down = e.key == Key.VolumeDown
+                val up = e.key == Key.VolumeUp
+                if (!down && !up) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyDown) turn(if (down != settings.invertVolumeKeys) 1 else -1)
+                true
+            }
+            .pointerInput(Unit) {
+                // Solo osserva: serve a mettere in pausa lo scorrimento automatico mentre si tocca.
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        touching = e.changes.any { it.pressed }
+                        if (touching) lastActivity = System.currentTimeMillis()
+                    }
+                }
+            },
+    ) {
+        if (mode == ReaderMode.LONG_STRIP) {
+            StripReader(
+                loader, start, jumpTo, look,
+                autoSpeedDp = if (autoRunning && !touching && !showUi) settings.autoScrollSpeed else 0,
+                onAutoEnd = { autoRunning = false },
+                onJumped = { jumpTo = null }, onPage = { current = it }, onTap = onTapZone, end = end,
+            )
+        } else {
+            PagedReader(
+                loader, mode, start, jumpTo, look, settings.animatePageTurns,
+                onJumped = { jumpTo = null }, onPage = { current = it }, onTap = onTapZone, end = end,
+            )
+        }
+        if (settings.dim > 0) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = settings.dim / 100f)))
+        }
+        if (settings.showPageNumber && !showUi && current < count) {
+            Text(
+                "${current + 1} / $count",
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
+
+        AnimatedVisibility(showUi, enter = fadeIn(), exit = fadeOut()) {
+            ReaderBars(
+                manga = state.manga,
+                chapter = state.chapter,
+                page = current.coerceAtMost(count - 1),
+                count = count,
+                rtl = mode == ReaderMode.RIGHT_TO_LEFT,
+                hasNext = state.next != null,
+                hasPrevious = state.previous != null,
+                autoRunning = autoRunning,
+                onBack = onBack,
+                onSeek = { jumpTo = it },
+                onNext = { state.next?.let { onOpenChapter(it.id) } },
+                onPrevious = { state.previous?.let { onOpenChapter(it.id) } },
+                onOptions = { showOptions = true },
+                onAuto = {
+                    autoRunning = !autoRunning
+                    if (autoRunning) showUi = false
+                },
+            )
+        }
+    }
+
+    if (showOptions) {
+        ModalBottomSheet(
+            onDismissRequest = { showOptions = false },
+            containerColor = SumikaColors.elevatedSurface,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Text(
+                stringResource(R.string.ropt_title),
+                color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            ReaderOptions(
+                settings = settings,
+                onChange = { change -> ReaderPrefs.update(context, change) },
+                seriesMode = mode,
+                onSeriesMode = { chosen ->
+                    mode = chosen
+                    jumpTo = current
+                    scope.launch { library.setReaderMode(state.manga.id, chosen) }
+                },
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        }
+    }
+}
+
+private enum class Zone { PREVIOUS, MENU, NEXT }
+
+/**
+ * Zone di tocco: terzo sinistro, centro, terzo destro. Nel manga (da destra a sinistra) il tocco a
+ * sinistra va avanti, come girare la pagina di un libro giapponese.
+ */
+private fun zoneOf(offset: Offset, size: IntSize, mode: ReaderMode): Zone {
+    val x = offset.x / size.width.coerceAtLeast(1)
+    val y = offset.y / size.height.coerceAtLeast(1)
+    return when (mode) {
+        ReaderMode.RIGHT_TO_LEFT -> when { x < 1f / 3 -> Zone.NEXT; x > 2f / 3 -> Zone.PREVIOUS; else -> Zone.MENU }
+        ReaderMode.LEFT_TO_RIGHT -> when { x < 1f / 3 -> Zone.PREVIOUS; x > 2f / 3 -> Zone.NEXT; else -> Zone.MENU }
+        ReaderMode.VERTICAL, ReaderMode.LONG_STRIP -> when { y < 1f / 3 -> Zone.PREVIOUS; y > 2f / 3 -> Zone.NEXT; else -> Zone.MENU }
+    }
+}
+
+/** File da mostrare per una pagina: l'originale, o la sua copia senza margini (preparata a parte). */
+@Composable
+private fun pageFile(file: File, crop: Boolean): File? {
+    val cropped by produceState<File?>(if (crop) null else file, file, crop) {
+        value = if (crop) withContext(Dispatchers.IO) { runCatching { CropBorders.croppedFile(file) }.getOrDefault(file) } else file
+    }
+    return cropped
+}
+
+@Composable
+private fun PagedReader(
+    loader: PageLoader,
+    mode: ReaderMode,
+    start: Int,
+    jumpTo: Int?,
+    look: PageLook,
+    animate: Boolean,
+    onJumped: () -> Unit,
+    onPage: (Int) -> Unit,
+    onTap: (Zone) -> Unit,
+    end: @Composable () -> Unit,
+) {
+    val count = loader.pages.size
+    // Una pagina in più alla fine: la scheda "capitolo finito".
+    val pager = rememberPagerState(initialPage = start) { count + 1 }
+    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect(onPage) }
+    LaunchedEffect(jumpTo) {
+        jumpTo?.let {
+            val target = it.coerceIn(0, count)
+            if (animate) pager.animateScrollToPage(target) else pager.scrollToPage(target)
+        }
+        onJumped()
+    }
+    val content: @Composable (Int) -> Unit = { index ->
+        if (index == count) end() else PagedPage(loader, index, pager, mode, look, onTap)
+    }
+    if (mode == ReaderMode.VERTICAL) {
+        VerticalPager(pager, beyondViewportPageCount = 1, key = { it }) { content(it) }
+    } else {
+        HorizontalPager(pager, beyondViewportPageCount = 1, reverseLayout = mode == ReaderMode.RIGHT_TO_LEFT, key = { it }) { content(it) }
+    }
+}
+
+private fun contentScaleFor(scale: PageScale, file: File): ContentScale = when (scale) {
+    PageScale.FIT_SCREEN -> ContentScale.Fit
+    PageScale.FIT_WIDTH -> ContentScale.FillWidth
+    PageScale.FIT_HEIGHT -> ContentScale.FillHeight
+    PageScale.ORIGINAL -> ContentScale.None
+    // Le doppie pagine (più larghe che alte) riempiono l'altezza e si scorrono di lato.
+    PageScale.SMART -> if ((imageRatio(file) ?: 0f) > 1f) ContentScale.FillHeight else ContentScale.Fit
+}
+
+/** Dove parte la pagina quando è più grande dello schermo: dall'alto, e dal lato da cui si legge. */
+private fun alignmentFor(scale: ContentScale, rtl: Boolean): Alignment = when (scale) {
+    ContentScale.FillWidth -> Alignment.TopCenter
+    ContentScale.FillHeight -> if (rtl) Alignment.CenterEnd else Alignment.CenterStart
+    ContentScale.None -> if (rtl) Alignment.TopEnd else Alignment.TopStart
+    else -> Alignment.Center
+}
+
+@Composable
+private fun PagedPage(loader: PageLoader, index: Int, pager: PagerState, mode: ReaderMode, look: PageLook, onTap: (Zone) -> Unit) {
+    val state by loader.state(index).collectAsState()
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    Box(Modifier.fillMaxSize().onSizeChanged { size = it }, contentAlignment = Alignment.Center) {
+        when (val s = state) {
+            is PageState.Ready -> {
+                val zoom = rememberZoomableImageState(rememberZoomableState())
+                // Tornando su una pagina già vista la si ritrova non ingrandita.
+                if (pager.settledPage != index) LaunchedEffect(Unit) { zoom.zoomableState.resetZoom() }
+                val shown = pageFile(s.file, look.crop) ?: return@Box
+                val scale = remember(shown, look.scale) { contentScaleFor(look.scale, shown) }
+                ZoomableAsyncImage(
+                    model = shown,
+                    contentDescription = null,
+                    state = zoom,
+                    colorFilter = look.filter,
+                    contentScale = scale,
+                    alignment = alignmentFor(scale, mode == ReaderMode.RIGHT_TO_LEFT),
+                    modifier = Modifier.fillMaxSize(),
+                    onClick = { onTap(zoneOf(it, size, mode)) },
+                )
+            }
+            else -> PagePlaceholder(index, s, onRetry = { loader.retry(index) }, modifier = Modifier.fillMaxSize().pointerInput(mode) {
+                detectTapGestures { onTap(zoneOf(it, size, mode)) }
+            })
+        }
+    }
+}
+
+@Composable
+private fun PagePlaceholder(index: Int, state: PageState, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (state is PageState.Error) {
+                Text(stringResource(R.string.reader_page_error, index + 1), color = Color.White, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(state.message, color = SumikaColors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                ) { Text(stringResource(R.string.update_retry)) }
+            } else {
+                CircularProgressIndicator(color = SumikaColors.accent, strokeWidth = 3.dp)
+                Spacer(Modifier.height(10.dp))
+                Text((index + 1).toString(), color = SumikaColors.textSecondary, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+/** Striscia continua per i webtoon: le pagine una sotto l'altra, a tutta larghezza. */
+@Composable
+private fun StripReader(
+    loader: PageLoader,
+    start: Int,
+    jumpTo: Int?,
+    look: PageLook,
+    autoSpeedDp: Int,
+    onAutoEnd: () -> Unit,
+    onJumped: () -> Unit,
+    onPage: (Int) -> Unit,
+    onTap: (Zone) -> Unit,
+    end: @Composable () -> Unit,
+) {
+    val count = loader.pages.size
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    LaunchedEffect(list) {
+        snapshotFlow {
+            val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            // Arrivati alla scheda finale il capitolo è letto tutto.
+            if (last >= count) count - 1 else list.firstVisibleItemIndex.coerceAtMost(count - 1)
+        }.collect(onPage)
+    }
+    LaunchedEffect(jumpTo) {
+        val target = jumpTo
+        if (target != null) {
+            val step = (size.height * 0.8f)
+            when {
+                // Tocco in alto o in basso: scorre di quasi uno schermo, non di una pagina intera.
+                target == list.firstVisibleItemIndex + 1 && step > 0 -> list.animateScrollBy(step)
+                target == list.firstVisibleItemIndex - 1 && step > 0 -> list.animateScrollBy(-step)
+                else -> list.scrollToItem(target.coerceIn(0, count))
+            }
+        }
+        onJumped()
+    }
+    // Scorrimento automatico: avanza di poco a ogni fotogramma.
+    LaunchedEffect(autoSpeedDp) {
+        if (autoSpeedDp <= 0) return@LaunchedEffect
+        val pxPerSecond = with(density) { autoSpeedDp.dp.toPx() }
+        var last = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (last != 0L) {
+                val dy = pxPerSecond * (now - last) / 1_000_000_000f
+                list.scroll { scrollBy(dy) }
+                if (!list.canScrollForward) { onAutoEnd(); break }
+            }
+            last = now
+        }
+    }
+    val side = (size.width * look.sidePercent / 100f)
+    LazyColumn(
+        state = list,
+        verticalArrangement = Arrangement.spacedBy(look.gapDp.dp),
+        contentPadding = PaddingValues(horizontal = with(density) { side.toDp() }),
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { size = it }
+            .pointerInput(Unit) { detectTapGestures { onTap(zoneOf(it, size, ReaderMode.LONG_STRIP)) } },
+    ) {
+        items(count, key = { it }) { index -> StripPage(loader, index, look) }
+        item(key = "end") { Box(Modifier.fillMaxWidth().height(420.dp)) { end() } }
+    }
+}
+
+@Composable
+private fun StripPage(loader: PageLoader, index: Int, look: PageLook) {
+    val state by loader.state(index).collectAsState()
+    when (val s = state) {
+        is PageState.Ready -> {
+            // Proporzioni lette dal file prima di disegnarlo: la striscia non salta mentre carica.
+            // Con il ritaglio dei bordi le proporzioni cambiano, quindi si lascia decidere all'immagine.
+            val shown = pageFile(s.file, look.crop)
+            if (shown == null) {
+                Box(Modifier.fillMaxWidth().height(520.dp))
+                return
+            }
+            val ratio = remember(shown) { imageRatio(shown) }
+            AsyncImage(
+                model = shown,
+                contentDescription = null,
+                contentScale = ContentScale.FillWidth,
+                colorFilter = look.filter,
+                modifier = Modifier.fillMaxWidth().let { if (ratio != null) it.aspectRatio(ratio) else it },
+            )
+        }
+        else -> PagePlaceholder(index, s, onRetry = { loader.retry(index) }, modifier = Modifier.fillMaxWidth().height(520.dp))
+    }
+}
+
+private fun imageRatio(file: File): Float? {
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, o)
+    return if (o.outWidth > 0 && o.outHeight > 0) o.outWidth.toFloat() / o.outHeight else null
+}
+
+@Composable
+private fun EndCard(chapter: ChapterEntity, next: ChapterEntity?, onNext: () -> Unit, onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(stringResource(R.string.reader_finished), color = SumikaColors.textSecondary, fontSize = 14.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(chapter.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(28.dp))
+        if (next != null) {
+            Text(stringResource(R.string.reader_next), color = SumikaColors.textSecondary, fontSize = 14.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(next.name, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onNext,
+                colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+            ) { Text(stringResource(R.string.reader_read_next), fontWeight = FontWeight.Bold) }
+        } else {
+            Text(stringResource(R.string.reader_no_next), color = SumikaColors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onBack,
+                colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+            ) { Text(stringResource(R.string.reader_back_to_series), fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReaderBars(
+    manga: MangaEntity,
+    chapter: ChapterEntity,
+    page: Int,
+    count: Int,
+    rtl: Boolean,
+    hasNext: Boolean,
+    hasPrevious: Boolean,
+    autoRunning: Boolean,
+    onBack: () -> Unit,
+    onSeek: (Int) -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onOptions: () -> Unit,
+    onAuto: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.78f))
+                .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = Color.White) }
+            Column(Modifier.weight(1f)) {
+                Text(manga.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(chapter.name, color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onAuto) {
+                Icon(
+                    if (autoRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    stringResource(if (autoRunning) R.string.reader_auto_pause else R.string.reader_auto_play),
+                    tint = Color.White,
+                )
+            }
+            IconButton(onClick = onOptions) { Icon(Icons.Outlined.Tune, stringResource(R.string.ropt_title), tint = Color.White) }
+        }
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.78f))
+                .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+        ) {
+            var dragging by remember { mutableStateOf<Float?>(null) }
+            val shownPage = dragging?.roundToInt() ?: page
+            // Nel manga lo slider va da destra a sinistra, come le pagine.
+            CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPrevious, enabled = hasPrevious) {
+                        Icon(
+                            if (rtl) Icons.Outlined.SkipNext else Icons.Outlined.SkipPrevious,
+                            stringResource(R.string.reader_previous_chapter),
+                            tint = if (hasPrevious) Color.White else Color.Gray,
+                        )
+                    }
+                    Slider(
+                        value = dragging ?: page.toFloat(),
+                        onValueChange = { dragging = it },
+                        onValueChangeFinished = {
+                            dragging?.let { onSeek(it.roundToInt()) }
+                            dragging = null
+                        },
+                        valueRange = 0f..(count - 1).coerceAtLeast(1).toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = SumikaColors.accent,
+                            activeTrackColor = SumikaColors.accent,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onNext, enabled = hasNext) {
+                        Icon(
+                            if (rtl) Icons.Outlined.SkipPrevious else Icons.Outlined.SkipNext,
+                            stringResource(R.string.reader_next_chapter),
+                            tint = if (hasNext) Color.White else Color.Gray,
+                        )
+                    }
+                }
+            }
+            Text(
+                "${shownPage + 1} / $count",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+    }
+}

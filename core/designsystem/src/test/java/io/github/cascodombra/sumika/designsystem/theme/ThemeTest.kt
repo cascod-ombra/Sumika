@@ -8,9 +8,11 @@ import org.junit.Test
 class ThemeTest {
     @Test
     fun `chiave sconosciuta o mancante da il tema predefinito`() {
-        assertEquals(ThemeChoice.ADAPTIVE, ThemeChoice.fromKey(null))
-        assertEquals(ThemeChoice.ADAPTIVE, ThemeChoice.fromKey(""))
-        assertEquals(ThemeChoice.ADAPTIVE, ThemeChoice.fromKey("ghiaccio"))
+        assertEquals(ThemeChoice.CRIMSON, ThemeChoice.fromKey(null))
+        assertEquals(ThemeChoice.CRIMSON, ThemeChoice.fromKey(""))
+        assertEquals(ThemeChoice.CRIMSON, ThemeChoice.fromKey("ghiaccio"))
+        // Chi aveva scelto il vecchio "Adattivo" torna al Cremisi.
+        assertEquals(ThemeChoice.CRIMSON, ThemeChoice.fromKey("adaptive"))
     }
 
     @Test
@@ -24,26 +26,31 @@ class ThemeTest {
     }
 
     @Test
-    fun `Adattivo senza copertina usa il Cremisi`() {
-        val p = paletteOf(ThemeChoice.ADAPTIVE, coverAccent = null)
-        assertEquals(Color(0xFFEE2A4A), p.accent)
+    fun `copertina grigia o quasi non da nessun colore`() {
+        assertEquals(null, tuneCoverColor(0x808080))
+        assertEquals(null, tuneCoverColor(0xFFFFFF))
+        assertEquals(null, tuneCoverColor(0x000000))
+        assertEquals(null, tuneCoverColor(0x8A8580))
     }
 
     @Test
-    fun `Adattivo con copertina segue la copertina`() {
-        val cover = Color(0xFF3366FF)
-        assertEquals(cover, paletteOf(ThemeChoice.ADAPTIVE, cover).accent)
+    fun `colore di copertina leggibile sul nero`() {
+        // Un blu molto scuro diventa un blu chiaro abbastanza da leggersi.
+        val c = tuneCoverColor(0x0A1A40)!!
+        val lum = 0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue
+        assert(lum > 0.15f) { "troppo scuro: $lum" }
+        assert(c.blue > c.red && c.blue > c.green) { "la tinta deve restare blu: $c" }
     }
 
     @Test
-    fun `un tema fisso ignora la copertina`() {
-        assertEquals(ThemeChoice.INDIGO.base, paletteOf(ThemeChoice.INDIGO, Color(0xFF3366FF)).accent)
+    fun `colore di copertina gia buono resta della stessa tinta`() {
+        val c = tuneCoverColor(0xE53935)!!
+        assert(c.red > c.green && c.red > c.blue)
     }
 
     @Test
     fun `il fondo resta nero pieno con qualsiasi tema`() {
-        ThemeChoice.entries.forEach { assertEquals(Color.Black, paletteOf(it, null).background) }
-        assertEquals(Color.Black, paletteOf(ThemeChoice.ADAPTIVE, Color.White).background)
+        ThemeChoice.entries.forEach { assertEquals(Color.Black, paletteOf(it).background) }
     }
 
     @Test

@@ -1,0 +1,198 @@
+package io.github.cascodombra.sumika.data
+
+import android.content.Context
+import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.online.HttpSource
+import io.github.cascodombra.sumika.extension.ExtensionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+
+/** Modalità di lettura. */
+enum class ReaderMode { RIGHT_TO_LEFT, LEFT_TO_RIGHT, VERTICAL, LONG_STRIP }
+
+/** Serie, capitoli e avanzamento: il ponte tra il database e le sorgenti delle estensioni. */
+class Library(context: Context, private val extensions: ExtensionManager) {
+
+    private val db = SumikaDatabase.build(context)
+    private val mangaDao = db.manga()
+    private val chapterDao = db.chapters()
+
+    fun source(id: Long): Source? = extensions.source(id)
+
+    fun manga(id: Long): Flow<MangaEntity?> = mangaDao.observe(id)
+    fun chapters(mangaId: Long): Flow<List<ChapterEntity>> = chapterDao.observe(mangaId)
+    fun favorites(): Flow<List<MangaEntity>> = mangaDao.favorites()
+
+    suspend fun mangaOnce(id: Long): MangaEntity? = mangaDao.get(id)
+    suspend fun chapter(id: Long): ChapterEntity? = chapterDao.get(id)
+    suspend fun chaptersOnce(mangaId: Long): List<ChapterEntity> = chapterDao.list(mangaId)
+
+    /** La serie toccata in un catalogo: la crea nel database se è nuova e ne restituisce l'id. */
+    suspend fun open(source: Source, manga: SManga): Long = withContext(Dispatchers.IO) {
+        mangaDao.find(source.id, manga.url)?.let { return@withContext it.id }
+        val id = mangaDao.insert(
+            MangaEntity(
+                source = source.id,
+                url = manga.url,
+                title = manga.title,
+                thumbnailUrl = manga.thumbnail_url,
+                author = manga.author,
+                artist = manga.artist,
+                description = manga.description,
+                genres = manga.genreNames().joinToString("\n").ifEmpty { null },
+                status = manga.status,
+            ),
+        )
+        if (id > 0) id else mangaDao.find(source.id, manga.url)!!.id
+    }
+
+    /**
+     * Scarica dalla sorgente dettagli e capitoli e li salva. Gli errori arrivano al chiamante, che
+     * li mostra: una serie che non si aggiorna non deve sembrare vuota senza spiegazione.
+     */
+    suspend fun refresh(mangaId: Long) = withContext(Dispatchers.IO) {
+        val entity = mangaDao.get(mangaId) ?: error("Series not found")
+        val source = source(entity.source) ?: throw MissingSourceException()
+        val sManga = entity.toSManga()
+        val existing = chapterDao.list(mangaId).map { it.toSChapter() }
+        val update = source.getMangaUpdate(sManga, existing, fetchDetails = true, fetchChapters = true)
+        val details = update.manga()
+        val chapters = update.chapters()
+        val now = System.currentTimeMillis()
+        mangaDao.update(
+            entity.copy(
+                title = details.title.ifBlank { entity.title },
+                author = details.author ?: entity.author,
+                artist = details.artist ?: entity.artist,
+                description = details.description ?: entity.description,
+                genres = details.genreNames().joinToString("\n").ifEmpty { entity.genres },
+                status = details.status,
+                thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
+                initialized = true,
+                sourceReadingMode = runCatching { details.readingMode?.name }.getOrNull() ?: entity.sourceReadingMode,
+                lastRefresh = now,
+                // Copertina cambiata: il colore va ricalcolato.
+                coverColorDone = entity.coverColorDone && (details.thumbnail_url == null || details.thumbnail_url == entity.thumbnailUrl),
+            ),
+        )
+        val http = source as? HttpSource
+        val fresh = chapters.mapIndexed { i, c ->
+            runCatching { http?.prepareNewChapter(c, details) }
+            ChapterEntity(
+                mangaId = mangaId,
+                url = c.url,
+                name = c.name.ifBlank { "Chapter" },
+                number = c.chapter_number.takeIf { it >= 0 } ?: guessNumber(c.name),
+                scanlator = c.scanlator?.takeIf { it.isNotBlank() },
+                dateUpload = c.date_upload,
+                sourceOrder = i,
+                dateFetch = now,
+            )
+        }.distinctBy { it.url }
+        chapterDao.sync(mangaId, fresh)
+    }
+
+    suspend fun setFavorite(mangaId: Long, favorite: Boolean) =
+        mangaDao.setFavorite(mangaId, favorite, System.currentTimeMillis())
+
+    suspend fun setReaderMode(mangaId: Long, mode: ReaderMode?) = mangaDao.setReaderMode(mangaId, mode?.name)
+    suspend fun setCoverColor(mangaId: Long, color: Int?) = mangaDao.setCoverColor(mangaId, color)
+    suspend fun setRead(ids: List<Long>, read: Boolean) = chapterDao.setRead(ids, read)
+
+    suspend fun saveProgress(chapterId: Long, page: Int, count: Int) {
+        // Ultima pagina vista = capitolo letto.
+        chapterDao.saveProgress(chapterId, page, count, read = count > 0 && page >= count - 1, now = System.currentTimeMillis())
+    }
+
+    suspend fun addReadTime(chapterId: Long, mangaId: Long, ms: Long) {
+        if (ms <= 0) return
+        val now = System.currentTimeMillis()
+        chapterDao.addReadTime(chapterId, ms, now)
+        mangaDao.addReadTime(mangaId, ms, now)
+    }
+
+    /**
+     * Salva i voti. [checkedAt] è quando sono stati letti; se il voto MAL non si è potuto leggere la
+     * data viene anticipata, così il controllo settimanale si ripete dopo [retryAfterMs].
+     */
+    suspend fun saveScores(mangaId: Long, scores: Scores?, weekMs: Long, retryAfterMs: Long) {
+        val now = System.currentTimeMillis()
+        val at = if (scores?.malFailed == true) now - weekMs + retryAfterMs else now
+        mangaDao.setScores(mangaId, scores?.anilistId, scores?.malId, scores?.anilistScore, scores?.malScore, at)
+    }
+
+    /** Pagine di un capitolo, nell'ordine della sorgente. */
+    suspend fun pages(chapter: ChapterEntity, manga: MangaEntity): List<Page> = withContext(Dispatchers.IO) {
+        val source = source(manga.source) ?: throw MissingSourceException()
+        source.getPageList(chapter.toSChapter())
+    }
+
+    /** Capitolo seguente e precedente nell'ordine di lettura (il contrario dell'elenco della sorgente). */
+    suspend fun neighbours(chapter: ChapterEntity): Pair<ChapterEntity?, ChapterEntity?> {
+        val list = chapterDao.list(chapter.mangaId)
+        val i = list.indexOfFirst { it.id == chapter.id }
+        if (i < 0) return null to null
+        val next = list.getOrNull(i - 1)
+        val previous = list.getOrNull(i + 1)
+        return next to previous
+    }
+
+    /**
+     * Modalità per una serie: quella scelta dall'utente, poi quella suggerita dalla sorgente, poi i
+     * generi (webtoon, manhwa, manhua, a colori = striscia continua), infine la predefinita.
+     */
+    fun readerModeFor(manga: MangaEntity, default: ReaderMode): ReaderMode {
+        manga.readerMode?.let { m -> ReaderMode.entries.firstOrNull { it.name == m } }?.let { return it }
+        when (manga.sourceReadingMode) {
+            "RightToLeft" -> return ReaderMode.RIGHT_TO_LEFT
+            "LeftToRight" -> return ReaderMode.LEFT_TO_RIGHT
+            "LongStrip" -> return ReaderMode.LONG_STRIP
+        }
+        val g = manga.genreList.map { it.lowercase() }
+        if (g.any { it.contains("webtoon") || it.contains("manhwa") || it.contains("manhua") || it.contains("long strip") || it.contains("full color") }) {
+            return ReaderMode.LONG_STRIP
+        }
+        return default
+    }
+}
+
+class MissingSourceException : Exception("The extension for this series is not installed")
+
+/** Numero del capitolo dal nome, quando la sorgente non lo dà ("Ch. 12.5", "Capitolo 3"). */
+internal fun guessNumber(name: String): Float {
+    val m = Regex("""(?i)(?:ch(?:apter|\.)?|cap(?:itolo|\.)?|ep(?:isode|\.)?|#)\s*(\d+(?:[.,]\d+)?)""").find(name)
+        ?: Regex("""(\d+(?:[.,]\d+)?)""").find(name)
+    return m?.groupValues?.get(1)?.replace(',', '.')?.toFloatOrNull() ?: -1f
+}
+
+@Suppress("DEPRECATION")
+private fun SManga.genreNames(): List<String> {
+    val list = runCatching { genres }.getOrNull().orEmpty()
+    if (list.isNotEmpty()) return list.map { it.trim() }.filter { it.isNotEmpty() }
+    return genre?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+}
+
+@Suppress("DEPRECATION")
+private fun MangaEntity.toSManga(): SManga = SManga.create().also {
+    it.url = url
+    it.title = title
+    it.thumbnail_url = thumbnailUrl
+    it.author = author
+    it.artist = artist
+    it.description = description
+    it.genre = genreList.joinToString(", ").ifEmpty { null }
+    it.status = status
+    it.initialized = initialized
+}
+
+private fun ChapterEntity.toSChapter(): SChapter = SChapter.create().also {
+    it.url = url
+    it.name = name
+    it.chapter_number = number
+    it.scanlator = scanlator
+    it.date_upload = dateUpload
+}

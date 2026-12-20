@@ -13,6 +13,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         ThemeState.choice = AppPrefs.theme(this)
+        ThemeState.coverColors = AppPrefs.coverColors(this)
         // Il logo all'avvio solo a un vero avvio, non dopo una rotazione o un cambio di lingua.
         val showSplash = savedInstanceState == null
         setContent {

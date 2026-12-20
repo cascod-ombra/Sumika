@@ -17,8 +17,6 @@ import androidx.compose.ui.unit.dp
  * nasce tutta la palette, [onBase] il colore di testo e icone sopra l'accento pieno.
  */
 enum class ThemeChoice(val key: String, val base: Color, val onBase: Color) {
-    /** Segue la copertina della serie in lettura; senza copertina è Cremisi. */
-    ADAPTIVE("adaptive", Color(0xFFEE2A4A), Color.Black),
     GREEN("green", Color(0xFF1DB954), Color.Black),
     EMERALD("emerald", Color(0xFF10B981), Color.Black),
     INDIGO("indigo", Color(0xFF6366F1), Color.White),
@@ -29,7 +27,7 @@ enum class ThemeChoice(val key: String, val base: Color, val onBase: Color) {
     CRIMSON("crimson", Color(0xFFEE2A4A), Color.Black);
 
     companion object {
-        val DEFAULT = ADAPTIVE
+        val DEFAULT = CRIMSON
 
         /** Chiave salvata → tema; il predefinito se manca o non è valida. */
         fun fromKey(key: String?): ThemeChoice = entries.firstOrNull { it.key == key } ?: DEFAULT
@@ -72,18 +70,38 @@ fun paletteFrom(accent: Color, onAccent: Color): SumikaPalette = SumikaPalette(
     outline = Color(0xFF3E3E3E),
 )
 
-/** Testo sopra un accento qualsiasi (Adattivo): nero sui colori chiari, bianco sugli scuri. */
+/** Testo sopra un colore qualsiasi (per esempio quello di una copertina): nero sui chiari, bianco sugli scuri. */
 fun onColorFor(color: Color): Color {
     val luminance = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue
     return if (luminance > 0.45f) Color.Black else Color.White
 }
 
-fun paletteOf(choice: ThemeChoice, coverAccent: Color?): SumikaPalette =
-    if (choice == ThemeChoice.ADAPTIVE && coverAccent != null) {
-        paletteFrom(coverAccent, onColorFor(coverAccent))
-    } else {
-        paletteFrom(choice.base, choice.onBase)
-    }
+fun paletteOf(choice: ThemeChoice): SumikaPalette = paletteFrom(choice.base, choice.onBase)
+
+/**
+ * Colore di una copertina reso usabile come accento sul nero. [rgb] è il colore scelto dalla
+ * copertina (meglio uno vivace che il dominante). Restituisce null se la copertina è quasi grigia:
+ * un accento grigio sembrerebbe un errore, meglio l'accento dell'app.
+ */
+fun tuneCoverColor(rgb: Int): Color? {
+    val r = (rgb shr 16 and 0xFF) / 255f
+    val g = (rgb shr 8 and 0xFF) / 255f
+    val b = (rgb and 0xFF) / 255f
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val l = (max + min) / 2f
+    val d = max - min
+    if (d < 0.08f) return null
+    val s = d / (1f - kotlin.math.abs(2f * l - 1f))
+    if (s < 0.18f) return null
+    val h = when (max) {
+        r -> 60f * (((g - b) / d) % 6f)
+        g -> 60f * ((b - r) / d + 2f)
+        else -> 60f * ((r - g) / d + 4f)
+    }.let { if (it < 0f) it + 360f else it }
+    // Abbastanza saturo da sembrare voluto, abbastanza chiaro da leggersi sul nero.
+    return Color.hsl(h, s.coerceIn(0.45f, 0.85f), l.coerceIn(0.5f, 0.66f))
+}
 
 /**
  * Tema attivo come stato Compose: chi legge i colori dentro una composable viene ridisegnato quando
@@ -92,10 +110,10 @@ fun paletteOf(choice: ThemeChoice, coverAccent: Color?): SumikaPalette =
 object ThemeState {
     var choice by mutableStateOf(ThemeChoice.DEFAULT)
 
-    /** Colore ricavato dalla copertina in lettura (già animato); null senza copertina. */
-    var coverAccent by mutableStateOf<Color?>(null)
+    /** Pagina della serie e card "Continua a leggere" prendono il colore dalla copertina. */
+    var coverColors by mutableStateOf(true)
 
-    val palette: SumikaPalette get() = paletteOf(choice, coverAccent)
+    val palette: SumikaPalette get() = paletteOf(choice)
 }
 
 object SumikaColors {

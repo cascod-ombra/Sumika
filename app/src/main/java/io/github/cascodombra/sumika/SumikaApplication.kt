@@ -1,6 +1,13 @@
 package io.github.cascodombra.sumika
 
 import android.app.Application
+import android.content.Context
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import io.github.cascodombra.sumika.image.SourceCallFactory
+import io.github.cascodombra.sumika.image.buildImageLoader
+import io.github.cascodombra.sumika.data.Library
+import io.github.cascodombra.sumika.data.ScoreClient
 import io.github.cascodombra.sumika.extension.ExtensionManager
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import io.github.cascodombra.sumika.update.AppUpdater
@@ -15,7 +22,7 @@ private const val DEFAULT_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
 /** Oggetti che vivono quanto il processo: client HTTP, aggiornamento dall'app ed estensioni. */
-class SumikaApplication : Application() {
+class SumikaApplication : Application(), SingletonImageLoader.Factory {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -29,6 +36,13 @@ class SumikaApplication : Application() {
     val updater: AppUpdater by lazy { AppUpdater(this, http, appScope) }
 
     val extensions: ExtensionManager by lazy { ExtensionManager(this, appScope) }
+
+    val library: Library by lazy { Library(this, extensions) }
+
+    val scores: ScoreClient by lazy { ScoreClient(http) }
+
+    override fun newImageLoader(context: Context): ImageLoader =
+        buildImageLoader(this, SourceCallFactory({ SourceRuntime.network.client }, { extensions.source(it) }))
 
     override fun onCreate() {
         super.onCreate()
