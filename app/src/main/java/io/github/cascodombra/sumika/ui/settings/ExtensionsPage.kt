@@ -193,7 +193,7 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
                 val update = available.firstOrNull { it.pkg == ext.info.pkg && it.versionCode > ext.info.versionCode }
                 InstalledRow(
                     ext = ext,
-                    iconUrl = available.firstOrNull { it.pkg == ext.info.pkg }?.iconUrl,
+                    iconUrl = ext.info.icon ?: available.firstOrNull { it.pkg == ext.info.pkg }?.iconUrl,
                     detail = when (ext) {
                         is Extension.Loaded -> (ext.sources.size + ext.animeSources.size).let { n -> pluralStringResource(R.plurals.ext_loaded, n, ext.info.versionName, n) }
                         is Extension.Failed -> texts(ext.problem)

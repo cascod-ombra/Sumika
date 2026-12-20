@@ -62,6 +62,11 @@ class ExtensionManager(
 
     fun source(id: Long): Source? = sources.firstOrNull { it.id == id }
 
+    /** Logo of the extension that provides this manga or anime source, as a file URI. */
+    fun iconOf(sourceId: Long): String? = _extensions.value.filterIsInstance<Extension.Loaded>()
+        .firstOrNull { ext -> ext.sources.any { it.id == sourceId } || ext.animeSources.any { it.id == sourceId } }
+        ?.info?.icon
+
     val animeSources: List<eu.kanade.tachiyomi.animesource.AnimeSource>
         get() = _extensions.value.filterIsInstance<Extension.Loaded>().flatMap { it.animeSources }
 

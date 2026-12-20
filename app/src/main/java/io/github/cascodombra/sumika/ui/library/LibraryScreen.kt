@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material3.CircularProgressIndicator
@@ -116,8 +117,8 @@ fun arrangeLibrary(
 }
 
 /**
- * Library: header with the "check for new chapters" button, filter pills, category tabs, the pinned
- * rows (History, Downloads, Categories) and the grid of series with unread and new badges.
+ * Library: header with sort, History, the "check for new chapters" button (badge = new chapters)
+ * and a menu for Updates, Downloads and Categories; then filter pills, category pills and the grid.
  */
 @Composable
 fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
@@ -136,6 +137,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     var ascending by rememberSaveable { mutableStateOf(AppPrefs.librarySortAsc(context)) }
     var category by rememberSaveable { mutableStateOf<Long?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
     val links = remember(linkList) { linkList.groupBy({ it.mangaId }, { it.categoryId }).mapValues { it.value.toSet() } }
     val shown = remember(rows, filter, sort, ascending, category, links, downloadedSeries) {
         arrangeLibrary(rows.orEmpty(), filter, sort, ascending, category, links, downloadedSeries)
@@ -174,7 +176,11 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                         }
                     }
                 }
-                // Top right: check the library for new chapters, then show what was found.
+                IconButton(onClick = { onPage(LibraryPage.HISTORY) }) {
+                    Icon(Icons.Outlined.History, stringResource(R.string.library_history), tint = Color.White)
+                }
+                // Check the library for new chapters, then show what was found; the dot counts new ones.
+                val freshTotal = rows.orEmpty().sumOf { it.fresh }
                 IconButton(onClick = {
                     if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
                     onPage(LibraryPage.UPDATES)
@@ -182,7 +188,35 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     if (progress.running) {
                         CircularProgressIndicator(color = SumikaColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     } else {
-                        Icon(Icons.Outlined.NewReleases, stringResource(R.string.library_check_updates), tint = Color.White)
+                        androidx.compose.material3.BadgedBox(badge = {
+                            if (freshTotal > 0) androidx.compose.material3.Badge(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent) {
+                                Text(if (freshTotal > 99) "99+" else freshTotal.toString())
+                            }
+                        }) {
+                            Icon(Icons.Outlined.NewReleases, stringResource(R.string.library_check_updates), tint = Color.White)
+                        }
+                    }
+                }
+                Box {
+                    IconButton(onClick = { moreMenu = true }) {
+                        Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = Color.White)
+                    }
+                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = SumikaColors.elevatedSurface) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.library_updates), color = Color.White) },
+                            leadingIcon = { Icon(Icons.Outlined.NewReleases, null, tint = Color.White) },
+                            onClick = { moreMenu = false; onPage(LibraryPage.UPDATES) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.library_downloads), color = Color.White) },
+                            leadingIcon = { Icon(Icons.Outlined.Download, null, tint = Color.White) },
+                            onClick = { moreMenu = false; onPage(LibraryPage.DOWNLOADS) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.library_categories), color = Color.White) },
+                            leadingIcon = { Icon(Icons.Outlined.Category, null, tint = Color.White) },
+                            onClick = { moreMenu = false; onPage(LibraryPage.CATEGORIES) },
+                        )
                     }
                 }
             }
@@ -198,14 +232,6 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     item { PillChip(stringResource(R.string.categories_all), category == null) { category = null } }
                     items(categories, key = { it.id }) { c -> PillChip(c.name, category == c.id) { category = if (category == c.id) null else c.id } }
                 }
-            }
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            androidx.compose.foundation.layout.Column(Modifier.bleed(16.dp)) {
-                PinnedRow(Icons.Outlined.NewReleases, listOf(0xFFB3123A, 0xFFFF5A7A), stringResource(R.string.library_updates), updatesSubtitle(progress.lastRunAt)) { onPage(LibraryPage.UPDATES) }
-                PinnedRow(Icons.Outlined.History, listOf(0xFF4F2BD9, 0xFF9BB8F0), stringResource(R.string.library_history), stringResource(R.string.library_history_sub)) { onPage(LibraryPage.HISTORY) }
-                PinnedRow(Icons.Outlined.Download, listOf(0xFF0B6B45, 0xFF1DB954), stringResource(R.string.library_downloads), stringResource(R.string.library_downloads_sub)) { onPage(LibraryPage.DOWNLOADS) }
-                PinnedRow(Icons.Outlined.Category, listOf(0xFFB0452B, 0xFFF5A35C), stringResource(R.string.library_categories), stringResource(R.string.library_categories_sub)) { onPage(LibraryPage.CATEGORIES) }
             }
         }
         if (rows != null && shown.isEmpty()) {
@@ -238,39 +264,6 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                 },
                 badgeAccent = r.fresh > 0,
             ) { onOpenManga(r.manga.id) }
-        }
-    }
-}
-
-@Composable
-private fun updatesSubtitle(lastRunAt: Long): String {
-    val res = LocalContext.current.resources
-    return if (lastRunAt > 0) {
-        stringResource(R.string.library_updates_last, io.github.cascodombra.sumika.ui.format.TimeFormat.ago(res, lastRunAt))
-    } else {
-        stringResource(R.string.library_updates_sub)
-    }
-}
-
-@Composable
-private fun PinnedRow(icon: androidx.compose.ui.graphics.vector.ImageVector, colors: List<Long>, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(Brush.linearGradient(colors.map { Color(it) })),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1)
-            Text(subtitle, color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 1)
         }
     }
 }

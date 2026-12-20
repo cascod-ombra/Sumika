@@ -169,7 +169,7 @@ class ExtensionLoader(val kind: ExtensionKind) {
 
     private fun load(context: Context, info: PackageInfo, trusted: (List<String>) -> Boolean): Extension {
         val meta = info.applicationInfo?.metaData
-        val base = describe(info)
+        val base = describe(info).copy(icon = saveIcon(context, info))
         val problem = check(context, info).takeUnless { it is Problem.Downgrade || it is Problem.KeyChanged }
         if (problem != null) return Extension.Failed(base, problem)
         if (!trusted(base.signatures)) return Extension.Failed(base, Problem.Untrusted)
@@ -199,6 +199,31 @@ class ExtensionLoader(val kind: ExtensionKind) {
         }
     }
 
+    /**
+     * Saves the APK's icon once per version as a small PNG, so lists can show the site logo
+     * without parsing the APK again.
+     */
+    private fun saveIcon(context: Context, info: PackageInfo): String? = runCatching {
+        val dir = File(context.filesDir, "ext-icons/${kind.dirName}").apply { mkdirs() }
+        val file = File(dir, "${info.packageName}-${info.longVersionCompat()}.png")
+        if (file.length() == 0L) {
+            dir.listFiles()?.filter { it.name.startsWith(info.packageName + "-") }?.forEach { it.delete() }
+            val app = info.applicationInfo ?: return null
+            if (app.icon == 0) return null
+            val drawable = app.loadIcon(context.packageManager)
+            val bitmap = androidx.core.graphics.drawable.DrawableCompat.wrap(drawable).let {
+                val size = 128
+                val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                it.setBounds(0, 0, size, size)
+                it.draw(canvas)
+                bmp
+            }
+            file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        android.net.Uri.fromFile(file).toString()
+    }.getOrNull()
+
     @Suppress("DEPRECATION")
     private fun PackageInfo.longVersionCompat(): Long =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode else versionCode.toLong()
@@ -227,6 +252,8 @@ sealed interface Extension {
         val lib: Double?,
         val nsfw: Boolean,
         val signatures: List<String>,
+        /** The extension's own launcher icon (the site logo), saved as a file URI; null if it has none. */
+        val icon: String? = null,
     )
 
     data class Loaded(

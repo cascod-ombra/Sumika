@@ -1,0 +1,64 @@
+package io.github.cascodombra.sumika.anime
+
+import android.content.Context
+
+/** Anime player preferences. All of them work without an account or any server of ours. */
+object PlayerSettings {
+    private const val FILE = "sumika_prefs"
+    private fun p(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    /** Seconds skipped by a double tap or the ±10 buttons. */
+    fun seekSeconds(c: Context) = p(c).getInt("player_seek_seconds", 10)
+    fun setSeekSeconds(c: Context, v: Int) = p(c).edit().putInt("player_seek_seconds", v).apply()
+
+    /** Length of the manual "skip intro" button when the episode has no opening times. */
+    fun introSeconds(c: Context) = p(c).getInt("player_intro_seconds", 85)
+    fun setIntroSeconds(c: Context, v: Int) = p(c).edit().putInt("player_intro_seconds", v).apply()
+
+    fun autoplayNext(c: Context) = p(c).getBoolean("player_autoplay", true)
+    fun setAutoplayNext(c: Context, v: Boolean) = p(c).edit().putBoolean("player_autoplay", v).apply()
+
+    /** How much of an episode must be watched to count it as watched, in percent. */
+    fun seenPercent(c: Context) = p(c).getInt("player_seen_percent", 85)
+    fun setSeenPercent(c: Context, v: Int) = p(c).edit().putInt("player_seen_percent", v).apply()
+
+    fun hideAfterMs(c: Context) = p(c).getInt("player_hide_ms", 4_000)
+    fun setHideAfterMs(c: Context, v: Int) = p(c).edit().putInt("player_hide_ms", v).apply()
+
+    /** Volume on the left, brightness on the right. */
+    fun swapGestures(c: Context) = p(c).getBoolean("player_swap_gestures", false)
+    fun setSwapGestures(c: Context, v: Boolean) = p(c).edit().putBoolean("player_swap_gestures", v).apply()
+
+    /** Show "Skip opening / ending / recap" when the episode has those times. */
+    fun skipButtons(c: Context) = p(c).getBoolean("player_skip_buttons", true)
+    fun setSkipButtons(c: Context, v: Boolean) = p(c).edit().putBoolean("player_skip_buttons", v).apply()
+
+    /** Skip openings, endings and recaps by themselves, after a short notice. */
+    fun autoSkip(c: Context) = p(c).getBoolean("player_auto_skip", false)
+    fun setAutoSkip(c: Context, v: Boolean) = p(c).edit().putBoolean("player_auto_skip", v).apply()
+
+    /** Ask AniSkip (a free community service) for opening and ending times when the source has none. */
+    fun aniSkip(c: Context) = p(c).getBoolean("player_aniskip", true)
+    fun setAniSkip(c: Context, v: Boolean) = p(c).edit().putBoolean("player_aniskip", v).apply()
+
+    fun rememberBrightness(c: Context) = p(c).getBoolean("player_remember_brightness", false)
+    fun setRememberBrightness(c: Context, v: Boolean) = p(c).edit().putBoolean("player_remember_brightness", v).apply()
+    fun brightness(c: Context) = p(c).getFloat("player_brightness", -1f)
+    fun setBrightness(c: Context, v: Float) = p(c).edit().putFloat("player_brightness", v).apply()
+
+    /** Last audio and subtitle language picked; "off" = subtitles turned off. Chosen again next time. */
+    fun audioLanguage(c: Context): String? = p(c).getString("player_audio_lang", null)
+    fun setAudioLanguage(c: Context, v: String?) = p(c).edit().putString("player_audio_lang", v).apply()
+    fun subtitleLanguage(c: Context): String? = p(c).getString("player_sub_lang", null)
+    fun setSubtitleLanguage(c: Context, v: String?) = p(c).edit().putString("player_sub_lang", v).apply()
+
+    /** Subtitle style. */
+    fun subSize(c: Context) = p(c).getInt("player_sub_size", 19)
+    fun setSubSize(c: Context, v: Int) = p(c).edit().putInt("player_sub_size", v).apply()
+    fun subBackground(c: Context) = p(c).getInt("player_sub_bg", 40)
+    fun setSubBackground(c: Context, v: Int) = p(c).edit().putInt("player_sub_bg", v).apply()
+    fun subBold(c: Context) = p(c).getBoolean("player_sub_bold", true)
+    fun setSubBold(c: Context, v: Boolean) = p(c).edit().putBoolean("player_sub_bold", v).apply()
+    fun subYellow(c: Context) = p(c).getBoolean("player_sub_yellow", false)
+    fun setSubYellow(c: Context, v: Boolean) = p(c).edit().putBoolean("player_sub_yellow", v).apply()
+}

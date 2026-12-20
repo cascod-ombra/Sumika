@@ -118,10 +118,10 @@ class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
     suspend fun setSeen(ids: List<Long>, seen: Boolean) = episodeDao.setSeen(ids, seen)
 
-    /** Saves where playback is. Past [SEEN_AT] of the length the episode counts as watched. */
+    /** Saves where playback is. Past the "watched" share of the length (85% by default) it counts as watched. */
     suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long) {
         if (AppPrefs.incognito(context) || durationMs <= 0) return
-        val seen = positionMs >= durationMs * SEEN_AT
+        val seen = positionMs >= durationMs * (PlayerSettings.seenPercent(context) / 100.0)
         episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
     }
 
@@ -189,7 +189,6 @@ class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val
     }
 
     companion object {
-        const val SEEN_AT = 0.85
         private val HOSTER_METHODS = setOf("getHosterList", "hosterListRequest", "hosterListParse")
     }
 }

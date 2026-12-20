@@ -61,8 +61,10 @@ fun ReaderOptions(
 
         Group(stringResource(R.string.ropt_group_display))
         Label(stringResource(R.string.ropt_scale))
+        Hint(stringResource(R.string.ropt_scale_hint))
         Choices(PageScale.entries, settings.scale, { stringResource(scaleLabel(it)) }) { v -> onChange { it.copy(scale = v) } }
         Label(stringResource(R.string.ropt_background))
+        Hint(stringResource(R.string.ropt_background_hint))
         Choices(ReaderBackground.entries, settings.background, { stringResource(backgroundLabel(it)) }) { v -> onChange { it.copy(background = v) } }
         Toggle(stringResource(R.string.ropt_crop), stringResource(R.string.ropt_crop_hint), settings.cropBorders) { v -> onChange { it.copy(cropBorders = v) } }
         Toggle(stringResource(R.string.ropt_page_number), null, settings.showPageNumber) { v -> onChange { it.copy(showPageNumber = v) } }
@@ -157,7 +159,7 @@ private fun Stepper(title: String, value: Int, range: IntRange, unit: String, st
             Text(title, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Text("$shown $unit", color = SumikaColors.textSecondary, fontSize = 13.sp)
         }
-        Slider(
+        io.github.cascodombra.sumika.designsystem.components.SumikaSlider(
             value = if (dragging.isNaN()) value.toFloat() else dragging,
             onValueChange = { dragging = it },
             onValueChangeFinished = {
@@ -165,11 +167,6 @@ private fun Stepper(title: String, value: Int, range: IntRange, unit: String, st
                 dragging = Float.NaN
             },
             valueRange = range.first.toFloat()..range.last.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = SumikaColors.accent,
-                activeTrackColor = SumikaColors.accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.2f),
-            ),
         )
     }
 }

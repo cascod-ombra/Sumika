@@ -34,6 +34,14 @@ object AppPrefs {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_READER_MODE, mode).apply()
     }
 
+    /** Playback speed of the anime player, remembered between episodes. */
+    fun playerSpeed(context: Context): Float =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getFloat("player_speed", 1f)
+
+    fun setPlayerSpeed(context: Context, speed: Float) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat("player_speed", speed).apply()
+    }
+
     fun logo(context: Context): LogoColor =
         LogoColor.fromKey(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_LOGO, null))
 

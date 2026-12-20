@@ -197,7 +197,7 @@ fun ExploreScreen(
             }
         } else {
             items(sources, key = { it.id }) { source ->
-                NavigationRow(Icons.Outlined.Public, source.name, languageName(source.lang())) { openQuery = ""; openId = source.id }
+                NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) }, title = source.name, subtitle = languageName(source.lang())) { openQuery = ""; openId = source.id }
             }
         }
     }
@@ -463,9 +463,9 @@ private fun GlobalSearchRow(source: Source, query: String, onOpenSource: () -> U
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         NavigationRow(
-            Icons.Outlined.Public,
-            source.name,
-            when {
+            leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) },
+            title = source.name,
+            subtitle = when {
                 result == null -> stringResource(R.string.global_searching)
                 result!!.isFailure -> stringResource(R.string.global_failed)
                 else -> stringResource(R.string.global_count, result!!.getOrThrow().size)

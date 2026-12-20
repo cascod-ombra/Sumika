@@ -133,6 +133,24 @@ fun NavigationRow(
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = 16.dp,
     onClick: () -> Unit,
+) = NavigationRow(
+    leading = { Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp)) },
+    title = title,
+    subtitle = subtitle,
+    modifier = modifier,
+    horizontalPadding = horizontalPadding,
+    onClick = onClick,
+)
+
+/** Like [NavigationRow], with any leading content (for example a site logo). */
+@Composable
+fun NavigationRow(
+    leading: @Composable () -> Unit,
+    title: String,
+    subtitle: String?,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 16.dp,
+    onClick: () -> Unit,
 ) {
     Row(
         modifier
@@ -141,7 +159,7 @@ fun NavigationRow(
             .padding(horizontal = horizontalPadding, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        leading()
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)

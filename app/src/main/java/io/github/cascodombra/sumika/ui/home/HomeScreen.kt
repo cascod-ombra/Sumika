@@ -224,15 +224,14 @@ fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
     }
 }
 
-/** Logo on the left, Manga | Anime switch beside it, as in the Hybris Home header. */
+/** Logo on the left, Manga | Anime switch centred on the screen. */
 @Composable
 fun HomeHeader(switch: @Composable () -> Unit) {
-    Row(
+    androidx.compose.foundation.layout.Box(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
-        SumikaLogo(56.dp)
-        Spacer(Modifier.width(14.dp))
+        androidx.compose.foundation.layout.Box(Modifier.align(Alignment.CenterStart)) { SumikaLogo(48.dp) }
         switch()
     }
 }

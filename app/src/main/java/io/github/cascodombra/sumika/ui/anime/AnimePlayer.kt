@@ -54,6 +54,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import io.github.cascodombra.sumika.anime.toSegments
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -122,7 +124,9 @@ private sealed interface Load {
 }
 
 /** One choosable audio or subtitle track of the current video. */
-private data class TrackChoice(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean)
+private data class TrackChoice(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean, val language: String? = null)
+
+private const val PIP_ACTION = "io.github.cascodombra.sumika.PIP_PLAY_PAUSE"
 
 private val Speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
@@ -222,7 +226,21 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var controls by remember { mutableStateOf(true) }
     var settings by remember { mutableStateOf(false) }
     var fill by remember { mutableStateOf(false) }
-    var speed by remember { mutableFloatStateOf(1f) }
+    val context = LocalContext.current
+    var speed by remember { mutableFloatStateOf(io.github.cascodombra.sumika.AppPrefs.playerSpeed(context)) }
+    var sheetMode by remember { mutableStateOf(SheetMode.ALL) }
+    var buffered by remember { mutableLongStateOf(0L) }
+    var upNext by remember { mutableStateOf(false) }
+    val seekMs = remember { io.github.cascodombra.sumika.anime.PlayerSettings.seekSeconds(context) * 1000L }
+    val autoplay = remember { io.github.cascodombra.sumika.anime.PlayerSettings.autoplayNext(context) }
+    val hideAfter = remember { io.github.cascodombra.sumika.anime.PlayerSettings.hideAfterMs(context).toLong() }
+    var segments by remember { mutableStateOf<List<io.github.cascodombra.sumika.anime.Segment>>(emptyList()) }
+    val skipped = remember { mutableSetOf<Long>() }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var subStyle by remember { mutableStateOf(SubStyle.load(context)) }
+    var sleepAt by remember { mutableStateOf<Long?>(null) }
+    var sleepAtEnd by remember { mutableStateOf(false) }
+    val app = context.applicationContext as io.github.cascodombra.sumika.SumikaApplication
     var inPip by remember { mutableStateOf(false) }
     var aspect by remember { mutableStateOf(Rational(16, 9)) }
     val episode = state.episode
@@ -231,13 +249,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     // Player lifecycle: listener, resume position, release with the screen.
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing; if (playing) upNext = false }
             override fun onPlaybackStateChanged(s: Int) {
                 buffering = s == Player.STATE_BUFFERING
                 if (s == Player.STATE_READY) duration = player.duration.coerceAtLeast(0)
                 if (s == Player.STATE_ENDED) {
                     scope.launch { library.saveProgress(episode.id, player.duration, player.duration) }
-                    next?.let { onEpisode(it.id) }
+                    if (sleepAtEnd) { sleepAtEnd = false; controls = true }
+                    else if (next != null && autoplay) upNext = true else controls = true
                 }
             }
             override fun onCues(cueGroup: CueGroup) { cues = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n") }
@@ -248,7 +267,34 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
         }
         player.addListener(listener)
+        player.setPlaybackSpeed(speed)
+        // Last audio and subtitle languages chosen are preferred again.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply {
+            io.github.cascodombra.sumika.anime.PlayerSettings.audioLanguage(context)?.let { setPreferredAudioLanguage(it) }
+            when (val sub = io.github.cascodombra.sumika.anime.PlayerSettings.subtitleLanguage(context)) {
+                null -> {}
+                "off" -> setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                else -> setPreferredTextLanguage(sub)
+            }
+        }.build()
+        if (io.github.cascodombra.sumika.anime.PlayerSettings.rememberBrightness(context)) {
+            io.github.cascodombra.sumika.anime.PlayerSettings.brightness(context).takeIf { it >= 0 }?.let { GestureKind.BRIGHTNESS.write(context, activity, it) }
+        }
+        // Play/pause buttons inside the Picture in Picture window.
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: android.content.Intent) {
+                if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            context, receiver, android.content.IntentFilter(PIP_ACTION), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+            if (io.github.cascodombra.sumika.anime.PlayerSettings.rememberBrightness(context)) {
+                activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0 }?.let { io.github.cascodombra.sumika.anime.PlayerSettings.setBrightness(context, it) }
+            }
+            activity?.resetPlayerBrightness()
             val pos = player.currentPosition
             val dur = player.duration
             if (dur > 0) engineScopeSave(engine, episode.id, pos, dur)
@@ -278,6 +324,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             delay(500)
             val now = System.currentTimeMillis()
             position = player.currentPosition
+            buffered = player.bufferedPosition
             if (player.duration > 0) duration = player.duration
             if (player.isPlaying) watched += now - lastTick
             lastTick = now
@@ -291,7 +338,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
 
     // Hide controls after a few seconds of playback.
     LaunchedEffect(controls, isPlaying, settings) {
-        if (controls && isPlaying && !settings) { delay(3_500); controls = false }
+        if (controls && isPlaying && !settings) { delay(hideAfter); controls = false }
     }
 
     // Pause when the screen goes to the background (not when it shrinks into Picture in Picture).
@@ -307,100 +354,108 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         comp?.addOnPictureInPictureModeChangedListener(pipListener)
         onDispose { comp?.removeOnPictureInPictureModeChangedListener(pipListener) }
     }
-    // Android 12+: going Home while playing shrinks the player into Picture in Picture by itself.
-    LaunchedEffect(isPlaying, aspect) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            activity?.setPictureInPictureParams(PictureInPictureParams.Builder().setAspectRatio(aspect).setAutoEnterEnabled(isPlaying).build())
+    // Opening/ending/recap times: from the source, otherwise from AniSkip (needs the MyAnimeList id).
+    val segmentsKnown = duration > 0
+    LaunchedEffect(videoIndex, segmentsKnown) {
+        val own = state.videos[videoIndex].video.timestamps.toSegments()
+        if (own.isNotEmpty() || !segmentsKnown) { segments = own; return@LaunchedEffect }
+        if (!io.github.cascodombra.sumika.anime.PlayerSettings.aniSkip(context) || episode.number <= 0f) return@LaunchedEffect
+        val mal = state.anime.malId ?: runCatching { app.scores.find(state.anime.title, "ANIME")?.malId }.getOrNull() ?: return@LaunchedEffect
+        segments = io.github.cascodombra.sumika.anime.AniSkipClient { app.http }.find(mal, episode.number.toInt(), duration)
+    }
+    val currentSkip = if (io.github.cascodombra.sumika.anime.PlayerSettings.skipButtons(context)) {
+        segments.firstOrNull { it.skippable && it.contains(position) && it.endMs - position > 1_000 }
+    } else {
+        null
+    }
+    val skippedText = stringResource(R.string.player_skipped)
+    LaunchedEffect(currentSkip) {
+        val seg = currentSkip ?: return@LaunchedEffect
+        if (io.github.cascodombra.sumika.anime.PlayerSettings.autoSkip(context) && seg.startMs !in skipped) {
+            skipped += seg.startMs
+            delay(1_200)
+            if (player.currentPosition in seg.startMs until seg.endMs) {
+                player.seekTo(seg.endMs)
+                notice = skippedText
+            }
         }
     }
+    LaunchedEffect(notice) { if (notice != null) { delay(2_000); notice = null } }
+    // Sleep timer.
+    LaunchedEffect(sleepAt) {
+        val at = sleepAt ?: return@LaunchedEffect
+        delay((at - System.currentTimeMillis()).coerceAtLeast(0))
+        player.pause()
+        sleepAt = null
+        controls = true
+    }
 
-    Box(
-        Modifier.fillMaxSize().pointerInput(Unit) {
-            detectTapGestures(
-                onTap = { controls = !controls },
-                onDoubleTap = { o ->
-                    if (o.x < size.width / 2) player.seekBack() else player.seekForward()
-                    controls = true
-                },
-            )
-        },
-    ) {
+    // Picture in Picture: play/pause action; on Android 12+ going Home while playing enters it by itself.
+    val pipLabel = stringResource(if (isPlaying) R.string.player_pause else R.string.player_play)
+    fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder().setAspectRatio(aspect).apply {
+        val intent = android.app.PendingIntent.getBroadcast(
+            context, 0, android.content.Intent(PIP_ACTION).setPackage(context.packageName),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val icon = android.graphics.drawable.Icon.createWithResource(context, if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play)
+        setActions(listOf(android.app.RemoteAction(icon, pipLabel, pipLabel, intent)))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(isPlaying)
+    }.build()
+    LaunchedEffect(isPlaying, aspect) { runCatching { activity?.setPictureInPictureParams(pipParams()) } }
+
+    Box(Modifier.fillMaxSize()) {
         ContentFrame(
             player = player,
             modifier = Modifier.fillMaxSize(),
             contentScale = if (fill) ContentScale.Crop else ContentScale.Fit,
         )
-        if (cues.isNotBlank()) {
-            Text(
-                cues,
-                style = TextStyle(
-                    color = Color.White, fontSize = if (inPip) 10.sp else 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                    shadow = Shadow(Color.Black, blurRadius = 6f),
-                ),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (controls) 96.dp else 28.dp, start = 32.dp, end = 32.dp)
-                    .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-        }
-        if (buffering && error == null) CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
-        error?.let {
-            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.player_error, it), color = Color.White, textAlign = TextAlign.Center)
-                if (state.videos.size > 1) {
-                    Spacer(Modifier.height(8.dp))
-                    PillChip(stringResource(R.string.player_quality), selected = true) { settings = true }
-                }
-            }
-        }
-        AnimatedVisibility(visible = controls && !inPip, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))) {
-                // Top bar
-                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = Color.White) }
-                    Column(Modifier.weight(1f)) {
-                        Text(state.anime.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            episode.name + " · " + state.videos[videoIndex].label,
-                            color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(onClick = { fill = !fill }) { Icon(Icons.Outlined.AspectRatio, stringResource(R.string.player_resize), tint = Color.White) }
-                    if (activity != null) {
-                        IconButton(onClick = {
-                            runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(aspect).build()) }
-                        }) { Icon(Icons.Outlined.PictureInPictureAlt, stringResource(R.string.player_pip), tint = Color.White) }
-                    }
-                    IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, stringResource(R.string.player_quality), tint = Color.White) }
-                }
-                // Center controls
-                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                    RoundControl(Icons.Rounded.SkipPrevious, stringResource(R.string.player_previous), enabled = state.prev != null, size = 44) { state.prev?.let { onEpisode(it.id) } }
-                    RoundControl(Icons.Rounded.Replay10, stringResource(R.string.player_rewind), size = 48) { player.seekBack() }
-                    RoundControl(
-                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        stringResource(if (isPlaying) R.string.player_pause else R.string.player_play), size = 68, filled = true,
-                    ) { if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() } }
-                    RoundControl(Icons.Rounded.Forward10, stringResource(R.string.player_forward), size = 48) { player.seekForward() }
-                    RoundControl(Icons.Rounded.SkipNext, stringResource(R.string.player_next), enabled = state.next != null, size = 44) { state.next?.let { onEpisode(it.id) } }
-                }
-                // Seek bar
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    var dragging by remember { mutableStateOf<Float?>(null) }
-                    val shown = dragging?.let { (it * duration).toLong() } ?: position
-                    Slider(
-                        value = dragging ?: if (duration > 0) (position / duration.toFloat()).coerceIn(0f, 1f) else 0f,
-                        onValueChange = { dragging = it; controls = true },
-                        onValueChangeFinished = { dragging?.let { player.seekTo((it * duration).toLong()) }; dragging = null },
-                        colors = SliderDefaults.colors(thumbColor = SumikaColors.accent, activeTrackColor = SumikaColors.accent, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
-                    )
-                    Row {
-                        Text(TimeFormat.clock(shown), color = Color.White, fontSize = 12.sp)
-                        Spacer(Modifier.weight(1f))
-                        if (speed != 1f) Text("${speed}x  ", color = Color.White, fontSize = 12.sp)
-                        Text(TimeFormat.clock(duration), color = Color.White, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
+        PlayerOverlay(
+            s = OverlayState(
+                title = state.anime.title,
+                episode = episode.name,
+                quality = state.videos[videoIndex].label,
+                isPlaying = isPlaying,
+                buffering = buffering,
+                position = position,
+                buffered = buffered,
+                duration = duration,
+                speed = speed,
+                inPip = inPip,
+                hasPrev = state.prev != null,
+                nextName = state.next?.name,
+                upNext = upNext,
+                cues = cues,
+                error = error,
+                canChooseQuality = state.videos.size > 1,
+                segments = segments,
+                skip = currentSkip,
+                notice = notice,
+                seekSeconds = (seekMs / 1000).toInt(),
+                introSeconds = io.github.cascodombra.sumika.anime.PlayerSettings.introSeconds(context),
+                swapGestures = io.github.cascodombra.sumika.anime.PlayerSettings.swapGestures(context),
+                sub = subStyle,
+                sleeping = sleepAt != null || sleepAtEnd,
+            ),
+            a = OverlayActions(
+                back = onBack,
+                playPause = { if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() } },
+                seekTo = { player.seekTo(it); position = it },
+                seekBy = { d ->
+                    val t = (player.currentPosition + d).coerceIn(0L, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                    player.seekTo(t); position = t
+                },
+                toggleFill = { fill = !fill },
+                pip = activity?.let { act -> { runCatching { act.enterPictureInPictureMode(pipParams()) } } },
+                sheet = { sheetMode = it; settings = true },
+                prev = { state.prev?.let { onEpisode(it.id) } },
+                next = { upNext = false; state.next?.let { onEpisode(it.id) } },
+                cancelUpNext = { upNext = false; controls = true },
+                skipSegment = { currentSkip?.let { skipped += it.startMs; player.seekTo(it.endMs); position = it.endMs } },
+            ),
+            controls = controls,
+            onControls = { controls = it },
+            activity = activity,
+        )
     }
 
     if (settings) {
@@ -411,13 +466,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             contentColor = Color.White,
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-                SheetLabel(stringResource(R.string.player_quality))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val all = sheetMode == SheetMode.ALL
+                if (all) SheetLabel(stringResource(R.string.player_quality))
+                if (all) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.videos.forEachIndexed { i, v -> PillChip(v.label, i == videoIndex) { videoIndex = i; settings = false } }
                 }
                 // Resolutions inside an adaptive stream (HLS/DASH): Auto lets ExoPlayer adapt to the connection.
                 val resolutions = videoChoices(tracks)
-                if (resolutions.size > 1) {
+                if (all && resolutions.size > 1) {
                     val auto = player.trackSelectionParameters.overrides.keys.none { it.type == C.TRACK_TYPE_VIDEO }
                     SheetLabel(stringResource(R.string.player_resolution))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -430,28 +486,103 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 }
                 val subs = textChoices(tracks, C.TRACK_TYPE_TEXT)
                 val textOff = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
-                if (subs.isNotEmpty()) {
+                if (sheetMode == SheetMode.SUBTITLES && subs.isEmpty()) {
+                    SheetLabel(stringResource(R.string.player_subtitles))
+                    Text(stringResource(R.string.player_no_subtitles), color = SumikaColors.textSecondary, fontSize = 14.sp)
+                }
+                if ((all || sheetMode == SheetMode.SUBTITLES) && subs.isNotEmpty()) {
                     SheetLabel(stringResource(R.string.player_subtitles))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PillChip(stringResource(R.string.player_off), textOff) {
                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                            io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, "off")
                             settings = false
                         }
                         subs.forEach { t ->
-                            PillChip(t.label, t.selected && !textOff) { select(player, t, C.TRACK_TYPE_TEXT); settings = false }
+                            PillChip(t.label, t.selected && !textOff) {
+                                select(player, t, C.TRACK_TYPE_TEXT)
+                                io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, t.language)
+                                settings = false
+                            }
                         }
                     }
                 }
                 val audio = textChoices(tracks, C.TRACK_TYPE_AUDIO)
-                if (audio.size > 1) {
+                if ((all || sheetMode == SheetMode.SUBTITLES) && audio.size > 1) {
                     SheetLabel(stringResource(R.string.player_audio))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        audio.forEach { t -> PillChip(t.label, t.selected) { select(player, t, C.TRACK_TYPE_AUDIO); settings = false } }
+                        audio.forEach { t ->
+                            PillChip(t.label, t.selected) {
+                                select(player, t, C.TRACK_TYPE_AUDIO)
+                                io.github.cascodombra.sumika.anime.PlayerSettings.setAudioLanguage(context, t.language)
+                                settings = false
+                            }
+                        }
                     }
                 }
-                SheetLabel(stringResource(R.string.player_speed))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Speeds.forEach { s -> PillChip("${s}x", s == speed) { speed = s; player.setPlaybackSpeed(s) } }
+                if (sheetMode == SheetMode.SUBTITLES) {
+                    SubtitleStyleSection(subStyle) { subStyle = it; it.save(context) }
+                }
+                if (all) {
+                    SheetLabel(stringResource(R.string.player_sleep))
+                    val left = sleepAt?.let { ((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1 }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillChip(stringResource(R.string.player_off), sleepAt == null && !sleepAtEnd) { sleepAt = null; sleepAtEnd = false }
+                        listOf(15, 30, 45, 60).forEach { m ->
+                            PillChip(stringResource(R.string.player_minutes, m), false) {
+                                sleepAt = System.currentTimeMillis() + m * 60_000L; sleepAtEnd = false; settings = false
+                            }
+                        }
+                        PillChip(stringResource(R.string.player_end_of_episode), sleepAtEnd) { sleepAtEnd = true; sleepAt = null; settings = false }
+                    }
+                    if (left != null) Text(stringResource(R.string.player_sleep_left, left.toInt()), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    if (segments.isNotEmpty()) {
+                        SheetLabel(stringResource(R.string.player_chapters))
+                        segments.forEach { seg ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { player.seekTo(seg.startMs); settings = false }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                            ) {
+                                Text(TimeFormat.clock(seg.startMs), color = SumikaColors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
+                                Text(segmentName(seg), color = Color.White, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                }
+                if (sheetMode == SheetMode.EPISODES) {
+                    val list by library.episodes(state.anime.id).collectAsState(initial = emptyList())
+                    SheetLabel(stringResource(R.string.player_episodes))
+                    list.sortedBy { it.number }.forEach { ep ->
+                        val current = ep.id == episode.id
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (current) SumikaColors.accent.copy(alpha = 0.18f) else Color.Transparent)
+                                .clickable(enabled = !current) { settings = false; onEpisode(ep.id) }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                ep.name, color = if (ep.seen && !current) SumikaColors.textSecondary else Color.White,
+                                fontSize = 15.sp, fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                            )
+                            if (current) Text(stringResource(R.string.player_now_playing), color = SumikaColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            else if (ep.seen) Text(stringResource(R.string.player_watched), color = SumikaColors.textSecondary, fontSize = 12.sp)
+                        }
+                    }
+                }
+                if (all || sheetMode == SheetMode.SPEED) {
+                    SheetLabel(stringResource(R.string.player_speed))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Speeds.forEach { s ->
+                            PillChip(formatSpeed(s), s == speed) {
+                                speed = s
+                                player.setPlaybackSpeed(s)
+                                io.github.cascodombra.sumika.AppPrefs.setPlayerSpeed(context, s)
+                                if (sheetMode == SheetMode.SPEED) settings = false
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -474,7 +605,7 @@ private fun textChoices(tracks: Tracks, type: Int): List<TrackChoice> {
             if (f.sampleMimeType == MimeTypes.APPLICATION_CEA608 || f.sampleMimeType == MimeTypes.APPLICATION_CEA708) label += " (CC)"
             if (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) label += " (forced)"
             if (type == C.TRACK_TYPE_AUDIO && f.channelCount > 2) label += " ${f.channelCount}ch"
-            TrackChoice(label, g, i, g.isTrackSelected(i))
+            TrackChoice(label, g, i, g.isTrackSelected(i), f.language)
         }
     }
     // Still identical labels get a number, so every chip is distinguishable.
@@ -497,7 +628,7 @@ private fun videoChoices(tracks: Tracks): List<TrackChoice> =
                 f.height > 0 -> "${f.height}p"
                 else -> f.label ?: "Track ${i + 1}"
             }
-            TrackChoice(label, g, i, g.isTrackSelected(i))
+            TrackChoice(label, g, i, g.isTrackSelected(i), f.language)
         }
     }.distinctBy { it.label }.sortedWith(compareByDescending<TrackChoice> { it.group.getTrackFormat(it.index).height }.thenByDescending { it.group.getTrackFormat(it.index).bitrate })
 
@@ -553,4 +684,48 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/** Subtitle look chosen by the user. */
+internal data class SubStyle(val size: Int, val background: Int, val bold: Boolean, val yellow: Boolean) {
+    fun save(c: Context) {
+        io.github.cascodombra.sumika.anime.PlayerSettings.setSubSize(c, size)
+        io.github.cascodombra.sumika.anime.PlayerSettings.setSubBackground(c, background)
+        io.github.cascodombra.sumika.anime.PlayerSettings.setSubBold(c, bold)
+        io.github.cascodombra.sumika.anime.PlayerSettings.setSubYellow(c, yellow)
+    }
+
+    companion object {
+        fun load(c: Context) = SubStyle(
+            io.github.cascodombra.sumika.anime.PlayerSettings.subSize(c),
+            io.github.cascodombra.sumika.anime.PlayerSettings.subBackground(c),
+            io.github.cascodombra.sumika.anime.PlayerSettings.subBold(c),
+            io.github.cascodombra.sumika.anime.PlayerSettings.subYellow(c),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubtitleStyleSection(style: SubStyle, onChange: (SubStyle) -> Unit) {
+    SheetLabel(stringResource(R.string.player_sub_style))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(15 to R.string.player_size_small, 19 to R.string.player_size_normal, 24 to R.string.player_size_large, 30 to R.string.player_size_huge)
+            .forEach { (v, l) -> PillChip(stringResource(l), style.size == v) { onChange(style.copy(size = v)) } }
+    }
+    Spacer(Modifier.height(8.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(0 to R.string.player_bg_none, 40 to R.string.player_bg_light, 75 to R.string.player_bg_dark)
+            .forEach { (v, l) -> PillChip(stringResource(l), style.background == v) { onChange(style.copy(background = v)) } }
+        PillChip(stringResource(R.string.player_sub_bold), style.bold) { onChange(style.copy(bold = !style.bold)) }
+        PillChip(stringResource(R.string.player_sub_yellow), style.yellow) { onChange(style.copy(yellow = !style.yellow)) }
+    }
+}
+
+@Composable
+internal fun segmentName(s: io.github.cascodombra.sumika.anime.Segment): String = when (s.type) {
+    eu.kanade.tachiyomi.animesource.model.ChapterType.Opening, eu.kanade.tachiyomi.animesource.model.ChapterType.MixedOp -> stringResource(R.string.player_part_opening)
+    eu.kanade.tachiyomi.animesource.model.ChapterType.Ending -> stringResource(R.string.player_part_ending)
+    eu.kanade.tachiyomi.animesource.model.ChapterType.Recap -> stringResource(R.string.player_part_recap)
+    eu.kanade.tachiyomi.animesource.model.ChapterType.Other -> s.name.ifBlank { stringResource(R.string.player_part_other) }
 }

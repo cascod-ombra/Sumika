@@ -19,7 +19,7 @@ enum class ReaderBackground { BLACK, GREY, WHITE }
  */
 @Serializable
 data class ReaderSettings(
-    val defaultMode: ReaderMode = ReaderMode.RIGHT_TO_LEFT,
+    val defaultMode: ReaderMode = ReaderMode.LONG_STRIP,
     val scale: PageScale = PageScale.FIT_SCREEN,
     val background: ReaderBackground = ReaderBackground.BLACK,
     /** Spazio tra le pagine nella striscia continua, in dp. */

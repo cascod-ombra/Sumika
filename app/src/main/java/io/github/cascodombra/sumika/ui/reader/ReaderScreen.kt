@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,7 +17,9 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
@@ -297,6 +300,7 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
     var current by remember { mutableIntStateOf(start) }
     var showUi by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
+    var showChapters by remember { mutableStateOf(false) }
     var autoRunning by remember { mutableStateOf(false) }
     var touching by remember { mutableStateOf(false) }
     var lastActivity by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -454,12 +458,23 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
                 onNext = { state.next?.let { onOpenChapter(it.id) } },
                 onPrevious = { state.previous?.let { onOpenChapter(it.id) } },
                 onOptions = { showOptions = true },
+                onChapters = { showChapters = true },
                 onAuto = {
                     autoRunning = !autoRunning
                     if (autoRunning) showUi = false
                 },
             )
         }
+    }
+
+    if (showChapters) {
+        ChapterListSheet(
+            library = library,
+            mangaId = state.manga.id,
+            currentId = state.chapter.id,
+            onDismiss = { showChapters = false },
+            onOpen = { showChapters = false; onOpenChapter(it) },
+        )
     }
 
     if (showOptions) {
@@ -762,21 +777,36 @@ private fun ReaderBars(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onOptions: () -> Unit,
+    onChapters: () -> Unit,
     onAuto: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         Row(
             Modifier
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.78f))
                 .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .fillMaxWidth()
+                .background(Color(0xF02A2A2C), RoundedCornerShape(28.dp))
+                .border(0.6.dp, io.github.cascodombra.sumika.designsystem.components.GlassEdge, RoundedCornerShape(28.dp))
                 .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = Color.White) }
-            Column(Modifier.weight(1f)) {
+            // Tap the titles to open the chapter list.
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onChapters).padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
                 Text(manga.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(chapter.name, color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        chapter.name, color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        androidx.compose.material.icons.Icons.Rounded.KeyboardArrowDown, stringResource(R.string.reader_chapters),
+                        tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             IconButton(onClick = onAuto) {
                 Icon(
@@ -787,27 +817,39 @@ private fun ReaderBars(
             }
             IconButton(onClick = onOptions) { Icon(Icons.Outlined.Tune, stringResource(R.string.ropt_title), tint = Color.White) }
         }
+        // Floating page bar: chapter buttons at the ends, page numbers around a slider with a mark per page.
+        var dragging by remember { mutableStateOf<Float?>(null) }
+        val shownPage = dragging?.roundToInt() ?: page
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.78f))
                 .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            var dragging by remember { mutableStateOf<Float?>(null) }
-            val shownPage = dragging?.roundToInt() ?: page
-            // Nel manga lo slider va da destra a sinistra, come le pagine.
+            if (dragging != null) Text(
+                stringResource(R.string.reader_page_of, shownPage + 1, count),
+                color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.background(Color(0xF02A2A2C), RoundedCornerShape(50))
+                    .border(0.6.dp, io.github.cascodombra.sumika.designsystem.components.GlassEdge, RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            // In manga the bar runs right to left, like the pages.
             CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onPrevious, enabled = hasPrevious) {
-                        Icon(
-                            if (rtl) Icons.Outlined.SkipNext else Icons.Outlined.SkipPrevious,
-                            stringResource(R.string.reader_previous_chapter),
-                            tint = if (hasPrevious) Color.White else Color.Gray,
-                        )
-                    }
-                    Slider(
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xF02A2A2C), RoundedCornerShape(28.dp))
+                        .border(0.6.dp, io.github.cascodombra.sumika.designsystem.components.GlassEdge, RoundedCornerShape(28.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChapterButton(
+                        if (rtl) Icons.Outlined.SkipNext else Icons.Outlined.SkipPrevious,
+                        stringResource(R.string.reader_previous_chapter), hasPrevious, onPrevious,
+                    )
+                    Text("${shownPage + 1}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
+                    io.github.cascodombra.sumika.designsystem.components.SumikaSlider(
                         value = dragging ?: page.toFloat(),
                         onValueChange = { dragging = it },
                         onValueChangeFinished = {
@@ -815,29 +857,86 @@ private fun ReaderBars(
                             dragging = null
                         },
                         valueRange = 0f..(count - 1).coerceAtLeast(1).toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = SumikaColors.accent,
-                            activeTrackColor = SumikaColors.accent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                        ),
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = onNext, enabled = hasNext) {
-                        Icon(
-                            if (rtl) Icons.Outlined.SkipPrevious else Icons.Outlined.SkipNext,
-                            stringResource(R.string.reader_next_chapter),
-                            tint = if (hasNext) Color.White else Color.Gray,
+                    Text("$count", color = SumikaColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
+                    ChapterButton(
+                        if (rtl) Icons.Outlined.SkipPrevious else Icons.Outlined.SkipNext,
+                        stringResource(R.string.reader_next_chapter), hasNext, onNext,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChapterButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (enabled) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = if (enabled) Color.White else Color.White.copy(alpha = 0.25f), modifier = Modifier.size(22.dp)) }
+}
+
+/** Scrollable list of the series' chapters; opens scrolled to the one being read. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChapterListSheet(
+    library: io.github.cascodombra.sumika.data.Library,
+    mangaId: Long,
+    currentId: Long,
+    onDismiss: () -> Unit,
+    onOpen: (Long) -> Unit,
+) {
+    val chapters by library.chapters(mangaId).collectAsState(initial = null)
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(chapters != null) {
+        val i = chapters?.indexOfFirst { it.id == currentId } ?: -1
+        if (i > 2) listState.scrollToItem(i - 2)
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = SumikaColors.elevatedSurface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Text(
+            stringResource(R.string.reader_chapters), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 20.dp, bottom = 8.dp),
+        )
+        androidx.compose.foundation.lazy.LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().height(520.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+        ) {
+            items(chapters.orEmpty(), key = { it.id }) { c ->
+                val current = c.id == currentId
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (current) SumikaColors.accent.copy(alpha = 0.18f) else Color.Transparent)
+                        .clickable(enabled = !current) { onOpen(c.id) }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            c.name, color = if (c.read && !current) SumikaColors.textSecondary else Color.White, fontSize = 15.sp,
+                            fontWeight = if (current) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
+                        val sub = listOfNotNull(
+                            c.dateUpload.takeIf { it > 0 }?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it)) },
+                            c.scanlator?.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        if (sub.isNotEmpty()) Text(sub, color = SumikaColors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    when {
+                        current -> Text(stringResource(R.string.reader_reading_now), color = SumikaColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        c.read -> Text(stringResource(R.string.reader_read), color = SumikaColors.textSecondary, fontSize = 12.sp)
+                        c.lastPage > 0 -> Text(stringResource(R.string.reader_page_short, c.lastPage + 1), color = SumikaColors.textSecondary, fontSize = 12.sp)
                     }
                 }
             }
-            Text(
-                "${shownPage + 1} / $count",
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
         }
     }
 }
