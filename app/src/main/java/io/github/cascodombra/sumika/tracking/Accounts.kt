@@ -138,8 +138,19 @@ class Accounts(private val app: SumikaApplication) {
         save(service.name, session.put("until", System.currentTimeMillis() + lifetime * 1000))
     }
 
-    internal suspend fun token(service: Service, rejected: String? = null): String = lock.withLock {
+    internal suspend fun identify(service: Service, token: String, owner: Long) = lock.withLock {
+        val session = read(service.name) ?: throw LoginRequired()
+        if (session.getString("access_token") != token || owner <= 0) throw LoginRequired()
+        save(service.name, session.put("owner", owner))
+    }
+
+    internal suspend fun owner(service: Service): Long? = lock.withLock {
+        read(service.name)?.optLong("owner")?.takeIf { it > 0 }
+    }
+
+    internal suspend fun token(service: Service, rejected: String? = null, owner: Long? = null): String = lock.withLock {
         val old = read(service.name) ?: throw LoginRequired()
+        if (owner != null && old.optLong("owner") != owner) throw LoginRequired()
         val current = old.getString("access_token")
         if (old.getLong("until") > System.currentTimeMillis() + 60_000 && rejected != current) return current
         try {
@@ -147,6 +158,7 @@ class Accounts(private val app: SumikaApplication) {
             val refresh = old.getString("refresh_token")
             val fresh = exchange(FormBody.Builder().add("grant_type", "refresh_token").add("refresh_token", refresh))
             if (!fresh.has("refresh_token")) fresh.put("refresh_token", refresh)
+            fresh.put("owner", old.optLong("owner"))
             storeSession(service, fresh)
             fresh.getString("access_token")
         } catch (e: LoginRequired) {

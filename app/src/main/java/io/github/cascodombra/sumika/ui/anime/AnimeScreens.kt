@@ -798,6 +798,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 }
             }
         }
+        item { io.github.cascodombra.sumika.tracking.TrackingButton(a.id, "anime", a.title) }
         val description = a.description
         if (!description.isNullOrBlank()) item {
             var open by remember { mutableStateOf(false) }

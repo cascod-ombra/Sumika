@@ -394,9 +394,9 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
 @Database(
     entities = [
         MangaEntity::class, ChapterEntity::class, CategoryEntity::class, MangaCategory::class,
-        AnimeEntity::class, EpisodeEntity::class, ActivityEntity::class,
+        AnimeEntity::class, EpisodeEntity::class, ActivityEntity::class, Track::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class SumikaDatabase : RoomDatabase() {
@@ -405,12 +405,13 @@ abstract class SumikaDatabase : RoomDatabase() {
     abstract fun categories(): CategoryDao
     abstract fun anime(): AnimeDao
     abstract fun episodes(): EpisodeDao
+    abstract fun tracks(): TrackDao
     abstract fun activity(): ActivityDao
 
     companion object {
         fun build(context: Context): SumikaDatabase =
             Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

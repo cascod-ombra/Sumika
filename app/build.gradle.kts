@@ -121,4 +121,5 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     coreLibraryDesugaring(libs.android.desugar)
     testImplementation(libs.junit)
+    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
 }

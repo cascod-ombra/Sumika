@@ -276,6 +276,7 @@ fun MangaScreen(
                 onRead = { continueWith?.let { onRead(it.id) } },
             )
         }
+        item { io.github.cascodombra.sumika.tracking.TrackingButton(m.id, "manga", m.title) }
         if (!m.description.isNullOrBlank()) item { Description(m.description) }
         if (m.genreList.isNotEmpty()) item { Genres(m.genreList) { onTag(m.source, it) } }
         item {
