@@ -12,6 +12,7 @@ data class SeriesStat(
     val millis: Long,
     /** Different chapters or episodes opened. */
     val items: Int,
+    val customCover: String? = null,
 )
 
 /** All-time statistics for one kind (manga or anime), computed from the activity log. */
@@ -49,7 +50,7 @@ fun computeStats(rows: List<ActivityRow>, kind: Int, today: LocalDate = LocalDat
 
     val bySeries = list.groupBy { it.seriesId }.map { (id, r) ->
         val first = r.first()
-        SeriesStat(id, first.title ?: "?", first.thumbnailUrl, first.source, r.sumOf { it.millis }, r.map { it.itemId }.toSet().size)
+        SeriesStat(id, first.title ?: "?", first.thumbnailUrl, first.source, r.sumOf { it.millis }, r.map { it.itemId }.toSet().size, first.customCover)
     }.sortedWith(compareByDescending<SeriesStat> { it.millis }.thenBy { it.title })
 
     val genres = mutableMapOf<String, Long>()

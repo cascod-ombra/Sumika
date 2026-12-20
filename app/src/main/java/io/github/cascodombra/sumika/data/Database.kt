@@ -126,6 +126,12 @@ interface MangaDao {
     @Query("UPDATE manga SET custom_cover = :path WHERE id = :id")
     suspend fun setCustomCover(id: Long, path: String?)
 
+    @Query("UPDATE manga SET cover_color_done = 0 WHERE id = :id")
+    suspend fun clearCoverColorDone(id: Long)
+
+    @Query("SELECT source, url, custom_cover FROM manga WHERE custom_cover IS NOT NULL AND custom_cover != ''")
+    fun customCovers(): Flow<List<CustomCoverRow>>
+
     @Query("UPDATE manga SET reader_orientation = :orientation WHERE id = :id")
     suspend fun setReaderOrientation(id: Long, orientation: String?)
 
@@ -210,7 +216,7 @@ interface ChapterDao {
 
     /** New chapters of library series: found by a refresh after the series was added. */
     @Query(
-        """SELECT c.*, m.title AS manga_title, m.thumbnail_url AS manga_cover, m.source AS manga_source
+        """SELECT c.*, m.title AS manga_title, m.thumbnail_url AS manga_cover, m.custom_cover AS manga_custom_cover, m.source AS manga_source
         FROM chapter c JOIN manga m ON m.id = c.manga_id
         WHERE m.favorite = 1 AND c.date_fetch > 0 AND c.date_fetch > m.date_added
         ORDER BY c.date_fetch DESC, c.date_upload DESC LIMIT :limit""",
@@ -219,7 +225,7 @@ interface ChapterDao {
 
     /** Chapters found since [since] in library series (for the update summary and notification). */
     @Query(
-        """SELECT c.*, m.title AS manga_title, m.thumbnail_url AS manga_cover, m.source AS manga_source
+        """SELECT c.*, m.title AS manga_title, m.thumbnail_url AS manga_cover, m.custom_cover AS manga_custom_cover, m.source AS manga_source
         FROM chapter c JOIN manga m ON m.id = c.manga_id
         WHERE m.favorite = 1 AND c.date_fetch >= :since AND c.date_fetch > m.date_added
         ORDER BY c.date_upload DESC""",
@@ -293,6 +299,13 @@ data class UpdateRow(
     @ColumnInfo(name = "manga_title") val mangaTitle: String,
     @ColumnInfo(name = "manga_cover") val mangaCover: String?,
     @ColumnInfo(name = "manga_source") val mangaSource: Long,
+    @ColumnInfo(name = "manga_custom_cover") val mangaCustomCover: String? = null,
+)
+
+data class CustomCoverRow(
+    val source: Long,
+    val url: String,
+    @ColumnInfo(name = "custom_cover") val customCover: String,
 )
 
 @Entity(tableName = "category")

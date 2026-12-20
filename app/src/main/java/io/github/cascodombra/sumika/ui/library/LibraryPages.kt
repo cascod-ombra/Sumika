@@ -60,6 +60,7 @@ import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.PageHeader
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.image.coverRequest
+import io.github.cascodombra.sumika.image.effectiveCover
 import io.github.cascodombra.sumika.ui.common.MediaListRow
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.launch
@@ -168,7 +169,7 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
                     res.getString(R.string.updates_release_unknown)
                 }
                 MediaListRow(
-                    cover = coverRequest(context, source, u.mangaCover),
+                    cover = coverRequest(context, source, effectiveCover(u)),
                     title = u.mangaTitle,
                     line1 = u.chapter.name,
                     line2 = released + " · " + res.getString(R.string.updates_found, TimeFormat.ago(res, u.chapter.dateFetch)),
@@ -212,7 +213,7 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
             item(key = h.manga.id) {
                 val source = app.library.source(h.manga.source)
                 MediaListRow(
-                    cover = coverRequest(context, source, h.manga.thumbnailUrl),
+                    cover = coverRequest(context, source, effectiveCover(h.manga)),
                     title = h.manga.title,
                     line1 = h.chapterName?.let { name ->
                         if (h.chapterRead == false && (h.chapterPages ?: 0) > 0) {

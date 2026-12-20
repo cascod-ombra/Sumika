@@ -70,6 +70,7 @@ import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.image.coverRequest
+import io.github.cascodombra.sumika.image.effectiveCover
 import io.github.cascodombra.sumika.ui.common.CoverCard
 import kotlinx.coroutines.launch
 
@@ -224,7 +225,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
             val source = library.source(r.manga.source)
             CoverCard(
                 title = r.manga.title,
-                cover = coverRequest(context, source, r.manga.thumbnailUrl),
+                cover = coverRequest(context, source, effectiveCover(r.manga)),
                 subtitle = source?.name,
                 badge = when {
                     r.fresh > 0 -> res.getString(R.string.library_badge_new, r.fresh)

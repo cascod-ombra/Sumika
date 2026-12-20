@@ -10,9 +10,15 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.extension.ExtensionManager
+import io.github.cascodombra.sumika.image.deleteCustomCoverFile
+import io.github.cascodombra.sumika.image.evictCoverCache
+import io.github.cascodombra.sumika.image.localCoverFile
+import io.github.cascodombra.sumika.image.normalizeNote
+import io.github.cascodombra.sumika.image.saveCustomCover
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /** Modalità di lettura. */
@@ -41,6 +47,8 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     fun library(): Flow<List<LibraryRow>> = mangaDao.library()
     fun history(limit: Int = 200): Flow<List<HistoryRow>> = mangaDao.history(limit)
     fun updates(limit: Int = 300): Flow<List<UpdateRow>> = chapterDao.updates(limit)
+    fun customCovers(): Flow<Map<Pair<Long, String>, String>> =
+        mangaDao.customCovers().map { list -> list.associate { (it.source to it.url) to it.customCover } }
     fun categories(): Flow<List<CategoryEntity>> = categoryDao.all()
     fun categoryLinks(): Flow<List<MangaCategory>> = categoryDao.links()
     suspend fun favoritesOnce(): List<MangaEntity> = mangaDao.favoritesOnce()
@@ -189,8 +197,32 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         mangaDao.setFavorite(mangaId, favorite, System.currentTimeMillis())
 
     suspend fun setReaderMode(mangaId: Long, mode: ReaderMode?) = mangaDao.setReaderMode(mangaId, mode?.name)
-    suspend fun setNote(mangaId: Long, note: String?) = mangaDao.setNote(mangaId, note?.ifBlank { null })
+    suspend fun setNote(mangaId: Long, note: String?) = mangaDao.setNote(mangaId, normalizeNote(note))
     suspend fun setCustomCover(mangaId: Long, path: String?) = mangaDao.setCustomCover(mangaId, path)
+
+    /** Copies the picked image into app storage, updates the DB, and triggers accent color recomputation. */
+    suspend fun updateCustomCover(mangaId: Long, uri: android.net.Uri): Result<String> = runCatching {
+        val path = saveCustomCover(context, uri, isAnime = false, id = mangaId)
+        db.withTransaction {
+            mangaDao.setCustomCover(mangaId, path)
+            mangaDao.clearCoverColorDone(mangaId)
+        }
+        path
+    }.onFailure { android.util.Log.w("Sumika", "Failed to update custom cover for manga $mangaId", it) }
+
+    /** Deletes any custom cover file for [mangaId], clears the DB path, and triggers accent color recomputation. */
+    suspend fun resetCustomCover(mangaId: Long) = withContext(Dispatchers.IO) {
+        val stored = mangaDao.get(mangaId)?.customCover
+        if (!stored.isNullOrBlank()) {
+            val file = localCoverFile(stored)
+            evictCoverCache(context, file.absolutePath, file.lastModified())
+        }
+        deleteCustomCoverFile(context.filesDir, isAnime = false, id = mangaId, storedPath = stored)
+        db.withTransaction {
+            mangaDao.setCustomCover(mangaId, null)
+            mangaDao.clearCoverColorDone(mangaId)
+        }
+    }
     suspend fun setReaderOrientation(mangaId: Long, orientation: String?) = mangaDao.setReaderOrientation(mangaId, orientation)
     suspend fun setReaderBackground(mangaId: Long, background: String?) = mangaDao.setReaderBackground(mangaId, background)
     suspend fun setCoverColor(mangaId: Long, color: Int?) = mangaDao.setCoverColor(mangaId, color)

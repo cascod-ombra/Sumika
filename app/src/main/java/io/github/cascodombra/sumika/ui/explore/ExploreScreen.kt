@@ -81,6 +81,8 @@ import io.github.cascodombra.sumika.designsystem.components.SectionTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.extension.Extension
 import io.github.cascodombra.sumika.image.coverRequest
+import io.github.cascodombra.sumika.image.localCoverStamp
+import io.github.cascodombra.sumika.image.resolveEffectiveCover
 import io.github.cascodombra.sumika.image.prefetchCovers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -463,6 +465,8 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
         if (nearEnd && !loading && error == null && catalog.hasNext && items.isNotEmpty()) catalog.page++
     }
     val hasNext = catalog.hasNext
+    val customCovers by remember { (context.applicationContext as SumikaApplication).library.customCovers() }
+        .collectAsStateWithLifecycle(emptyMap())
 
     when {
         items.isEmpty() && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -483,7 +487,7 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp),
         ) {
-            itemsIndexed(items, key = { _, m -> m.url }) { _, manga -> MangaCard(source, manga) { onOpen(manga) } }
+            itemsIndexed(items, key = { _, m -> m.url }) { _, manga -> MangaCard(source, manga, customCovers[source.id to manga.url]) { onOpen(manga) } }
             if (loading || error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -504,9 +508,11 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
 
 /** Copertina 2:3 con il titolo sotto, su due righe. */
 @Composable
-internal fun MangaCard(source: Source, manga: SManga, onClick: () -> Unit) {
+internal fun MangaCard(source: Source, manga: SManga, customCover: String? = null, onClick: () -> Unit) {
     val context = LocalContext.current
-    val request = remember(manga.thumbnail_url) { coverRequest(context, source, manga.thumbnail_url) }
+    val cover = resolveEffectiveCover(customCover, manga.thumbnail_url)
+    val stamp = localCoverStamp(cover)
+    val request = remember(cover, stamp) { coverRequest(context, source, cover) }
     Column(Modifier.clickable(onClick = onClick)) {
         AsyncImage(
             model = request,
@@ -561,12 +567,15 @@ private fun GlobalSearchRow(source: Source, query: String, onOpenSource: () -> U
         )
         val list = result?.getOrNull().orEmpty()
         if (list.isNotEmpty()) {
+            val context = LocalContext.current
+            val customCovers by remember { (context.applicationContext as SumikaApplication).library.customCovers() }
+                .collectAsStateWithLifecycle(emptyMap())
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
             ) {
                 items(list.take(12), key = { it.url }) { manga ->
-                    Box(Modifier.width(108.dp)) { MangaCard(source, manga) { onOpen(manga) } }
+                    Box(Modifier.width(108.dp)) { MangaCard(source, manga, customCovers[source.id to manga.url]) { onOpen(manga) } }
                 }
             }
         }

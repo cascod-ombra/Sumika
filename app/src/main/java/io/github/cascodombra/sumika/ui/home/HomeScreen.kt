@@ -53,6 +53,8 @@ import io.github.cascodombra.sumika.designsystem.components.SumikaLogo
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.image.coverRequest
+import io.github.cascodombra.sumika.image.effectiveCover
+import io.github.cascodombra.sumika.image.resolveEffectiveCover
 import io.github.cascodombra.sumika.ui.common.ContinueCard
 import io.github.cascodombra.sumika.ui.common.CoverCard
 import io.github.cascodombra.sumika.ui.common.CoverRow
@@ -83,6 +85,7 @@ fun MangaHome(
     val history by remember { library.history(30) }.collectAsStateWithLifecycle(null)
     val updates by remember { library.updates(20) }.collectAsStateWithLifecycle(emptyList())
     val rows by remember { library.library() }.collectAsStateWithLifecycle(emptyList())
+    val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
     val extensions by app.extensions.extensions.collectAsStateWithLifecycle()
     val favorites = remember(extensions) { AppPrefs.favoriteSources(context, false).mapNotNull { library.source(it) as? CatalogueSource } }
     val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("MANGA")
@@ -105,7 +108,7 @@ fun MangaHome(
                 Column {
                     SectionHeader(stringResource(R.string.home_continue))
                     ContinueCard(
-                        cover = coverRequest(context, source, cont.manga.thumbnailUrl),
+                        cover = coverRequest(context, source, effectiveCover(cont.manga)),
                         color = color,
                         title = cont.manga.title,
                         line1 = continueLine(cont),
@@ -121,7 +124,7 @@ fun MangaHome(
                     CoverRow(list, key = { it.manga.id }) { h ->
                         CoverCard(
                             title = h.manga.title,
-                            cover = coverRequest(context, library.source(h.manga.source), h.manga.thumbnailUrl),
+                            cover = coverRequest(context, library.source(h.manga.source), effectiveCover(h.manga)),
                             subtitle = TimeFormat.duration(res, h.manga.readMillis) + " · " + TimeFormat.ago(res, h.manga.lastReadAt),
                         ) { onOpenManga(h.manga.id) }
                     }
@@ -135,7 +138,7 @@ fun MangaHome(
                     CoverRow(updates, key = { it.chapter.id }) { u ->
                         CoverCard(
                             title = u.mangaTitle,
-                            cover = coverRequest(context, library.source(u.mangaSource), u.mangaCover),
+                            cover = coverRequest(context, library.source(u.mangaSource), effectiveCover(u)),
                             subtitle = u.chapter.name,
                             badge = if (u.chapter.dateUpload > 0) TimeFormat.ago(res, u.chapter.dateUpload) else null,
                             badgeAccent = true,
@@ -155,7 +158,7 @@ fun MangaHome(
                     load = { PopularSort.loadManga(src, it) },
                     key = { it.url },
                     onSeeAll = { onBrowseSource(src.id) },
-                ) { m -> CoverCard(title = m.title, cover = coverRequest(context, src, m.thumbnail_url)) { onOpenCatalogManga(src, m) } }
+                ) { m -> CoverCard(title = m.title, cover = coverRequest(context, src, resolveEffectiveCover(customCovers[src.id to m.url], m.thumbnail_url))) { onOpenCatalogManga(src, m) } }
             }
         }
         if (becauseOf != null && because.isNotEmpty()) {
@@ -182,7 +185,7 @@ fun MangaHome(
                     CoverRow(left, key = { it.manga.id }) { r ->
                         CoverCard(
                             title = r.manga.title,
-                            cover = coverRequest(context, library.source(r.manga.source), r.manga.thumbnailUrl),
+                            cover = coverRequest(context, library.source(r.manga.source), effectiveCover(r.manga)),
                             subtitle = res.getString(R.string.home_unfinished_sub, r.unread, TimeFormat.ago(res, r.manga.lastReadAt)),
                         ) { onOpenManga(r.manga.id) }
                     }
@@ -194,7 +197,7 @@ fun MangaHome(
                 Column {
                     SectionHeader(stringResource(R.string.home_from_library))
                     CoverRow(pick, key = { it.manga.id }) { r ->
-                        CoverCard(title = r.manga.title, cover = coverRequest(context, library.source(r.manga.source), r.manga.thumbnailUrl)) { onOpenManga(r.manga.id) }
+                        CoverCard(title = r.manga.title, cover = coverRequest(context, library.source(r.manga.source), effectiveCover(r.manga))) { onOpenManga(r.manga.id) }
                     }
                 }
             }

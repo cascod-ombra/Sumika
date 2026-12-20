@@ -52,6 +52,7 @@ data class ActivityRow(
     val genres: String?,
     @ColumnInfo(name = "thumbnail_url") val thumbnailUrl: String?,
     val source: Long?,
+    @ColumnInfo(name = "custom_cover") val customCover: String? = null,
 )
 
 @Dao
@@ -72,14 +73,14 @@ interface ActivityDao {
     }
 
     @Query(
-        "SELECT a.kind, a.item_id, a.series_id, a.day, a.hour, a.millis, m.title, m.genres, m.thumbnail_url, m.source " +
+        "SELECT a.kind, a.item_id, a.series_id, a.day, a.hour, a.millis, m.title, m.genres, m.thumbnail_url, m.custom_cover, m.source " +
             "FROM activity a LEFT JOIN manga m ON m.id = a.series_id " +
             "WHERE a.kind = 0 AND a.day BETWEEN :from AND :to",
     )
     suspend fun manga(from: Int, to: Int): List<ActivityRow>
 
     @Query(
-        "SELECT a.kind, a.item_id, a.series_id, a.day, a.hour, a.millis, s.title, s.genres, s.thumbnail_url, s.source " +
+        "SELECT a.kind, a.item_id, a.series_id, a.day, a.hour, a.millis, s.title, s.genres, s.thumbnail_url, s.custom_cover, s.source " +
             "FROM activity a LEFT JOIN anime s ON s.id = a.series_id " +
             "WHERE a.kind = 1 AND a.day BETWEEN :from AND :to",
     )
