@@ -11,6 +11,7 @@ import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.extension.ExtensionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
 /** Modalità di lettura. */
@@ -54,7 +55,16 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     fun scanlatorPriority(mangaId: Long): Flow<List<ScanlatorPriority>> = scanlatorDao.observe(mangaId)
     suspend fun scanlatorPriorityOnce(mangaId: Long): List<ScanlatorPriority> = scanlatorDao.list(mangaId)
     suspend fun setScanlatorPriority(mangaId: Long, scanlators: List<String>) =
-        scanlatorDao.replace(mangaId, scanlators.distinct().mapIndexed { i, name -> ScanlatorPriority(mangaId, name, i) })
+        scanlatorDao.replace(mangaId, scanlators.map(::normalizeScanlator).distinct().mapIndexed { i, name -> ScanlatorPriority(mangaId, name, i) })
+
+    /** Chapters of a series with duplicate chapter numbers filtered out when "Skip duplicates" is enabled. */
+    fun visibleChapters(mangaId: Long): Flow<List<ChapterEntity>> = combine(
+        chapterDao.observe(mangaId),
+        scanlatorDao.observe(mangaId),
+        AppPrefs.skipDuplicatesFlow(context, mangaId),
+    ) { chapters, priorities, skip ->
+        dedupeChapters(chapters, priorityRankMap(priorities), skip)
+    }
 
     /** Removes a series from the history: its read time and last-read dates go back to zero. */
     suspend fun clearHistory(mangaId: Long) {
@@ -235,11 +245,10 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     /** Capitolo seguente e precedente nell'ordine di lettura (il contrario dell'elenco della sorgente). */
     suspend fun neighbours(chapter: ChapterEntity): Pair<ChapterEntity?, ChapterEntity?> {
         val list = chapterDao.list(chapter.mangaId)
-        val i = list.indexOfFirst { it.id == chapter.id }
-        if (i < 0) return null to null
-        val next = list.getOrNull(i - 1)
-        val previous = list.getOrNull(i + 1)
-        return next to previous
+        val skip = AppPrefs.skipDuplicates(context, chapter.mangaId)
+        if (!skip) return chapterNeighbours(list, chapter.id, emptyMap(), false)
+        val ranks = priorityRankMap(scanlatorDao.list(chapter.mangaId))
+        return chapterNeighbours(list, chapter.id, ranks, true)
     }
 
     /**

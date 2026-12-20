@@ -1,8 +1,13 @@
 package io.github.cascodombra.sumika
 
 import android.content.Context
+import android.content.SharedPreferences
 import io.github.cascodombra.sumika.designsystem.components.LogoColor
 import io.github.cascodombra.sumika.designsystem.theme.ThemeChoice
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** Preferenze semplici dell'app (in seguito passeranno a un archivio dedicato). */
 object AppPrefs {
@@ -115,6 +120,23 @@ object AppPrefs {
     /** Incognito: reading saves no history, progress or read time. */
     fun incognito(context: Context): Boolean = prefs(context).getBoolean("incognito", false)
     fun setIncognito(context: Context, on: Boolean) = prefs(context).edit().putBoolean("incognito", on).apply()
+
+    /** Per-series toggle: skip duplicate chapter numbers using scanlator priority. */
+    private const val PREFIX_SKIP_DUPLICATES = "skip_duplicates_"
+    fun skipDuplicates(context: Context, mangaId: Long): Boolean =
+        prefs(context).getBoolean(PREFIX_SKIP_DUPLICATES + mangaId, false)
+    fun setSkipDuplicates(context: Context, mangaId: Long, on: Boolean) =
+        prefs(context).edit().putBoolean(PREFIX_SKIP_DUPLICATES + mangaId, on).apply()
+    fun skipDuplicatesFlow(context: Context, mangaId: Long): Flow<Boolean> = callbackFlow {
+        val p = prefs(context)
+        val key = PREFIX_SKIP_DUPLICATES + mangaId
+        trySend(p.getBoolean(key, false))
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, changed ->
+            if (changed == key || changed == null) trySend(sp.getBoolean(key, false))
+        }
+        p.registerOnSharedPreferenceChangeListener(listener)
+        awaitClose { p.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.distinctUntilChanged()
 }
 
 /** The two halves of the app. */
