@@ -100,9 +100,11 @@ object AppPrefs {
     fun animeLibrarySortAsc(context: Context): Boolean = prefs(context).getBoolean("anime_library_sort_asc", false)
     fun setAnimeLibrarySortAsc(context: Context, on: Boolean) = prefs(context).edit().putBoolean("anime_library_sort_asc", on).apply()
 
-    /** Downloads: only on Wi-Fi, and delete a chapter once read. */
+    /** Downloads: only on Wi-Fi, parallel chapters (1..5), and delete a chapter once read. */
     fun downloadWifiOnly(context: Context): Boolean = prefs(context).getBoolean("download_wifi_only", true)
     fun setDownloadWifiOnly(context: Context, on: Boolean) = prefs(context).edit().putBoolean("download_wifi_only", on).apply()
+    fun downloadParallel(context: Context): Int = prefs(context).getInt("download_parallel", 2).coerceIn(1, 5)
+    fun setDownloadParallel(context: Context, count: Int) = prefs(context).edit().putInt("download_parallel", count.coerceIn(1, 5)).apply()
     fun deleteAfterRead(context: Context): Boolean = prefs(context).getBoolean("delete_after_read", false)
     fun setDeleteAfterRead(context: Context, on: Boolean) = prefs(context).edit().putBoolean("delete_after_read", on).apply()
 

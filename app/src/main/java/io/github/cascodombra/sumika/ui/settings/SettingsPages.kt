@@ -135,6 +135,7 @@ fun LibrarySettingsPage() {
 fun DownloadSettingsPage() {
     val context = LocalContext.current
     var wifi by remember { mutableStateOf(AppPrefs.downloadWifiOnly(context)) }
+    var parallel by remember { mutableIntStateOf(AppPrefs.downloadParallel(context)) }
     var delete by remember { mutableStateOf(AppPrefs.deleteAfterRead(context)) }
     var animeQuality by remember { mutableStateOf(PlayerSettings.downloadQuality(context)) }
     var animeWifi by remember { mutableStateOf(PlayerSettings.downloadWifiOnly(context)) }
@@ -145,6 +146,13 @@ fun DownloadSettingsPage() {
     ToggleRow(stringResource(R.string.settings_download_wifi), stringResource(R.string.settings_download_wifi_hint), wifi) {
         wifi = it; AppPrefs.setDownloadWifiOnly(context, it)
     }
+    ChoiceRow(
+        title = stringResource(R.string.settings_download_parallel),
+        hint = stringResource(R.string.settings_download_parallel_hint),
+        options = listOf(1, 2, 3, 4, 5),
+        selected = parallel,
+        label = { it.toString() },
+    ) { parallel = it; AppPrefs.setDownloadParallel(context, it) }
     ToggleRow(stringResource(R.string.settings_delete_after_read), stringResource(R.string.settings_delete_after_read_hint), delete) {
         delete = it; AppPrefs.setDeleteAfterRead(context, it)
     }
