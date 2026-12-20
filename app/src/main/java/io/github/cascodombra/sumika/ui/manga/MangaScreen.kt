@@ -7,6 +7,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.rounded.Download
 import io.github.cascodombra.sumika.ui.common.DownloadState
@@ -136,7 +139,12 @@ import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.designsystem.theme.onColorFor
 import io.github.cascodombra.sumika.designsystem.theme.tuneCoverColor
 import io.github.cascodombra.sumika.image.coverRequest
-import io.github.cascodombra.sumika.image.sourceHeaders
+import io.github.cascodombra.sumika.image.coverRequestBuilder
+import io.github.cascodombra.sumika.image.effectiveCover
+import io.github.cascodombra.sumika.image.localCoverStamp
+import io.github.cascodombra.sumika.ui.common.ClearHistoryDialog
+import io.github.cascodombra.sumika.ui.common.SeriesNoteCard
+import io.github.cascodombra.sumika.ui.common.SeriesNoteDialog
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -202,10 +210,13 @@ fun MangaScreen(
     }
 
     // Colore della copertina: calcolato una volta e salvato.
-    LaunchedEffect(m.thumbnailUrl, m.coverColorDone) {
-        if (m.coverColorDone || m.thumbnailUrl.isNullOrBlank()) return@LaunchedEffect
+    var coverVersion by remember(mangaId) { mutableIntStateOf(0) }
+    val effective = remember(m.customCover, m.thumbnailUrl, coverVersion) { effectiveCover(m) }
+    val coverStamp = remember(effective, coverVersion) { localCoverStamp(effective) }
+    LaunchedEffect(effective, coverStamp, m.coverColorDone) {
+        if (m.coverColorDone || effective.isNullOrBlank()) return@LaunchedEffect
         val color = runCatching {
-            val request = ImageRequest.Builder(context).data(m.thumbnailUrl).httpHeaders(sourceHeaders(source))
+            val request = coverRequestBuilder(context, source, effective)
                 .size(160).allowHardware(false).build()
             val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return@runCatching null
             withContext(Dispatchers.Default) {
@@ -248,7 +259,27 @@ fun MangaScreen(
     val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
     var pickCategories by remember { mutableStateOf(false) }
     var editScanlators by remember { mutableStateOf(false) }
+    var editNote by remember { mutableStateOf(false) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
     var migrating by remember { mutableStateOf(false) }
+    val res = context.resources
+    val pickCover = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                library.updateCustomCover(m.id, uri)
+                    .onSuccess { coverVersion++ }
+                    .onFailure { e ->
+                        android.widget.Toast.makeText(
+                            context,
+                            res.getString(R.string.series_cover_error, e.message ?: e.javaClass.simpleName),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+            }
+        }
+    }
     fun download(list: List<ChapterEntity>) = downloads.enqueue(
         list.map { DownloadItem(it.id, m.id, m.title, it.name, sourceId = m.source) },
     )
@@ -264,7 +295,6 @@ fun MangaScreen(
         }
     }
     androidx.activity.compose.BackHandler(selecting) { endSelection() }
-    val res = context.resources
 
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
@@ -274,22 +304,33 @@ fun MangaScreen(
         item {
             Header(
                 m, source, source?.name ?: stringResource(R.string.manga_missing_source_short),
+                effective, coverStamp,
                 onBack, onRefresh = { refreshTick++ }, refreshing = refreshing, onGlobalSearch = { onGlobalSearch(m.title) },
             ) {
                 SeriesMenu(
                     canMigrate = !isLocal,
+                    hasCustomCover = !m.customCover.isNullOrBlank(),
                     webUrl = remember(m.url, source) {
                         (source as? eu.kanade.tachiyomi.source.online.HttpSource)?.let { s ->
                             runCatching { s.getMangaUrl(eu.kanade.tachiyomi.source.model.SManga.create().apply { url = m.url; title = m.title }) }.getOrNull()
                         }
                     },
                     title = m.title,
+                    onEditNote = { editNote = true },
+                    onChangeCover = {
+                        pickCover.launch(
+                            androidx.activity.result.PickVisualMediaRequest(
+                                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                            ),
+                        )
+                    },
+                    onResetCover = { scope.launch { library.resetCustomCover(m.id); coverVersion++ } },
                     onMigrate = { migrating = true },
                     onCategories = if (m.favorite && categories.isNotEmpty()) ({ pickCategories = true }) else null,
                     onScanlatorPriority = { editScanlators = true },
                     onAllRead = { scope.launch { library.setRead(visibleChapters.map { it.id }, true) } },
                     onAllUnread = { scope.launch { library.setRead(visibleChapters.map { it.id }, false) } },
-                    onClearHistory = { scope.launch { library.clearHistory(m.id) } },
+                    onClearHistory = { confirmClearHistory = true },
                 )
             }
         }
@@ -310,6 +351,7 @@ fun MangaScreen(
             )
         }
         if (!m.description.isNullOrBlank()) item { Description(m.description) }
+        if (!m.note.isNullOrBlank()) item { SeriesNoteCard(m.note, accent, onClick = { editNote = true }) }
         if (m.genreList.isNotEmpty()) item { Genres(m.genreList) { onTag(m.source, it) } }
         item {
             ChaptersHeader(
@@ -420,6 +462,31 @@ fun MangaScreen(
     )
     }
     if (pickCategories) CategoryDialog(m.id) { pickCategories = false }
+    if (editNote) {
+        SeriesNoteDialog(
+            initialNote = m.note,
+            onDismiss = { editNote = false },
+            onSave = { note ->
+                editNote = false
+                scope.launch { library.setNote(m.id, note) }
+            },
+            onDelete = {
+                editNote = false
+                scope.launch { library.setNote(m.id, null) }
+            },
+        )
+    }
+    if (confirmClearHistory) {
+        ClearHistoryDialog(
+            seriesTitle = m.title,
+            isAnime = false,
+            onDismiss = { confirmClearHistory = false },
+            onConfirm = { markUnread ->
+                confirmClearHistory = false
+                scope.launch { library.clearHistory(m.id, markUnread) }
+            },
+        )
+    }
     if (editScanlators) {
         ScanlatorPriorityDialog(
             mangaId = m.id,
@@ -441,6 +508,7 @@ fun MangaScreen(
             loaded.flatMap { it.sources }.filterIsInstance<eu.kanade.tachiyomi.source.CatalogueSource>()
                 .filter { it.id != m.source && it.lang in langs }.sortedBy { it.name.lowercase() }
         }
+        val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
         io.github.cascodombra.sumika.ui.common.MigrateScreen(
             title = m.title,
             fromSource = source?.name ?: stringResource(R.string.manga_missing_source_short),
@@ -450,7 +518,7 @@ fun MangaScreen(
             search = { s, q -> kotlinx.coroutines.withContext(Dispatchers.IO) { s.getSearchManga(1, q, s.safeFilters()).mangas } },
             resultKey = { it.url },
             resultTitle = { it.title },
-            card = { s, t, click -> io.github.cascodombra.sumika.ui.explore.MangaCard(s, t, click) },
+            card = { s, t, click -> io.github.cascodombra.sumika.ui.explore.MangaCard(s, t, customCovers[s.id to t.url], click) },
             withCategories = true,
             migrate = { s, t, o -> library.migrate(m.id, s, t, o) },
             onDone = { newId -> migrating = false; onOpenManga(newId) },
@@ -463,8 +531,12 @@ fun MangaScreen(
 @Composable
 private fun SeriesMenu(
     canMigrate: Boolean,
+    hasCustomCover: Boolean,
     webUrl: String?,
     title: String,
+    onEditNote: () -> Unit,
+    onChangeCover: () -> Unit,
+    onResetCover: () -> Unit,
     onMigrate: () -> Unit,
     onCategories: (() -> Unit)?,
     onScanlatorPriority: () -> Unit,
@@ -484,6 +556,9 @@ private fun SeriesMenu(
                     leadingIcon = { Icon(icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { open = false; action() },
                 )
+            item(R.string.series_note_edit, Icons.Outlined.EditNote, onEditNote)
+            item(R.string.series_cover_change, Icons.Outlined.Image, onChangeCover)
+            if (hasCustomCover) item(R.string.series_cover_reset, Icons.Outlined.HideImage, onResetCover)
             if (canMigrate) item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)
             onCategories?.let { item(R.string.library_categories, Icons.Outlined.Category, it) }
             item(R.string.scanlator_priority_title, Icons.Outlined.Groups, onScanlatorPriority)
@@ -721,6 +796,8 @@ private fun Header(
     manga: MangaEntity,
     source: eu.kanade.tachiyomi.source.Source?,
     sourceName: String,
+    coverUrlOrPath: String?,
+    coverStamp: Long,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     refreshing: Boolean,
@@ -729,7 +806,7 @@ private fun Header(
 ) {
     val context = LocalContext.current
     val res = context.resources
-    val request = remember(manga.thumbnailUrl) { coverRequest(context, source, manga.thumbnailUrl) }
+    val request = remember(coverUrlOrPath, coverStamp) { coverRequest(context, source, coverUrlOrPath) }
     val status = statusLabel(manga.status)
     val lines = buildList {
         add(HeaderLine(statusIcon(manga.status), listOfNotNull(status, sourceName).joinToString(" · ")))

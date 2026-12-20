@@ -100,6 +100,7 @@ data class EpisodeUpdateRow(
     @ColumnInfo(name = "anime_title") val animeTitle: String,
     @ColumnInfo(name = "anime_cover") val animeCover: String?,
     @ColumnInfo(name = "anime_source") val animeSource: Long,
+    @ColumnInfo(name = "anime_custom_cover") val animeCustomCover: String? = null,
 )
 
 @Dao
@@ -138,6 +139,12 @@ interface AnimeDao {
 
     @Query("UPDATE anime SET custom_cover = :path WHERE id = :id")
     suspend fun setCustomCover(id: Long, path: String?)
+
+    @Query("UPDATE anime SET cover_color_done = 0 WHERE id = :id")
+    suspend fun clearCoverColorDone(id: Long)
+
+    @Query("SELECT source, url, custom_cover FROM anime WHERE custom_cover IS NOT NULL AND custom_cover != ''")
+    fun customCovers(): Flow<List<CustomCoverRow>>
 
     @Query("UPDATE anime SET watch_millis = watch_millis + :ms, last_watched_at = :now WHERE id = :id")
     suspend fun addWatchTime(id: Long, ms: Long, now: Long)
@@ -216,7 +223,7 @@ interface EpisodeDao {
     suspend fun clearHistoryAndUnseen(animeId: Long)
 
     @Query(
-        """SELECT e.*, a.title AS anime_title, a.thumbnail_url AS anime_cover, a.source AS anime_source
+        """SELECT e.*, a.title AS anime_title, a.thumbnail_url AS anime_cover, a.custom_cover AS anime_custom_cover, a.source AS anime_source
         FROM episode e JOIN anime a ON a.id = e.anime_id
         WHERE a.favorite = 1 AND e.date_fetch > 0 AND e.date_fetch > a.date_added
         ORDER BY e.date_fetch DESC, e.date_upload DESC LIMIT :limit""",
@@ -224,7 +231,7 @@ interface EpisodeDao {
     fun updates(limit: Int): Flow<List<EpisodeUpdateRow>>
 
     @Query(
-        """SELECT e.*, a.title AS anime_title, a.thumbnail_url AS anime_cover, a.source AS anime_source
+        """SELECT e.*, a.title AS anime_title, a.thumbnail_url AS anime_cover, a.custom_cover AS anime_custom_cover, a.source AS anime_source
         FROM episode e JOIN anime a ON a.id = e.anime_id
         WHERE a.favorite = 1 AND e.date_fetch >= :since AND e.date_fetch > a.date_added
         ORDER BY e.date_upload DESC""",

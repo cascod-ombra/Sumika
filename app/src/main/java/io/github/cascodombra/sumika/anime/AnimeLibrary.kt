@@ -22,8 +22,14 @@ import io.github.cascodombra.sumika.data.Scores
 import io.github.cascodombra.sumika.data.SumikaDatabase
 import io.github.cascodombra.sumika.data.guessNumber
 import io.github.cascodombra.sumika.extension.ExtensionManager
+import io.github.cascodombra.sumika.image.deleteCustomCoverFile
+import io.github.cascodombra.sumika.image.evictCoverCache
+import io.github.cascodombra.sumika.image.localCoverFile
+import io.github.cascodombra.sumika.image.normalizeNote
+import io.github.cascodombra.sumika.image.saveCustomCover
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /** One playable stream: the video and the hoster (server) it came from. */
@@ -58,6 +64,8 @@ class AnimeLibrary(
     suspend fun setCategories(animeId: Long, ids: List<Long>) = categoryDao.setCategories(animeId, ids)
     fun history(limit: Int = 200): Flow<List<AnimeHistoryRow>> = animeDao.history(limit)
     fun updates(limit: Int = 300): Flow<List<EpisodeUpdateRow>> = episodeDao.updates(limit)
+    fun customCovers(): Flow<Map<Pair<Long, String>, String>> =
+        animeDao.customCovers().map { list -> list.associate { (it.source to it.url) to it.customCover } }
     suspend fun favoritesOnce(): List<AnimeEntity> = animeDao.favoritesOnce()
     suspend fun foundSince(since: Long): List<EpisodeUpdateRow> = episodeDao.foundSince(since)
     suspend fun animeOnce(id: Long): AnimeEntity? = animeDao.get(id)
@@ -169,8 +177,32 @@ class AnimeLibrary(
 
     suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
-    suspend fun setNote(animeId: Long, note: String?) = animeDao.setNote(animeId, note?.ifBlank { null })
+    suspend fun setNote(animeId: Long, note: String?) = animeDao.setNote(animeId, normalizeNote(note))
     suspend fun setCustomCover(animeId: Long, path: String?) = animeDao.setCustomCover(animeId, path)
+
+    /** Copies the picked image into app storage, updates the DB, and triggers accent color recomputation. */
+    suspend fun updateCustomCover(animeId: Long, uri: android.net.Uri): Result<String> = runCatching {
+        val path = saveCustomCover(context, uri, isAnime = true, id = animeId)
+        db.withTransaction {
+            animeDao.setCustomCover(animeId, path)
+            animeDao.clearCoverColorDone(animeId)
+        }
+        path
+    }.onFailure { android.util.Log.w("Sumika", "Failed to update custom cover for anime $animeId", it) }
+
+    /** Deletes any custom cover file for [animeId], clears the DB path, and triggers accent color recomputation. */
+    suspend fun resetCustomCover(animeId: Long) = withContext(Dispatchers.IO) {
+        val stored = animeDao.get(animeId)?.customCover
+        if (!stored.isNullOrBlank()) {
+            val file = localCoverFile(stored)
+            evictCoverCache(context, file.absolutePath, file.lastModified())
+        }
+        deleteCustomCoverFile(context.filesDir, isAnime = true, id = animeId, storedPath = stored)
+        db.withTransaction {
+            animeDao.setCustomCover(animeId, null)
+            animeDao.clearCoverColorDone(animeId)
+        }
+    }
     // In chunks: Android 8-11 allow at most 999 values in one query.
     suspend fun setSeen(ids: List<Long>, seen: Boolean) {
         if (AppPrefs.incognito(context)) return

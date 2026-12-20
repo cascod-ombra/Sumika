@@ -121,8 +121,9 @@ fun AnalyticsRows() {
     stats?.let { s ->
         val anime = s.kind == ActivityEntity.KIND_ANIME
         StatsScreen(s, cover = { t ->
-            if (anime) io.github.cascodombra.sumika.image.animeCoverRequest(context, app.animeEngine().library.source(t.source ?: 0), t.thumbnailUrl)
-            else io.github.cascodombra.sumika.image.coverRequest(context, app.library.source(t.source ?: 0), t.thumbnailUrl)
+            val cover = io.github.cascodombra.sumika.image.effectiveCover(t)
+            if (anime) io.github.cascodombra.sumika.image.animeCoverRequest(context, app.animeEngine().library.source(t.source ?: 0), cover)
+            else io.github.cascodombra.sumika.image.coverRequest(context, app.library.source(t.source ?: 0), cover)
         }) { stats = null }
     }
 }

@@ -110,6 +110,9 @@ import io.github.cascodombra.sumika.AppPrefs
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.DeleteOutline
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
@@ -130,7 +133,12 @@ import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.designsystem.theme.onColorFor
 import io.github.cascodombra.sumika.designsystem.theme.tuneCoverColor
 import io.github.cascodombra.sumika.image.animeCoverRequest
-import io.github.cascodombra.sumika.image.animeSourceHeaders
+import io.github.cascodombra.sumika.image.animeCoverRequestBuilder
+import io.github.cascodombra.sumika.image.effectiveCover
+import io.github.cascodombra.sumika.image.localCoverStamp
+import io.github.cascodombra.sumika.image.resolveEffectiveCover
+import io.github.cascodombra.sumika.ui.common.SeriesNoteCard
+import io.github.cascodombra.sumika.ui.common.SeriesNoteDialog
 import io.github.cascodombra.sumika.ui.common.ContinueCard
 import io.github.cascodombra.sumika.ui.common.CoverCard
 import io.github.cascodombra.sumika.ui.common.CoverRow
@@ -182,6 +190,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
     val history by remember { library.history(30) }.collectAsStateWithLifecycle(null)
     val updates by remember { library.updates(20) }.collectAsStateWithLifecycle(emptyList())
     val rows by remember { library.library() }.collectAsStateWithLifecycle(emptyList())
+    val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
     val extensions by engine.extensions.extensions.collectAsStateWithLifecycle()
     val favorites = remember(extensions) { AppPrefs.favoriteSources(context, true).mapNotNull { library.source(it) as? AnimeCatalogueSource } }
     val scope = rememberCoroutineScope()
@@ -204,7 +213,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 Column {
                     SectionHeader(stringResource(R.string.anime_continue_watching))
                     ContinueCard(
-                        cover = animeCoverRequest(context, library.source(cont.anime.source), cont.anime.thumbnailUrl),
+                        cover = animeCoverRequest(context, library.source(cont.anime.source), effectiveCover(cont.anime)),
                         color = color,
                         title = cont.anime.title,
                         line1 = continueLine(cont),
@@ -223,7 +232,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                     CoverRow(list, key = { it.anime.id }) { h ->
                         CoverCard(
                             title = h.anime.title,
-                            cover = animeCoverRequest(context, library.source(h.anime.source), h.anime.thumbnailUrl),
+                            cover = animeCoverRequest(context, library.source(h.anime.source), effectiveCover(h.anime)),
                             subtitle = TimeFormat.duration(res, h.anime.watchMillis) + " · " + TimeFormat.ago(res, h.anime.lastWatchedAt),
                         ) { AnimeNav.openAnime = h.anime.id }
                     }
@@ -237,7 +246,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                     CoverRow(updates, key = { it.episode.id }) { u ->
                         CoverCard(
                             title = u.animeTitle,
-                            cover = animeCoverRequest(context, library.source(u.animeSource), u.animeCover),
+                            cover = animeCoverRequest(context, library.source(u.animeSource), effectiveCover(u)),
                             subtitle = u.episode.name,
                             badge = if (u.episode.dateUpload > 0) TimeFormat.ago(res, u.episode.dateUpload) else null,
                             badgeAccent = true,
@@ -257,7 +266,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                     load = { io.github.cascodombra.sumika.ui.home.PopularSort.loadAnime(src, it) },
                     key = { it.url },
                     onSeeAll = null,
-                ) { a -> CoverCard(title = a.title, cover = animeCoverRequest(context, src, a.thumbnail_url)) { scope.launch { AnimeNav.openAnime = library.open(src, a) } } }
+                ) { a -> CoverCard(title = a.title, cover = animeCoverRequest(context, src, resolveEffectiveCover(customCovers[src.id to a.url], a.thumbnail_url))) { scope.launch { AnimeNav.openAnime = library.open(src, a) } } }
             }
         }
         if (becauseOf != null && because.isNotEmpty()) {
@@ -287,7 +296,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                     CoverRow(left, key = { it.anime.id }) { r ->
                         CoverCard(
                             title = r.anime.title,
-                            cover = animeCoverRequest(context, library.source(r.anime.source), r.anime.thumbnailUrl),
+                            cover = animeCoverRequest(context, library.source(r.anime.source), effectiveCover(r.anime)),
                             subtitle = res.getString(R.string.home_unfinished_sub, r.unseen, TimeFormat.ago(res, r.anime.lastWatchedAt)),
                         ) { AnimeNav.openAnime = r.anime.id }
                     }
@@ -299,7 +308,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 Column {
                     SectionHeader(stringResource(R.string.home_from_library))
                     CoverRow(pick, key = { it.anime.id }) { r ->
-                        CoverCard(title = r.anime.title, cover = animeCoverRequest(context, library.source(r.anime.source), r.anime.thumbnailUrl)) { AnimeNav.openAnime = r.anime.id }
+                        CoverCard(title = r.anime.title, cover = animeCoverRequest(context, library.source(r.anime.source), effectiveCover(r.anime))) { AnimeNav.openAnime = r.anime.id }
                     }
                 }
             }
@@ -486,7 +495,7 @@ fun AnimeLibrary() {
             val source = library.source(row.anime.source)
             CoverCard(
                 title = row.anime.title,
-                cover = animeCoverRequest(context, source, row.anime.thumbnailUrl),
+                cover = animeCoverRequest(context, source, effectiveCover(row.anime)),
                 subtitle = source?.name,
                 badge = when {
                     row.fresh > 0 -> stringResource(R.string.library_badge_new, row.fresh)
@@ -857,7 +866,7 @@ private fun AnimeUpdatesPage() {
         items(list, key = { it.episode.id }) { u ->
             val found = stringResource(R.string.updates_found, TimeFormat.ago(res, u.episode.dateFetch))
             MediaListRow(
-                cover = animeCoverRequest(context, library.source(u.animeSource), u.animeCover),
+                cover = animeCoverRequest(context, library.source(u.animeSource), effectiveCover(u)),
                 title = u.animeTitle,
                 line1 = u.episode.name,
                 line2 = if (u.episode.dateUpload > 0) {
@@ -900,7 +909,7 @@ private fun AnimeHistoryPage() {
         }
         items(list, key = { it.anime.id }) { h ->
             MediaListRow(
-                cover = animeCoverRequest(context, library.source(h.anime.source), h.anime.thumbnailUrl),
+                cover = animeCoverRequest(context, library.source(h.anime.source), effectiveCover(h.anime)),
                 title = h.anime.title,
                 line1 = continueLine(h),
                 line2 = res.getString(R.string.anime_watch_time, TimeFormat.duration(res, h.anime.watchMillis), TimeFormat.ago(res, h.anime.lastWatchedAt)),
@@ -983,7 +992,40 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     val a = anime ?: return
     val source = library.source(a.source)
     var migrating by remember { mutableStateOf(false) }
+    var editNote by remember { mutableStateOf(false) }
+    var coverVersion by remember(animeId) { mutableIntStateOf(0) }
     var confirmClearHistory by remember { mutableStateOf(false) }
+    val pickCover = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                library.updateCustomCover(a.id, uri)
+                    .onSuccess { coverVersion++ }
+                    .onFailure { e ->
+                        android.widget.Toast.makeText(
+                            context,
+                            res.getString(R.string.series_cover_error, e.message ?: e.javaClass.simpleName),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+            }
+        }
+    }
+    if (editNote) {
+        SeriesNoteDialog(
+            initialNote = a.note,
+            onDismiss = { editNote = false },
+            onSave = { note ->
+                editNote = false
+                scope.launch { library.setNote(a.id, note) }
+            },
+            onDelete = {
+                editNote = false
+                scope.launch { library.setNote(a.id, null) }
+            },
+        )
+    }
     if (confirmClearHistory) {
         io.github.cascodombra.sumika.ui.common.ClearHistoryDialog(
             seriesTitle = a.title,
@@ -1007,6 +1049,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             loaded.flatMap { it.animeSources }.filterIsInstance<eu.kanade.tachiyomi.animesource.AnimeCatalogueSource>()
                 .filter { it.id != a.source && it.lang in langs }.sortedBy { it.name.lowercase() }
         }
+        val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
         io.github.cascodombra.sumika.ui.common.MigrateScreen(
             title = a.title,
             fromSource = source?.name ?: stringResource(R.string.manga_missing_source_short),
@@ -1016,7 +1059,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             search = { s, q -> kotlinx.coroutines.withContext(Dispatchers.IO) { s.getSearchAnime(1, q, s.safeFilters()).animes } },
             resultKey = { it.url },
             resultTitle = { it.title },
-            card = { s, t, click -> AnimeCard(s, t, click) },
+            card = { s, t, click -> AnimeCard(s, t, customCovers[s.id to t.url], click) },
             withCategories = false,
             migrate = { s, t, o -> library.migrate(a.id, s, t, o) },
             onDone = { newId -> migrating = false; AnimeNav.openAnime = newId },
@@ -1024,10 +1067,13 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         )
     }
 
-    LaunchedEffect(a.thumbnailUrl, a.coverColorDone) {
-        if (a.coverColorDone || a.thumbnailUrl.isNullOrBlank()) return@LaunchedEffect
+    val effective = remember(a.customCover, a.thumbnailUrl, coverVersion) { effectiveCover(a) }
+    val coverStamp = remember(effective, coverVersion) { localCoverStamp(effective) }
+    val customBackdrop = remember(a.customCover, coverVersion) { resolveEffectiveCover(a.customCover, null) }
+    LaunchedEffect(effective, coverStamp, a.coverColorDone) {
+        if (a.coverColorDone || effective.isNullOrBlank()) return@LaunchedEffect
         val color = runCatching {
-            val request = ImageRequest.Builder(context).data(a.thumbnailUrl).httpHeaders(animeSourceHeaders(source))
+            val request = animeCoverRequestBuilder(context, source, effective)
                 .size(160).allowHardware(false).build()
             val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return@runCatching null
             withContext(Dispatchers.Default) {
@@ -1070,7 +1116,10 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else 24.dp),
     ) {
         item {
-            val cover = a.thumbnailUrl?.let { animeCoverRequest(context, source, it) }
+            val cover = remember(effective, coverStamp) { effective?.let { animeCoverRequest(context, source, it) } }
+            val backdrop = remember(customBackdrop, a.backgroundUrl, a.thumbnailUrl, coverStamp) {
+                animeCoverRequest(context, source, customBackdrop ?: a.backgroundUrl ?: a.thumbnailUrl)
+            }
             val status = io.github.cascodombra.sumika.ui.common.HeaderLine(
                 io.github.cascodombra.sumika.ui.manga.statusIcon(a.status),
                 listOfNotNull(animeStatusLabel(a.status), source?.name ?: stringResource(R.string.manga_missing_source_short)).joinToString(" · "),
@@ -1086,8 +1135,8 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             }
             io.github.cascodombra.sumika.ui.common.DetailHeader(
                 a.title, cover = cover,
-                // Anime sources often have a wide still: it goes behind, the cover in front.
-                backdrop = animeCoverRequest(context, source, a.backgroundUrl ?: a.thumbnailUrl),
+                // Custom cover wins over source backdrop and thumbnail; otherwise wide still goes behind.
+                backdrop = backdrop,
                 lines = lines, onGlobalSearch = { onGlobalSearch(a.title) },
             ) {
                 Row(Modifier.fillMaxWidth().padding(4.dp)) {
@@ -1102,12 +1151,22 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                     }
                     Spacer(Modifier.width(6.dp))
                     AnimeMenu(
+                        hasCustomCover = !a.customCover.isNullOrBlank(),
                         webUrl = remember(a.url, source) {
                             (source as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.let { s ->
                                 runCatching { s.getAnimeUrl(eu.kanade.tachiyomi.animesource.model.SAnime.create().apply { url = a.url; title = a.title }) }.getOrNull()
                             }
                         },
                         title = a.title,
+                        onEditNote = { editNote = true },
+                        onChangeCover = {
+                            pickCover.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
+                            )
+                        },
+                        onResetCover = { scope.launch { library.resetCustomCover(a.id); coverVersion++ } },
                         onMigrate = { migrating = true },
                         onAllSeen = { scope.launch { library.setSeen(episodes.map { it.id }, true) } },
                         onAllUnseen = { scope.launch { library.setSeen(episodes.map { it.id }, false) } },
@@ -1169,6 +1228,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
+        if (!a.note.isNullOrBlank()) item { SeriesNoteCard(a.note, accent, onClick = { editNote = true }) }
         if (a.genreList.isNotEmpty()) item {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1380,8 +1440,12 @@ private fun CircleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 /** The ⋮ menu of an anime page. */
 @Composable
 private fun AnimeMenu(
+    hasCustomCover: Boolean,
     webUrl: String?,
     title: String,
+    onEditNote: () -> Unit,
+    onChangeCover: () -> Unit,
+    onResetCover: () -> Unit,
     onMigrate: () -> Unit,
     onAllSeen: () -> Unit,
     onAllUnseen: () -> Unit,
@@ -1399,6 +1463,9 @@ private fun AnimeMenu(
                     leadingIcon = { Icon(icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { open = false; action() },
                 )
+            item(R.string.series_note_edit, Icons.Outlined.EditNote, onEditNote)
+            item(R.string.series_cover_change, Icons.Outlined.Image, onChangeCover)
+            if (hasCustomCover) item(R.string.series_cover_reset, Icons.Outlined.HideImage, onResetCover)
             item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)
             item(R.string.series_mark_all_seen, Icons.Outlined.DoneAll, onAllSeen)
             item(R.string.series_mark_all_unseen, Icons.Outlined.RemoveDone, onAllUnseen)
