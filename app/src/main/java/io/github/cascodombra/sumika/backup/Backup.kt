@@ -202,7 +202,7 @@ object Backups {
             )
         }
         val settings = if (!withSettings) emptyMap() else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
-            .filterKeys { !isPrivateSetting(it) && !it.startsWith("sync_") }
+            .filterKeys { !isPrivateSetting(it) && !it.startsWith("sync_") && !it.startsWith("auto_backup_") }
             .mapNotNull { (k, v) -> settingToJson(v)?.let { k to it } }.toMap()
         val filterPresets = FilterPresets.exportAll(context)
         return SumikaBackup(
@@ -375,7 +375,7 @@ object Backups {
         }
         if (b.settings.isNotEmpty()) {
             val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            for ((k, v) in b.settings) if (!isPrivateSetting(k) && !k.startsWith("sync_")) putSetting(e, k, v)
+            for ((k, v) in b.settings) if (!isPrivateSetting(k) && !k.startsWith("sync_") && !k.startsWith("auto_backup_")) putSetting(e, k, v)
             e.apply()
         }
         if (b.filterPresets.isNotEmpty()) {

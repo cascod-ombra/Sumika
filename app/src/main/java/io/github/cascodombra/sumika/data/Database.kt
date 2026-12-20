@@ -229,6 +229,9 @@ interface ChapterDao {
     @Query("UPDATE chapter SET last_read_at = 0, read_millis = 0 WHERE manga_id = :mangaId")
     suspend fun clearHistory(mangaId: Long)
 
+    @Query("UPDATE chapter SET last_read_at = 0, read_millis = 0, read = 0, last_page = 0 WHERE manga_id = :mangaId")
+    suspend fun clearHistoryAndUnread(mangaId: Long)
+
     /**
      * Sostituisce l'elenco dei capitoli conservando lo stato di lettura. Un capitolo sparito dalla
      * sorgente ma con lo stesso numero di uno nuovo (ricaricato dal gruppo) passa lo stato al nuovo.
