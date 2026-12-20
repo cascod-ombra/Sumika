@@ -1,9 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
+
+// Release signing: the key never lives in the repository. Set these in local.properties (git-ignored)
+// or as environment variables (CI): SUMIKA_STORE_FILE, SUMIKA_STORE_PASSWORD, SUMIKA_KEY_ALIAS, SUMIKA_KEY_PASSWORD.
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+fun secret(name: String): String? = localProps.getProperty(name) ?: System.getenv(name)
 
 android {
     namespace = "io.github.cascodombra.sumika"
@@ -20,6 +29,18 @@ android {
         versionName = "0.01(alpha)"
     }
 
+    val storeFile = secret("SUMIKA_STORE_FILE")
+    if (storeFile != null) {
+        signingConfigs {
+            create("release") {
+                this.storeFile = file(storeFile)
+                storePassword = secret("SUMIKA_STORE_PASSWORD")
+                keyAlias = secret("SUMIKA_KEY_ALIAS")
+                keyPassword = secret("SUMIKA_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -28,6 +49,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Without a key the release APK stays unsigned (it cannot be installed until it is signed).
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
