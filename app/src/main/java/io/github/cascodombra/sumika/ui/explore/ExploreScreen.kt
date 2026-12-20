@@ -55,7 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.SManga
 import io.github.cascodombra.sumika.R
@@ -66,16 +68,18 @@ import io.github.cascodombra.sumika.designsystem.components.NavigationRow
 import io.github.cascodombra.sumika.designsystem.components.PageHeader
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
+import io.github.cascodombra.sumika.designsystem.components.SearchField
 import io.github.cascodombra.sumika.designsystem.components.SectionTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.extension.Extension
 import io.github.cascodombra.sumika.image.coverRequest
 import io.github.cascodombra.sumika.image.prefetchCovers
-import io.github.cascodombra.sumika.ui.SearchPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.width
 
 /** Esplora: le sorgenti delle estensioni caricate; toccandone una si sfoglia il suo catalogo. */
 @Composable
@@ -83,6 +87,9 @@ fun ExploreScreen(onOpenExtensions: () -> Unit, onOpenManga: (Source, SManga) ->
     val manager = (LocalContext.current.applicationContext as SumikaApplication).extensions
     val extensions by manager.extensions.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openQuery by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var globalQuery by rememberSaveable { mutableStateOf("") }
     val device = LocalConfiguration.current.locales[0].language
     val sources = remember(extensions, device) {
         // Un'estensione multilingua (es. MangaDex) crea una sorgente per lingua: di quelle si mostrano
@@ -96,13 +103,34 @@ fun ExploreScreen(onOpenExtensions: () -> Unit, onOpenManga: (Source, SManga) ->
     val open = openId?.let { id -> sources.firstOrNull { it.id == id } }
     if (open != null) {
         BackHandler { openId = null }
-        SourceBrowser(open, onBack = { openId = null }, onOpen = { onOpenManga(open, it) })
+        SourceBrowser(open, openQuery, onBack = { openId = null }, onOpen = { onOpenManga(open, it) })
         return
     }
+    if (globalQuery.isNotBlank()) BackHandler { globalQuery = ""; query = "" }
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { ScreenHeader(stringResource(R.string.tab_explore)) }
-        item { SearchPill(stringResource(R.string.explore_search_hint)) }
+        item {
+            SearchField(
+                value = query,
+                onValueChange = { query = it },
+                hint = stringResource(R.string.explore_search_hint),
+                onSearch = { globalQuery = query.trim() },
+                onClear = { globalQuery = "" },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+        if (globalQuery.isNotBlank() && sources.isNotEmpty()) {
+            items(sources, key = { "g${it.id}:$globalQuery" }) { source ->
+                GlobalSearchRow(
+                    source = source,
+                    query = globalQuery,
+                    onOpenSource = { openQuery = globalQuery; openId = source.id },
+                    onOpen = { onOpenManga(source, it) },
+                )
+            }
+            return@LazyColumn
+        }
         item { SectionTitle(stringResource(R.string.explore_sources)) }
         if (sources.isEmpty()) {
             item {
@@ -122,7 +150,7 @@ fun ExploreScreen(onOpenExtensions: () -> Unit, onOpenManga: (Source, SManga) ->
             }
         } else {
             items(sources, key = { it.id }) { source ->
-                NavigationRow(Icons.Outlined.Public, source.name, languageName(source.lang())) { openId = source.id }
+                NavigationRow(Icons.Outlined.Public, source.name, languageName(source.lang())) { openQuery = ""; openId = source.id }
             }
         }
     }
@@ -137,23 +165,81 @@ private fun languageName(code: String): String = when (code) {
     else -> java.util.Locale.forLanguageTag(code).let { it.getDisplayLanguage(it).replaceFirstChar(Char::uppercase) }
 }
 
-private enum class Listing(val label: Int) { POPULAR(R.string.source_popular), LATEST(R.string.source_latest) }
+private enum class Listing(val label: Int) {
+    POPULAR(R.string.source_popular),
+    LATEST(R.string.source_latest),
+    SEARCH(R.string.source_results),
+}
 
-/** Catalogo di una sorgente: Popolari o Recenti, a griglia, con le pagine successive caricate scorrendo. */
+/**
+ * Catalogue of one source: Popular, Latest, or search results (query + the source's own filters,
+ * such as tags and sort), as a grid that loads the next pages while scrolling.
+ */
 @Composable
-private fun SourceBrowser(source: Source, onBack: () -> Unit, onOpen: (SManga) -> Unit) {
-    var listing by rememberSaveable(source.id) { mutableStateOf(Listing.POPULAR) }
+private fun SourceBrowser(source: Source, initialQuery: String, onBack: () -> Unit, onOpen: (SManga) -> Unit) {
+    val catalogue = source as? CatalogueSource
+    var listing by rememberSaveable(source.id) { mutableStateOf(if (initialQuery.isNotBlank()) Listing.SEARCH else Listing.POPULAR) }
+    var query by rememberSaveable(source.id) { mutableStateOf(initialQuery) }
+    var searchKey by rememberSaveable(source.id) { mutableIntStateOf(0) }
+    var filters by remember(source.id) { mutableStateOf(catalogue?.safeFilters() ?: FilterList()) }
+    var appliedFilters by remember(source.id) { mutableStateOf(0) }
+    var version by remember { mutableIntStateOf(0) }
+    var showFilters by remember { mutableStateOf(false) }
+    val search = SearchRequest(query.trim(), filters)
+
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
         PageHeader(source.name, stringResource(R.string.back), onBack)
+        Spacer(Modifier.height(8.dp))
+        SearchField(
+            value = query,
+            onValueChange = { query = it },
+            hint = stringResource(R.string.source_search_hint, source.name),
+            onSearch = { listing = Listing.SEARCH; searchKey++ },
+            onClear = { if (listing == Listing.SEARCH && appliedFilters == 0) listing = Listing.POPULAR else searchKey++ },
+        )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
-            items(Listing.entries.filter { it != Listing.LATEST || source.supportsLatest }) { l ->
+            items(listOf(Listing.POPULAR, Listing.LATEST).filter { it != Listing.LATEST || source.supportsLatest }) { l ->
                 PillChip(stringResource(l.label), selected = l == listing) { listing = l }
             }
+            if (catalogue != null && filters.isNotEmpty()) {
+                item {
+                    PillChip(
+                        if (appliedFilters > 0) stringResource(R.string.filters_count, appliedFilters) else stringResource(R.string.filters_title),
+                        selected = listing == Listing.SEARCH && appliedFilters > 0,
+                    ) { showFilters = true }
+                }
+            }
+            if (listing == Listing.SEARCH) item { PillChip(stringResource(R.string.source_results), selected = true) {} }
         }
-        key(source.id, listing) { MangaGrid(source, listing, onOpen) }
+        key(source.id, listing, if (listing == Listing.SEARCH) searchKey else 0) { MangaGrid(source, listing, search, onOpen) }
+    }
+    if (showFilters && catalogue != null) {
+        FilterSheet(
+            filters = filters,
+            version = version,
+            onChanged = { version++ },
+            onApply = {
+                appliedFilters = activeFilterCount(filters, catalogue.safeFilters())
+                listing = Listing.SEARCH
+                searchKey++
+                showFilters = false
+            },
+            onReset = {
+                filters = catalogue.safeFilters()
+                appliedFilters = 0
+                version++
+            },
+            onDismiss = { showFilters = false },
+        )
     }
 }
+
+/** What a search asks the source: the text and the filters as they were when it started. */
+private class SearchRequest(val query: String, val filters: FilterList)
+
+/** Some extensions throw while building filters (e.g. before a first request): treat as none. */
+private fun CatalogueSource.safeFilters(): FilterList = try { getFilterList() } catch (_: Throwable) { FilterList() }
 
 /** Pagine già caricate di ogni catalogo: riaprendo una sorgente la griglia è subito pronta. */
 private class Catalog {
@@ -169,9 +255,11 @@ private val catalogs = HashMap<String, Catalog>()
 private const val CATALOG_TTL_MS = 10 * 60 * 1000L
 
 @Composable
-private fun MangaGrid(source: Source, listing: Listing, onOpen: (SManga) -> Unit) {
+private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, onOpen: (SManga) -> Unit) {
     val context = LocalContext.current
     val catalog = remember(source.id, listing) {
+        // Search results are never reused: each search starts fresh.
+        if (listing == Listing.SEARCH) return@remember Catalog()
         val key = "${source.id}:$listing"
         catalogs[key]?.takeIf { System.currentTimeMillis() - it.loadedAt < CATALOG_TTL_MS }
             ?: Catalog().also { catalogs[key] = it }
@@ -194,6 +282,7 @@ private fun MangaGrid(source: Source, listing: Listing, onOpen: (SManga) -> Unit
                 when (listing) {
                     Listing.POPULAR -> source.getPopularManga(catalog.page)
                     Listing.LATEST -> source.getLatestUpdates(catalog.page)
+                    Listing.SEARCH -> source.getSearchManga(catalog.page, search.query, search.filters)
                 }
             }
             val seen = items.mapTo(HashSet()) { it.url }
@@ -284,5 +373,47 @@ private fun MangaCard(source: Source, manga: SManga, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             lineHeight = 16.sp,
         )
+    }
+}
+
+/** Searches run at most four at a time across sources, so a big extension list does not flood the network. */
+private val globalSearchLimit = kotlinx.coroutines.sync.Semaphore(4)
+
+/** One source in a search across all sources: its name, then the first results in a row. */
+@Composable
+private fun GlobalSearchRow(source: Source, query: String, onOpenSource: () -> Unit, onOpen: (SManga) -> Unit) {
+    val result by androidx.compose.runtime.produceState<Result<List<SManga>>?>(null, source.id, query) {
+        value = try {
+            val filters = (source as? CatalogueSource)?.safeFilters() ?: FilterList()
+            val page = globalSearchLimit.withPermit { withContext(Dispatchers.IO) { source.getSearchManga(1, query, filters) } }
+            Result.success(page.mangas)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        NavigationRow(
+            Icons.Outlined.Public,
+            source.name,
+            when {
+                result == null -> stringResource(R.string.global_searching)
+                result!!.isFailure -> stringResource(R.string.global_failed)
+                else -> stringResource(R.string.global_count, result!!.getOrThrow().size)
+            },
+            onClick = onOpenSource,
+        )
+        val list = result?.getOrNull().orEmpty()
+        if (list.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+            ) {
+                items(list.take(12), key = { it.url }) { manga ->
+                    Box(Modifier.width(108.dp)) { MangaCard(source, manga) { onOpen(manga) } }
+                }
+            }
+        }
     }
 }

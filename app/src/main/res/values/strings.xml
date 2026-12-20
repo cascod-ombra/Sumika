@@ -262,8 +262,18 @@
     <string name="appearance_logo">Logo colour</string>
     <string name="appearance_logo_hint">The brush-stroke book shown in Home and Settings.</string>
     <string name="appearance_icon">App icon</string>
-    <string name="appearance_icon_hint">The icon on your home screen. Some launchers take a few seconds to update it.</string>
+    <string name="appearance_icon_hint">The icon on your home screen. Sumika closes to apply it; some launchers take a few seconds to update.</string>
     <string name="logo_ink">Ink</string>
     <string name="logo_paper">Paper</string>
     <string name="logo_accent">Theme</string>
+    <string name="source_results">Results</string>
+    <string name="source_search_hint">Search %1$s</string>
+    <string name="filters_title">Filters</string>
+    <string name="filters_count">Filters · %1$d</string>
+    <string name="filters_apply">Apply</string>
+    <string name="filters_reset">Reset</string>
+    <string name="filters_none">This source has no filters.</string>
+    <string name="global_searching">Searching…</string>
+    <string name="global_failed">Search failed</string>
+    <string name="global_count">%1$d results</string>
 </resources>

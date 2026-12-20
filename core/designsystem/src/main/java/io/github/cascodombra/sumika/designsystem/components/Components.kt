@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
@@ -183,4 +185,50 @@ fun SoftCard(modifier: Modifier = Modifier, content: @Composable RowScope.() -> 
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
+}
+
+/**
+ * Search box in the Hybris style: white pill, dark icon and text. [onSearch] runs on the keyboard's
+ * search key; the clear button empties the text and calls [onClear].
+ */
+@Composable
+fun SearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    hint: String,
+    onSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+    onClear: () -> Unit = {},
+) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White)
+            .padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Search, contentDescription = null, tint = Color(0xFF121212), modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(12.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) Text(hint, color = Color(0xFF535353), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            androidx.compose.foundation.text.BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFF121212), fontSize = 16.sp, fontWeight = FontWeight.Medium),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF121212)),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focus.clearFocus(); onSearch() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (value.isNotEmpty()) {
+            androidx.compose.material3.IconButton(onClick = { onValueChange(""); onClear() }) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear", tint = Color(0xFF121212))
+            }
+        }
+    }
 }
