@@ -385,6 +385,8 @@
     <string name="settings_confirm_delete">Tap to confirm</string>
     <string name="settings_storage_hint">Caches refill as you browse and read. Downloads are only deleted here or from each series.</string>
     <string name="settings_incognito">Incognito mode</string>
+    <string name="home_incognito_on">ON</string>
+    <string name="home_incognito_off">OFF</string>
     <string name="settings_incognito_hint">Reading and watching leave no history, progress, activity time, or tracking updates in Sumika.</string>
     <string name="settings_secure_screen">Hide from screenshots</string>
     <string name="settings_secure_screen_hint">Blocks screenshots and hides Sumika in the recent apps.</string>

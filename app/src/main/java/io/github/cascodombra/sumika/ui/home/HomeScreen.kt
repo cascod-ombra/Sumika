@@ -1,6 +1,10 @@
 package io.github.cascodombra.sumika.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,11 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Text
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -234,30 +240,52 @@ fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
     }
 }
 
-/** Logo on the left, Manga | Anime switch centred on the screen. */
+/** Centre the mode switch and reserve space on both sides for the header actions. */
 @Composable
 fun HomeHeader(switch: @Composable () -> Unit) {
-    androidx.compose.foundation.layout.Box(
+    Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
-        contentAlignment = Alignment.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        androidx.compose.foundation.layout.Box(Modifier.align(Alignment.CenterStart)) { SumikaLogo(48.dp) }
-        switch()
-        val context = LocalContext.current
-        var incognito by rememberSaveable { mutableStateOf(AppPrefs.incognito(context)) }
-        IconToggleButton(
-            checked = incognito,
-            onCheckedChange = {
+        Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) { SumikaLogo(48.dp) }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { switch() }
+        IncognitoToggle()
+    }
+}
+
+@Composable
+private fun IncognitoToggle() {
+    val context = LocalContext.current
+    var incognito by remember(context) { mutableStateOf(AppPrefs.incognito(context)) }
+    val shape = RoundedCornerShape(percent = 50)
+    val title = stringResource(R.string.settings_incognito)
+    val status = stringResource(if (incognito) R.string.home_incognito_on else R.string.home_incognito_off)
+    val foreground = if (incognito) SumikaColors.onAccent else SumikaColors.textPrimary
+    Box(
+        modifier = Modifier.size(width = 64.dp, height = 48.dp)
+            .clip(shape)
+            .toggleable(value = incognito, role = Role.Switch) {
                 AppPrefs.setIncognito(context, it)
                 incognito = it
+            }
+            .semantics {
+                contentDescription = title
+                stateDescription = status
             },
-            modifier = Modifier.align(Alignment.CenterEnd),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.width(64.dp).height(34.dp)
+                .clip(shape)
+                .background(if (incognito) SumikaColors.accent else SumikaColors.cardSurface)
+                .border(1.dp, if (incognito) SumikaColors.accent else SumikaColors.textSecondary, shape),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
         ) {
-            Icon(
-                Icons.Outlined.VisibilityOff,
-                contentDescription = stringResource(R.string.settings_incognito),
-                tint = if (incognito) SumikaColors.accent else SumikaColors.textSecondary,
-            )
+            Icon(painterResource(R.drawable.ic_incognito), contentDescription = null, tint = foreground,
+                modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(status, color = foreground, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
