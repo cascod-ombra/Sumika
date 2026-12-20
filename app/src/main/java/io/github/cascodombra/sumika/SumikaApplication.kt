@@ -94,6 +94,7 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        cacheDir.resolve("private-reader").deleteRecursively()
         // Prima di caricare le estensioni: gli oggetti che chiederanno a Injekt.
         SourceRuntime.init(this, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) { DEFAULT_USER_AGENT }
         updater.start()

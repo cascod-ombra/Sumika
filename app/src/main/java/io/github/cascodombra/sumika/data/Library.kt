@@ -173,9 +173,12 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     suspend fun setReaderMode(mangaId: Long, mode: ReaderMode?) = mangaDao.setReaderMode(mangaId, mode?.name)
     suspend fun setCoverColor(mangaId: Long, color: Int?) = mangaDao.setCoverColor(mangaId, color)
     // In chunks: Android 8-11 allow at most 999 values in one query, and long series have more chapters.
-    suspend fun setRead(ids: List<Long>, read: Boolean) = ids.chunked(500).forEach { batch ->
-        recordCompletion(context, db, "manga", batch, read && !AppPrefs.incognito(context)) {
-            chapterDao.setRead(batch, read)
+    suspend fun setRead(ids: List<Long>, read: Boolean) {
+        if (AppPrefs.incognito(context)) return
+        ids.chunked(500).forEach { batch ->
+            recordCompletion(context, db, "manga", batch, read) {
+                chapterDao.setRead(batch, read)
+            }
         }
     }
 
@@ -212,9 +215,10 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     }
 
     /** Pagine di un capitolo, nell'ordine della sorgente. */
-    suspend fun pages(chapter: ChapterEntity, manga: MangaEntity): List<Page> = withContext(Dispatchers.IO) {
+    suspend fun pages(chapter: ChapterEntity, manga: MangaEntity, session: java.io.File? = null): List<Page> = withContext(Dispatchers.IO) {
         val source = source(manga.source) ?: throw MissingSourceException()
-        source.getPageList(chapter.toSChapter())
+        if (source is io.github.cascodombra.sumika.local.LocalSource) source.getPageList(chapter.toSChapter(), session)
+        else source.getPageList(chapter.toSChapter())
     }
 
     /** Capitolo seguente e precedente nell'ordine di lettura (il contrario dell'elenco della sorgente). */

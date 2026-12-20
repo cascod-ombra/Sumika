@@ -33,6 +33,7 @@ class PageLoader(
     val pages: List<Page>,
     private val dir: File,
     private val scope: CoroutineScope,
+    private val session: File? = null,
 ) {
     private val states = List(pages.size) { MutableStateFlow<PageState>(PageState.Queued) }
     private val jobs = arrayOfNulls<Job>(pages.size)
@@ -78,7 +79,9 @@ class PageLoader(
             val tmp = File(dir, "$index.part")
             val local = source as? PageStreamSource
             if (local != null) {
-                local.openPage(page).use { input -> tmp.outputStream().use { out -> input.copyTo(out) } }
+                val stream = if (local is io.github.cascodombra.sumika.local.LocalSource) local.openPage(page, session)
+                    else local.openPage(page)
+                stream.use { input -> tmp.outputStream().use { out -> input.copyTo(out) } }
             } else {
                 val http = source as? HttpSource ?: error("This source cannot load pages")
                 if (page.imageUrl.isNullOrEmpty()) page.imageUrl = http.getImageUrl(page)

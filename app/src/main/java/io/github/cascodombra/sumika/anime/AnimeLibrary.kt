@@ -155,9 +155,12 @@ class AnimeLibrary(private val context: Context, private val db: SumikaDatabase,
     suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
     // In chunks: Android 8-11 allow at most 999 values in one query.
-    suspend fun setSeen(ids: List<Long>, seen: Boolean) = ids.chunked(500).forEach { batch ->
-        recordCompletion(context, db, "anime", batch, seen && !AppPrefs.incognito(context)) {
-            episodeDao.setSeen(batch, seen)
+    suspend fun setSeen(ids: List<Long>, seen: Boolean) {
+        if (AppPrefs.incognito(context)) return
+        ids.chunked(500).forEach { batch ->
+            recordCompletion(context, db, "anime", batch, seen) {
+                episodeDao.setSeen(batch, seen)
+            }
         }
     }
 

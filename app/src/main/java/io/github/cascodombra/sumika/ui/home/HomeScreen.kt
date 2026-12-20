@@ -14,7 +14,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -239,5 +243,21 @@ fun HomeHeader(switch: @Composable () -> Unit) {
     ) {
         androidx.compose.foundation.layout.Box(Modifier.align(Alignment.CenterStart)) { SumikaLogo(48.dp) }
         switch()
+        val context = LocalContext.current
+        var incognito by rememberSaveable { mutableStateOf(AppPrefs.incognito(context)) }
+        IconToggleButton(
+            checked = incognito,
+            onCheckedChange = {
+                AppPrefs.setIncognito(context, it)
+                incognito = it
+            },
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            Icon(
+                Icons.Outlined.VisibilityOff,
+                contentDescription = stringResource(R.string.settings_incognito),
+                tint = if (incognito) SumikaColors.accent else SumikaColors.textSecondary,
+            )
+        }
     }
 }

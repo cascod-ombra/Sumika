@@ -227,6 +227,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var settings by remember { mutableStateOf(false) }
     var fill by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val privatePlayback = remember { io.github.cascodombra.sumika.AppPrefs.incognito(context) }
     var speed by remember { mutableFloatStateOf(io.github.cascodombra.sumika.AppPrefs.playerSpeed(context)) }
     var sheetMode by remember { mutableStateOf(SheetMode.ALL) }
     var buffered by remember { mutableLongStateOf(0L) }
@@ -254,7 +255,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 buffering = s == Player.STATE_BUFFERING
                 if (s == Player.STATE_READY) duration = player.duration.coerceAtLeast(0)
                 if (s == Player.STATE_ENDED) {
-                    scope.launch { library.saveProgress(episode.id, player.duration, player.duration) }
+                    if (!privatePlayback) scope.launch { library.saveProgress(episode.id, player.duration, player.duration) }
                     if (sleepAtEnd) { sleepAtEnd = false; controls = true }
                     else if (next != null && autoplay) upNext = true else controls = true
                 }
@@ -297,7 +298,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             activity?.resetPlayerBrightness()
             val pos = player.currentPosition
             val dur = player.duration
-            if (dur > 0) engineScopeSave(engine, episode.id, pos, dur)
+            if (!privatePlayback && dur > 0) engineScopeSave(engine, episode.id, pos, dur)
             player.removeListener(listener)
             player.release()
         }
@@ -308,7 +309,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         val keep = player.currentPosition.takeIf { player.mediaItemCount > 0 && it > 0 }
         error = null
         val option = state.videos[videoIndex]
-        player.setMediaSource(engine.mediaSource(option.video, client, engine.probeMime(option.video, client)))
+        player.setMediaSource(engine.mediaSource(option.video, client, engine.probeMime(option.video, client), privatePlayback))
         player.prepare()
         val resume = keep ?: episode.positionMs.takeIf { !episode.seen && it > 0 && (episode.durationMs == 0L || it < episode.durationMs * 0.95) } ?: 0L
         if (resume > 0) player.seekTo(resume)
@@ -328,7 +329,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             if (player.duration > 0) duration = player.duration
             if (player.isPlaying) watched += now - lastTick
             lastTick = now
-            if (now - lastSave > 5_000 && duration > 0) {
+            if (!privatePlayback && now - lastSave > 5_000 && duration > 0) {
                 lastSave = now
                 library.saveProgress(episode.id, position, duration)
                 if (watched > 0) { library.addWatchTime(episode.id, episode.animeId, watched); watched = 0 }

@@ -73,14 +73,15 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
      * through the shared cache. External subtitle tracks become side-loaded subtitles and external
      * audio tracks are merged in, so the track menu shows them like embedded ones.
      */
-    fun mediaSource(video: Video, client: OkHttpClient, mime: String? = videoMime(video.videoUrl)): MediaSource {
+    fun mediaSource(video: Video, client: OkHttpClient, mime: String? = videoMime(video.videoUrl), privatePlayback: Boolean = false): MediaSource {
         val headers = video.headers?.toMultimap()?.mapValues { it.value.joinToString(", ") }.orEmpty()
         // DefaultDataSource sends http(s) through the source's client and also reads file:, content: and data: URIs.
         val upstream = androidx.media3.datasource.DefaultDataSource.Factory(
             context,
-            OkHttpDataSource.Factory(client).setDefaultRequestProperties(headers),
+            OkHttpDataSource.Factory(if (privatePlayback) client.newBuilder().cache(null).build() else client)
+                .setDefaultRequestProperties(headers),
         )
-        val data = CacheDataSource.Factory()
+        val data = if (privatePlayback) upstream else CacheDataSource.Factory()
             .setCache(videoCache())
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)

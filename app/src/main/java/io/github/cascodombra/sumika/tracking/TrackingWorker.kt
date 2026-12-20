@@ -37,7 +37,7 @@ internal suspend fun recordCompletion(
     context: Context, db: SumikaDatabase, kind: String, ids: List<Long>, finished: Boolean,
     save: suspend () -> Unit,
 ) {
-    if (!finished) return save()
+    if (!finished || io.github.cascodombra.sumika.AppPrefs.incognito(context)) return save()
     val dao = db.tracks()
     val changed = db.withTransaction {
         val series = if (kind == "manga") dao.newChapters(ids) else dao.newEpisodes(ids)
@@ -64,6 +64,7 @@ private val syncLock = Mutex()
 
 class TrackingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (io.github.cascodombra.sumika.AppPrefs.incognito(applicationContext)) return@withContext Result.retry()
         try {
             syncLock.withLock { upload() }
             Result.success()

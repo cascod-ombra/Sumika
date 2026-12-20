@@ -127,6 +127,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import eu.kanade.tachiyomi.source.model.Page
+import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.ChapterEntity
@@ -217,6 +218,20 @@ private fun ChapterReader(chapterId: Long, onBack: () -> Unit, onOpenChapter: (L
     val context = LocalContext.current
     val library = (context.applicationContext as SumikaApplication).library
     val scope = rememberCoroutineScope()
+    val app = context.applicationContext as SumikaApplication
+    val privateReading = remember { AppPrefs.incognito(context) }
+    val session = remember(chapterId, privateReading) {
+        if (privateReading) java.io.File(context.cacheDir, "private-reader/${java.util.UUID.randomUUID()}") else null
+    }
+    DisposableEffect(session) {
+        onDispose {
+            if (session != null) {
+                scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion {
+                    app.appScope.launch(Dispatchers.IO) { session.deleteRecursively() }
+                }
+            }
+        }
+    }
     var attempt by remember { mutableIntStateOf(0) }
     val missingSource = stringResource(R.string.manga_missing_source)
     val noPages = stringResource(R.string.reader_no_pages)
@@ -234,11 +249,12 @@ private fun ChapterReader(chapterId: Long, onBack: () -> Unit, onOpenChapter: (L
                 List(offline) { Page(it) } to downloads.chapterDir(manga.id, chapter.id)
             } else {
                 if (source == null) error(missingSource)
-                library.pages(chapter, manga) to PageLoader.chapterDir(context.cacheDir, chapterId)
+                library.pages(chapter, manga, session) to
+                    (session?.resolve("pages") ?: PageLoader.chapterDir(context.cacheDir, chapterId))
             }
             if (pages.isEmpty()) error(noPages)
             val (next, previous) = library.neighbours(chapter)
-            Load.Ready(manga, chapter, PageLoader(source, pages, dir, scope), next, previous)
+            Load.Ready(manga, chapter, PageLoader(source, pages, dir, scope, session), next, previous)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -314,7 +330,8 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
     var lastActivity by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var jumpTo by remember { mutableStateOf<Int?>(null) }
     val focus = remember { FocusRequester() }
-    val look = PageLook(settings.scale, pageColorFilter(settings), settings.cropBorders, settings.stripGap, settings.stripSidePadding)
+    val privateReading = AppPrefs.incognito(context)
+    val look = PageLook(settings.scale, pageColorFilter(settings), settings.cropBorders && !privateReading, settings.stripGap, settings.stripSidePadding)
 
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
@@ -503,7 +520,7 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
                 onSeriesMode = { chosen ->
                     mode = chosen
                     jumpTo = current
-                    scope.launch { library.setReaderMode(state.manga.id, chosen) }
+                    if (!privateReading) scope.launch { library.setReaderMode(state.manga.id, chosen) }
                 },
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             )

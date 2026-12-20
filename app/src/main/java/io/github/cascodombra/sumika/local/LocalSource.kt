@@ -87,28 +87,32 @@ class LocalSource(private val context: Context) : CatalogueSource, PageStreamSou
         SMangaUpdate(details, list)
     }
 
-    override suspend fun getPageList(chapter: SChapter): List<Page> = withContext(Dispatchers.IO) {
+    override suspend fun getPageList(chapter: SChapter): List<Page> = getPageList(chapter, null)
+
+    internal suspend fun getPageList(chapter: SChapter, session: File?): List<Page> = withContext(Dispatchers.IO) {
         val tree = folder ?: error("Choose a folder for local files first")
         val kind = chapter.url.substringBefore(':')
         val docId = chapter.url.substringAfter(':')
         val names = when (kind) {
             "dir" -> children(tree, docId).filter { !it.isDir && LocalNames.isImage(it.name) }
                 .sortedWith(compareBy(LocalNames.natural) { it.name }).map { it.id }
-            else -> zipImages(archive(tree, docId))
+            else -> zipImages(archive(tree, docId, session))
         }
         if (names.isEmpty()) error("No images in this chapter")
         names.map { n -> Page(url = "${chapter.url}\n$n", imageUrl = "${chapter.url}\n$n") }
     }
 
     /** The bytes of one page, for the reader. */
-    override fun openPage(page: Page): InputStream {
+    override fun openPage(page: Page): InputStream = openPage(page, null)
+
+    internal fun openPage(page: Page, session: File?): InputStream {
         val tree = folder ?: error("Choose a folder for local files first")
         val chapterUrl = page.url.substringBefore('\n')
         val entry = page.url.substringAfter('\n')
         return if (chapterUrl.startsWith("dir:")) {
             resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, entry)) ?: error("Cannot open the page")
         } else {
-            val zip = ZipFile(archive(tree, chapterUrl.substringAfter(':')))
+            val zip = ZipFile(archive(tree, chapterUrl.substringAfter(':'), session))
             val e = zip.getEntry(entry) ?: run { zip.close(); error("Page not found in the archive") }
             object : java.io.FilterInputStream(zip.getInputStream(e)) {
                 override fun close() { super.close(); zip.close() }
@@ -196,9 +200,9 @@ class LocalSource(private val context: Context) : CatalogueSource, PageStreamSou
      * A local copy of an archive, for random access to its pages. Kept in the cache keyed by the
      * document and its last change, so it is copied again only when the file changes.
      */
-    private fun archive(tree: Uri, docId: String): File {
+    private fun archive(tree: Uri, docId: String, session: File? = null): File {
         val doc = document(tree, docId) ?: error("This file is no longer on the device")
-        val dir = File(context.cacheDir, "local-archives").apply { mkdirs() }
+        val dir = (session?.resolve("archives") ?: File(context.cacheDir, "local-archives")).apply { mkdirs() }
         val file = File(dir, "${hash(docId)}-${doc.modified}-${doc.size}.zip")
         if (file.length() > 0) return file
         dir.listFiles()?.filter { it.name.startsWith(hash(docId)) }?.forEach { it.delete() }
