@@ -225,13 +225,13 @@ private fun AnimeSourceBrowser(source: AnimeSource, initialQuery: String, onBack
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
         val context = LocalContext.current
-        var favorite by remember(source.id) { mutableStateOf(AppPrefs.favoriteAnimeSource(context) == source.id) }
+        var favorite by remember(source.id) { mutableStateOf(source.id in AppPrefs.favoriteSources(context, true)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { PageHeader(source.name, stringResource(R.string.back), onBack) }
             // Favourite source: its Popular list is shown in Home.
             IconButton(onClick = {
                 favorite = !favorite
-                AppPrefs.setFavoriteAnimeSource(context, if (favorite) source.id else 0L)
+                AppPrefs.setFavorite(context, true, source.id, favorite)
             }) {
                 Icon(
                     if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,

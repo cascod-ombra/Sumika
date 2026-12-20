@@ -40,6 +40,10 @@ object PopularSort {
         return out
     }
 
+    /** Name sorts read A to Z; every other sort (dates, counts, ratings) shows the newest or most first. */
+    fun ascending(label: String): Boolean =
+        label.lowercase().let { l -> listOf("alpha", "title", "name", "a-z", "a–z").any { it in l } }
+
     fun sortIndex(key: String): Int? = key.removePrefix(SORT).takeIf { key.startsWith(SORT) }?.toIntOrNull()
 
     fun mangaSortValues(src: CatalogueSource): List<String> =
@@ -57,7 +61,7 @@ object PopularSort {
                 val sort = filters.filterIsInstance<Filter.Sort>().firstOrNull()
                 if (sort == null || i !in sort.values.indices) src.getPopularManga(1).mangas
                 else {
-                    sort.state = Filter.Sort.Selection(i, false)
+                    sort.state = Filter.Sort.Selection(i, ascending(sort.values[i]))
                     src.getSearchManga(1, "", filters).mangas
                 }
             }
@@ -74,7 +78,7 @@ object PopularSort {
                 val sort = filters.filterIsInstance<AnimeFilter.Sort>().firstOrNull()
                 if (sort == null || i !in sort.values.indices) src.getPopularAnime(1).animes
                 else {
-                    sort.state = AnimeFilter.Sort.Selection(i, false)
+                    sort.state = AnimeFilter.Sort.Selection(i, ascending(sort.values[i]))
                     src.getSearchAnime(1, "", filters).animes
                 }
             }

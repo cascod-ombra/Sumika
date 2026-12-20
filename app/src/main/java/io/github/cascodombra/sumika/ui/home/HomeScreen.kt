@@ -57,9 +57,6 @@ import kotlinx.coroutines.withContext
 
 /** Home rows that come from the network, kept for the process so switching tabs does not refetch. */
 private object HomeCache {
-    var popularKey = ""
-    var popular: List<SManga> = emptyList()
-    var popularAt = 0L
     var recSeeds: List<Int> = emptyList()
     var recs: List<Recommendation> = emptyList()
     const val TTL = 30 * 60 * 1000L
@@ -87,27 +84,14 @@ fun MangaHome(
     val history by remember { library.history(30) }.collectAsStateWithLifecycle(null)
     val updates by remember { library.updates(20) }.collectAsStateWithLifecycle(emptyList())
     val rows by remember { library.library() }.collectAsStateWithLifecycle(emptyList())
-    val favoriteId = remember { AppPrefs.favoriteSource(context) }
-    val favorite = favoriteId.takeIf { it != 0L }?.let { library.source(it) }
-
-    var sortKey by remember(favoriteId) { mutableStateOf(PopularSort.saved(context, favoriteId)) }
-    val sortOptions = remember(favorite) {
-        (favorite as? CatalogueSource)?.let {
-            PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), it.supportsLatest, PopularSort.mangaSortValues(it))
-        }.orEmpty()
-    }
-    val cacheKey = "$favoriteId|$sortKey"
-    val popular by produceState(HomeCache.popular.takeIf { HomeCache.popularKey == cacheKey }.orEmpty(), favorite, sortKey) {
-        val src = favorite as? CatalogueSource ?: return@produceState
-        if (HomeCache.popularKey == cacheKey && System.currentTimeMillis() - HomeCache.popularAt < HomeCache.TTL) return@produceState
-        value = emptyList()
-        runCatching { withContext(Dispatchers.IO) { PopularSort.loadManga(src, sortKey) } }.onSuccess {
-            HomeCache.popularKey = cacheKey
-            HomeCache.popular = it
-            HomeCache.popularAt = System.currentTimeMillis()
-            value = it
-        }
-    }
+    val favorites = remember { AppPrefs.favoriteSources(context, false).mapNotNull { library.source(it) as? CatalogueSource } }
+    val trending = rememberTrending("MANGA")
+    val known = remember(rows, history) { (rows.map { it.manga.title } + history.orEmpty().map { it.manga.title }).map(::normalizeTitle).toSet() }
+    val becauseOf = remember(history) { history.orEmpty().firstOrNull { it.manga.anilistId != null }?.manga }
+    val because = rememberBecause(becauseOf?.anilistId, known)
+    val now = remember { System.currentTimeMillis() }
+    val left = remember(rows) { unfinished(rows, now, lastAt = { it.manga.lastReadAt }, left = { it.unread }, total = { it.total }) }
+    val pick = remember(rows.size) { dailyPick(rows) }
 
     val seeds = remember(history) { history.orEmpty().mapNotNull { it.manga.anilistId }.distinct().take(6) }
     val recs by produceState(HomeCache.recs.takeIf { HomeCache.recSeeds == seeds }.orEmpty(), seeds, rows) {
@@ -171,31 +155,61 @@ fun MangaHome(
                 }
             }
         }
-        if (favorite != null) {
-            item(key = "popular") {
+        favorites.forEach { src ->
+            item(key = "popular-${src.id}") {
+                PopularSection(
+                    sourceId = src.id,
+                    sourceName = src.name,
+                    options = remember(src) {
+                        PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), src.supportsLatest, PopularSort.mangaSortValues(src))
+                    },
+                    load = { PopularSort.loadManga(src, it) },
+                    key = { it.url },
+                    onSeeAll = { onBrowseSource(src.id) },
+                ) { m -> CoverCard(title = m.title, cover = coverRequest(context, src, m.thumbnail_url)) { onOpenCatalogManga(src, m) } }
+            }
+        }
+        if (favorites.isEmpty()) {
+            item(key = "popular-hint") {
+                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
+            }
+        }
+        if (becauseOf != null && because.isNotEmpty()) {
+            item(key = "because") { AniListRow(stringResource(R.string.home_because_read, becauseOf.title), because) { onSearch(it.title) } }
+        }
+        val trendingNew = trending.filter { normalizeTitle(it.title) !in known }
+        if (trendingNew.isNotEmpty()) {
+            item(key = "trending") { AniListRow(stringResource(R.string.home_trending_manga), trendingNew) { onSearch(it.title) } }
+        }
+        if (left.isNotEmpty()) {
+            item(key = "unfinished") {
                 Column {
-                    SectionHeader(stringResource(R.string.home_popular_on, favorite.name), stringResource(R.string.home_see_all)) { onBrowseSource(favorite.id) }
-                    SortChips(sortOptions, sortKey) { sortKey = it; PopularSort.save(context, favoriteId, it) }
-                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 10.dp))
-                    if (popular.isEmpty()) {
-                        Text(stringResource(R.string.home_loading), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-                    } else {
-                        CoverRow(popular.take(20), key = { it.url }) { m ->
-                            CoverCard(title = m.title, cover = coverRequest(context, favorite, m.thumbnail_url)) { onOpenCatalogManga(favorite, m) }
-                        }
+                    SectionHeader(stringResource(R.string.home_unfinished))
+                    CoverRow(left, key = { it.manga.id }) { r ->
+                        CoverCard(
+                            title = r.manga.title,
+                            cover = coverRequest(context, library.source(r.manga.source), r.manga.thumbnailUrl),
+                            subtitle = res.getString(R.string.home_unfinished_sub, r.unread, TimeFormat.ago(res, r.manga.lastReadAt)),
+                        ) { onOpenManga(r.manga.id) }
                     }
                 }
             }
-        } else {
-            item(key = "popular-hint") {
-                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
+        }
+        if (pick.isNotEmpty()) {
+            item(key = "pick") {
+                Column {
+                    SectionHeader(stringResource(R.string.home_from_library))
+                    CoverRow(pick, key = { it.manga.id }) { r ->
+                        CoverCard(title = r.manga.title, cover = coverRequest(context, library.source(r.manga.source), r.manga.thumbnailUrl)) { onOpenManga(r.manga.id) }
+                    }
+                }
             }
         }
         if (recs.isNotEmpty()) {
             item(key = "recs") {
                 Column {
                     SectionHeader(stringResource(R.string.home_recommended))
-                    CoverRow(recs, key = { it.anilistId }) { r ->
+                    CoverRow(recs.filter { r -> because.none { it.anilistId == r.anilistId } }, key = { it.anilistId }) { r ->
                         CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) { onSearch(r.title) }
                     }
                 }

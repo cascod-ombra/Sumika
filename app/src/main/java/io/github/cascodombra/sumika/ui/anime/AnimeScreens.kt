@@ -150,9 +150,6 @@ private fun engine(): AnimeEngine {
 }
 
 private object AnimeHomeCache {
-    var popularKey = ""
-    var popular: List<SAnime> = emptyList()
-    var popularAt = 0L
     var recSeeds: List<Int> = emptyList()
     var recs: List<Recommendation> = emptyList()
     const val TTL = 30 * 60 * 1000L
@@ -170,28 +167,16 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val updates by remember { library.updates(20) }.collectAsStateWithLifecycle(emptyList())
     val rows by remember { library.library() }.collectAsStateWithLifecycle(emptyList())
     val extensions by engine.extensions.extensions.collectAsStateWithLifecycle()
-    val favoriteId = remember { AppPrefs.favoriteAnimeSource(context) }
-    val favorite = remember(extensions, favoriteId) { favoriteId.takeIf { it != 0L }?.let { library.source(it) } }
+    val favorites = remember(extensions) { AppPrefs.favoriteSources(context, true).mapNotNull { library.source(it) as? AnimeCatalogueSource } }
     val scope = rememberCoroutineScope()
-
-    var sortKey by remember(favoriteId) { mutableStateOf(io.github.cascodombra.sumika.ui.home.PopularSort.saved(context, favoriteId)) }
-    val sortOptions = remember(favorite) {
-        (favorite as? AnimeCatalogueSource)?.let {
-            io.github.cascodombra.sumika.ui.home.PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), it.supportsLatest, io.github.cascodombra.sumika.ui.home.PopularSort.animeSortValues(it))
-        }.orEmpty()
-    }
-    val cacheKey = "$favoriteId|$sortKey"
-    val popular by produceState(AnimeHomeCache.popular.takeIf { AnimeHomeCache.popularKey == cacheKey }.orEmpty(), favorite, sortKey) {
-        val src = favorite as? AnimeCatalogueSource ?: return@produceState
-        if (AnimeHomeCache.popularKey == cacheKey && System.currentTimeMillis() - AnimeHomeCache.popularAt < AnimeHomeCache.TTL) return@produceState
-        value = emptyList()
-        runCatching { withContext(Dispatchers.IO) { io.github.cascodombra.sumika.ui.home.PopularSort.loadAnime(src, sortKey) } }.onSuccess {
-            AnimeHomeCache.popularKey = cacheKey
-            AnimeHomeCache.popular = it
-            AnimeHomeCache.popularAt = System.currentTimeMillis()
-            value = it
-        }
-    }
+    val trending = io.github.cascodombra.sumika.ui.home.rememberTrending("ANIME")
+    val known = remember(rows, history) { (rows.map { it.anime.title } + history.orEmpty().map { it.anime.title }).map(::normalizeTitle).toSet() }
+    val becauseOf = remember(history) { history.orEmpty().firstOrNull { it.anime.anilistId != null }?.anime }
+    val because = io.github.cascodombra.sumika.ui.home.rememberBecause(becauseOf?.anilistId, known)
+    val now = remember { System.currentTimeMillis() }
+    val left = remember(rows) { io.github.cascodombra.sumika.ui.home.unfinished(rows, now, lastAt = { it.anime.lastWatchedAt }, left = { it.unseen }, total = { it.total }) }
+    val pick = remember(rows.size) { io.github.cascodombra.sumika.ui.home.dailyPick(rows) }
+    val search: (String) -> Unit = { AnimeNav.pendingSearch = it; onOpenExplore() }
     val seeds = remember(history) { history.orEmpty().mapNotNull { it.anime.anilistId }.distinct().take(6) }
     val recs by produceState(AnimeHomeCache.recs.takeIf { AnimeHomeCache.recSeeds == seeds }.orEmpty(), seeds, rows) {
         if (seeds.isEmpty() || (AnimeHomeCache.recSeeds == seeds && AnimeHomeCache.recs.isNotEmpty())) return@produceState
@@ -255,33 +240,61 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                 }
             }
         }
-        if (favorite != null) {
-            item(key = "popular") {
+        favorites.forEach { src ->
+            item(key = "popular-${src.id}") {
+                io.github.cascodombra.sumika.ui.home.PopularSection(
+                    sourceId = src.id,
+                    sourceName = src.name,
+                    options = remember(src) {
+                        io.github.cascodombra.sumika.ui.home.PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), src.supportsLatest, io.github.cascodombra.sumika.ui.home.PopularSort.animeSortValues(src))
+                    },
+                    load = { io.github.cascodombra.sumika.ui.home.PopularSort.loadAnime(src, it) },
+                    key = { it.url },
+                    onSeeAll = null,
+                ) { a -> CoverCard(title = a.title, cover = animeCoverRequest(context, src, a.thumbnail_url)) { scope.launch { AnimeNav.openAnime = library.open(src, a) } } }
+            }
+        }
+        if (favorites.isEmpty() && extensions.isNotEmpty()) {
+            item(key = "popular-hint") {
+                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.anime_favorite_hint_body))
+            }
+        }
+        if (becauseOf != null && because.isNotEmpty()) {
+            item(key = "because") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_because_watched, becauseOf.title), because) { search(it.title) } }
+        }
+        val trendingNew = trending.filter { normalizeTitle(it.title) !in known }
+        if (trendingNew.isNotEmpty()) {
+            item(key = "trending") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_trending_anime), trendingNew) { search(it.title) } }
+        }
+        if (left.isNotEmpty()) {
+            item(key = "unfinished") {
                 Column {
-                    SectionHeader(stringResource(R.string.home_popular_on, favorite.name))
-                    io.github.cascodombra.sumika.ui.home.SortChips(sortOptions, sortKey) { sortKey = it; io.github.cascodombra.sumika.ui.home.PopularSort.save(context, favoriteId, it) }
-                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 10.dp))
-                    if (popular.isEmpty()) {
-                        Text(stringResource(R.string.home_loading), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-                    } else {
-                        CoverRow(popular.take(20), key = { it.url }) { a ->
-                            CoverCard(title = a.title, cover = animeCoverRequest(context, favorite, a.thumbnail_url)) {
-                                scope.launch { AnimeNav.openAnime = library.open(favorite, a) }
-                            }
-                        }
+                    SectionHeader(stringResource(R.string.home_unfinished))
+                    CoverRow(left, key = { it.anime.id }) { r ->
+                        CoverCard(
+                            title = r.anime.title,
+                            cover = animeCoverRequest(context, library.source(r.anime.source), r.anime.thumbnailUrl),
+                            subtitle = res.getString(R.string.home_unfinished_sub, r.unseen, TimeFormat.ago(res, r.anime.lastWatchedAt)),
+                        ) { AnimeNav.openAnime = r.anime.id }
                     }
                 }
             }
-        } else if (extensions.isNotEmpty()) {
-            item(key = "popular-hint") {
-                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.anime_favorite_hint_body))
+        }
+        if (pick.isNotEmpty()) {
+            item(key = "pick") {
+                Column {
+                    SectionHeader(stringResource(R.string.home_from_library))
+                    CoverRow(pick, key = { it.anime.id }) { r ->
+                        CoverCard(title = r.anime.title, cover = animeCoverRequest(context, library.source(r.anime.source), r.anime.thumbnailUrl)) { AnimeNav.openAnime = r.anime.id }
+                    }
+                }
             }
         }
         if (recs.isNotEmpty()) {
             item(key = "recs") {
                 Column {
                     SectionHeader(stringResource(R.string.home_recommended))
-                    CoverRow(recs, key = { it.anilistId }) { r ->
+                    CoverRow(recs.filter { r -> because.none { it.anilistId == r.anilistId } }, key = { it.anilistId }) { r ->
                         CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) {
                             AnimeNav.pendingSearch = r.title
                             onOpenExplore()

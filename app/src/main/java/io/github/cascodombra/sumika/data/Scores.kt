@@ -142,3 +142,23 @@ internal fun normalizeTitle(s: String): String =
         .replace(Regex("\\p{M}+"), "")
         .lowercase()
         .filter { it.isLetterOrDigit() }
+
+/** AniList's trending list for [type] ("MANGA" or "ANIME"), adult titles left out. Only the query leaves the phone. */
+suspend fun ScoreClient.trending(type: String, http: OkHttpClient): List<Recommendation> = withContext(Dispatchers.IO) {
+    val query = "query{Page(perPage:20){media(type:$type,sort:TRENDING_DESC,isAdult:false){id title{romaji english} coverImage{large}}}}"
+    val body = buildJsonObject { put("query", query) }.toString().toRequestBody("application/json".toMediaType())
+    val request = Request.Builder().url("https://graphql.anilist.co").post(body).header("Accept", "application/json").build()
+    val text = http.newCall(request).execute().use { r ->
+        if (!r.isSuccessful) error("AniList HTTP ${r.code}")
+        r.body.string()
+    }
+    val media = Json.parseToJsonElement(text).jsonObject["data"]?.jsonObject?.get("Page")?.jsonObject?.get("media")?.jsonArray
+        ?: return@withContext emptyList()
+    media.mapNotNull { m ->
+        val o = m.jsonObjectOrNull() ?: return@mapNotNull null
+        val id = o["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+        val t = o["title"]?.jsonObject
+        val title = t?.get("english")?.jsonPrimitive?.contentOrNull ?: t?.get("romaji")?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        Recommendation(id, title, o["coverImage"]?.jsonObject?.get("large")?.jsonPrimitive?.contentOrNull, 0)
+    }
+}

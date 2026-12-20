@@ -598,4 +598,11 @@
     <string name="wrapped_row_sub_manga">Time, top series, genres and reading habits</string>
     <string name="wrapped_row_sub_anime">Time, top series, genres and watching habits</string>
     <string name="wrapped_empty">Nothing to show yet: read or watch for at least a minute this year.</string>
+    <string name="home_because_read">Because you read %1$s</string>
+    <string name="home_because_watched">Because you watched %1$s</string>
+    <string name="home_trending_manga">Trending manga</string>
+    <string name="home_trending_anime">Trending anime</string>
+    <string name="home_unfinished">Left unfinished</string>
+    <string name="home_unfinished_sub">%1$d left · %2$s</string>
+    <string name="home_from_library">From your library</string>
 </resources>
