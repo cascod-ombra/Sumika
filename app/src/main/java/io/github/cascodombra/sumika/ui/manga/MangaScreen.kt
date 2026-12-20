@@ -3,7 +3,10 @@ package io.github.cascodombra.sumika.ui.manga
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.rounded.Download
 import io.github.cascodombra.sumika.ui.common.DownloadState
@@ -11,7 +14,11 @@ import io.github.cascodombra.sumika.ui.common.ItemDownload
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import io.github.cascodombra.sumika.download.DownloadItem
 import androidx.compose.animation.animateColorAsState
@@ -38,6 +45,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -113,9 +121,14 @@ import eu.kanade.tachiyomi.source.model.SManga
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.ui.explore.safeFilters
 import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.data.ChapterEntity
 import io.github.cascodombra.sumika.data.MangaEntity
 import io.github.cascodombra.sumika.data.MissingSourceException
+import io.github.cascodombra.sumika.data.ScanlatorPriority
+import io.github.cascodombra.sumika.data.availableScanlators
+import io.github.cascodombra.sumika.data.dedupeChapters
+import io.github.cascodombra.sumika.data.priorityRankMap
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
@@ -155,6 +168,12 @@ fun MangaScreen(
     val scope = rememberCoroutineScope()
     val manga by remember(mangaId) { library.manga(mangaId) }.collectAsStateWithLifecycle(null)
     val chapters by remember(mangaId) { library.chapters(mangaId) }.collectAsStateWithLifecycle(emptyList())
+    val scanlatorPriorities by remember(mangaId) { library.scanlatorPriority(mangaId) }.collectAsStateWithLifecycle(emptyList())
+    val initialSkipDuplicates = remember(mangaId) { AppPrefs.skipDuplicates(context, mangaId) }
+    val skipDuplicates by remember(mangaId) { AppPrefs.skipDuplicatesFlow(context, mangaId) }.collectAsStateWithLifecycle(initialSkipDuplicates)
+    val visibleChapters = remember(chapters, scanlatorPriorities, skipDuplicates) {
+        dedupeChapters(chapters, priorityRankMap(scanlatorPriorities), skipDuplicates)
+    }
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -215,12 +234,12 @@ fun MangaScreen(
     val target = m.coverColor?.takeIf { ThemeState.coverColors }?.let { Color(it) } ?: SumikaColors.accent
     val accent by animateColorAsState(target, label = "coverAccent")
     val onAccent = onColorFor(accent)
-    val ordered = if (newestFirst) chapters else chapters.asReversed()
+    val ordered = if (newestFirst) visibleChapters else visibleChapters.asReversed()
     val volumes = remember(ordered) { io.github.cascodombra.sumika.data.Volumes.group(ordered) { it.name } }
-    var byVolume by remember { mutableStateOf(io.github.cascodombra.sumika.AppPrefs.chaptersByVolume(context)) }
+    var byVolume by remember { mutableStateOf(AppPrefs.chaptersByVolume(context)) }
     val openVolumes = remember(m.id) { androidx.compose.runtime.mutableStateListOf<String>() }
     val closedVolumes = remember(m.id) { androidx.compose.runtime.mutableStateListOf<String>() }
-    val continueWith = remember(chapters) { continueChapter(chapters) }
+    val continueWith = remember(visibleChapters) { continueChapter(visibleChapters) }
     val downloads = app.downloads
     val isLocal = m.source == io.github.cascodombra.sumika.local.LocalSource.ID
     val downloaded by downloads.downloaded.collectAsStateWithLifecycle()
@@ -228,6 +247,7 @@ fun MangaScreen(
     val queued = remember(queue) { queue.associateBy { it.chapterId } }
     val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
     var pickCategories by remember { mutableStateOf(false) }
+    var editScanlators by remember { mutableStateOf(false) }
     var migrating by remember { mutableStateOf(false) }
     fun download(list: List<ChapterEntity>) = downloads.enqueue(
         list.map { DownloadItem(it.id, m.id, m.title, it.name, sourceId = m.source) },
@@ -236,6 +256,13 @@ fun MangaScreen(
     var selecting by remember(mangaId) { mutableStateOf(false) }
     val selected = remember(mangaId) { androidx.compose.runtime.mutableStateListOf<Long>() }
     fun endSelection() { selecting = false; selected.clear() }
+    LaunchedEffect(visibleChapters) {
+        if (selected.isNotEmpty()) {
+            val ids = visibleChapters.mapTo(HashSet(visibleChapters.size)) { it.id }
+            selected.removeAll { it !in ids }
+            if (selected.isEmpty()) selecting = false
+        }
+    }
     androidx.activity.compose.BackHandler(selecting) { endSelection() }
     val res = context.resources
 
@@ -259,8 +286,9 @@ fun MangaScreen(
                     title = m.title,
                     onMigrate = { migrating = true },
                     onCategories = if (m.favorite && categories.isNotEmpty()) ({ pickCategories = true }) else null,
-                    onAllRead = { scope.launch { library.setRead(chapters.map { it.id }, true) } },
-                    onAllUnread = { scope.launch { library.setRead(chapters.map { it.id }, false) } },
+                    onScanlatorPriority = { editScanlators = true },
+                    onAllRead = { scope.launch { library.setRead(visibleChapters.map { it.id }, true) } },
+                    onAllUnread = { scope.launch { library.setRead(visibleChapters.map { it.id }, false) } },
                     onClearHistory = { scope.launch { library.clearHistory(m.id) } },
                 )
             }
@@ -285,21 +313,21 @@ fun MangaScreen(
         if (m.genreList.isNotEmpty()) item { Genres(m.genreList) { onTag(m.source, it) } }
         item {
             ChaptersHeader(
-                count = chapters.size,
+                count = visibleChapters.size,
                 newestFirst = newestFirst,
                 onSort = { newestFirst = !newestFirst },
                 byVolume = if (volumes != null) byVolume else null,
-                onByVolume = { byVolume = it; io.github.cascodombra.sumika.AppPrefs.setChaptersByVolume(context, it) },
-                onDownloadUnread = if (isLocal) null else ({ download(chapters.filter { !it.read }.asReversed()) }),
+                onByVolume = { byVolume = it; AppPrefs.setChaptersByVolume(context, it) },
+                onDownloadUnread = if (isLocal) null else ({ download(visibleChapters.filter { !it.read }.asReversed()) }),
             )
         }
         when {
-            chapters.isEmpty() && refreshing -> item {
+            visibleChapters.isEmpty() && refreshing -> item {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = accent)
                 }
             }
-            chapters.isEmpty() && error != null -> item {
+            visibleChapters.isEmpty() && error != null -> item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = Icons.Outlined.CloudOff)
                     TextButton(onClick = { refreshTick++ }) {
@@ -307,7 +335,7 @@ fun MangaScreen(
                     }
                 }
             }
-            chapters.isEmpty() -> item {
+            visibleChapters.isEmpty() -> item {
                 EmptyState(stringResource(R.string.manga_no_chapters_title), stringResource(R.string.manga_no_chapters_body))
             }
             else -> {
@@ -344,7 +372,7 @@ fun MangaScreen(
                             if (chapter.read) add(ListAction(Icons.Outlined.RemoveDone, res.getString(R.string.chapter_mark_unread)) { scope.launch { library.setRead(listOf(chapter.id), false) } })
                             else add(ListAction(Icons.Outlined.Done, res.getString(R.string.chapter_mark_read)) { scope.launch { library.setRead(listOf(chapter.id), true) } })
                             // Chapters come newest first: the ones after this are the earlier ones.
-                            val earlier = chapters.dropWhile { it.id != chapter.id }.drop(1)
+                            val earlier = visibleChapters.dropWhile { it.id != chapter.id }.drop(1)
                             if (earlier.isNotEmpty()) add(ListAction(Icons.Outlined.DoneAll, res.getString(R.string.chapter_mark_previous_read)) { scope.launch { library.setRead(earlier.map { it.id }, true) } })
                             if (!isLocal) add(
                                 when (state) {
@@ -376,12 +404,12 @@ fun MangaScreen(
     io.github.cascodombra.sumika.ui.common.SelectionBar(
         visible = selecting,
         count = selected.size,
-        allSelected = chapters.isNotEmpty() && selected.size == chapters.size,
+        allSelected = visibleChapters.isNotEmpty() && selected.size == visibleChapters.size,
         accent = accent,
-        onToggleAll = { if (selected.size == chapters.size) selected.clear() else { selected.clear(); selected.addAll(chapters.map { it.id }) } },
+        onToggleAll = { if (selected.size == visibleChapters.size) selected.clear() else { selected.clear(); selected.addAll(visibleChapters.map { it.id }) } },
         onClose = { endSelection() },
         actions = buildList {
-            val picked = { chapters.filter { it.id in selected } }
+            val picked = { visibleChapters.filter { it.id in selected } }
             if (!isLocal) add(ListAction(Icons.Rounded.Download, stringResource(R.string.manga_download)) {
                 download(picked().filter { it.id !in downloaded && queued[it.id] == null }.asReversed()); endSelection()
             })
@@ -392,6 +420,15 @@ fun MangaScreen(
     )
     }
     if (pickCategories) CategoryDialog(m.id) { pickCategories = false }
+    if (editScanlators) {
+        ScanlatorPriorityDialog(
+            mangaId = m.id,
+            chapters = chapters,
+            savedPriorities = scanlatorPriorities,
+            initialSkipDuplicates = skipDuplicates,
+            onDismiss = { editScanlators = false },
+        )
+    }
     if (migrating) {
         val extensions by app.extensions.extensions.collectAsStateWithLifecycle()
         val device = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
@@ -430,6 +467,7 @@ private fun SeriesMenu(
     title: String,
     onMigrate: () -> Unit,
     onCategories: (() -> Unit)?,
+    onScanlatorPriority: () -> Unit,
     onAllRead: () -> Unit,
     onAllUnread: () -> Unit,
     onClearHistory: () -> Unit,
@@ -448,6 +486,7 @@ private fun SeriesMenu(
                 )
             if (canMigrate) item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)
             onCategories?.let { item(R.string.library_categories, Icons.Outlined.Category, it) }
+            item(R.string.scanlator_priority_title, Icons.Outlined.Groups, onScanlatorPriority)
             item(R.string.series_mark_all_read, Icons.Outlined.DoneAll, onAllRead)
             item(R.string.series_mark_all_unread, Icons.Outlined.RemoveDone, onAllUnread)
             item(R.string.series_clear_history, Icons.Outlined.History, onClearHistory)
@@ -499,6 +538,165 @@ internal fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
+    )
+}
+
+@Composable
+private fun ScanlatorPriorityDialog(
+    mangaId: Long,
+    chapters: List<ChapterEntity>,
+    savedPriorities: List<ScanlatorPriority>,
+    initialSkipDuplicates: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val library = (context.applicationContext as SumikaApplication).library
+    val scope = rememberCoroutineScope()
+    val unknownLabel = stringResource(R.string.scanlator_unknown)
+    var skipDuplicates by remember(mangaId) { mutableStateOf(initialSkipDuplicates) }
+    val groups = remember(mangaId) {
+        availableScanlators(chapters, savedPriorities).toMutableStateList()
+    }
+    GlassDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.scanlator_priority_title), color = SumikaColors.textPrimary) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { skipDuplicates = !skipDuplicates }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.scanlator_skip_duplicates),
+                            color = SumikaColors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            stringResource(R.string.scanlator_skip_duplicates_hint),
+                            color = SumikaColors.textSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = skipDuplicates,
+                        onCheckedChange = { skipDuplicates = it },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = SumikaColors.accent,
+                            checkedThumbColor = SumikaColors.onAccent,
+                            uncheckedTrackColor = SumikaColors.textPrimary.copy(alpha = 0.14f),
+                            uncheckedBorderColor = SumikaColors.textPrimary.copy(alpha = 0.45f),
+                            uncheckedThumbColor = SumikaColors.textPrimary.copy(alpha = 0.85f),
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    stringResource(R.string.scanlator_priority_hint),
+                    color = SumikaColors.textSecondary,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                if (groups.isEmpty()) {
+                    Text(
+                        stringResource(R.string.scanlator_priority_empty),
+                        color = SumikaColors.textSecondary,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(groups, key = { _, name -> name }) { index, name ->
+                            val label = if (name.isEmpty()) unknownLabel else name
+                            val canMoveUp = index > 0
+                            val canMoveDown = index < groups.lastIndex
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SumikaColors.textPrimary.copy(alpha = 0.06f))
+                                    .border(1.dp, SumikaColors.textPrimary.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                    .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${index + 1}",
+                                    color = if (skipDuplicates && index == 0) SumikaColors.accent else SumikaColors.textSecondary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.width(24.dp),
+                                )
+                                Text(
+                                    label,
+                                    color = SumikaColors.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    enabled = canMoveUp,
+                                    onClick = {
+                                        val prev = groups[index - 1]
+                                        groups[index - 1] = groups[index]
+                                        groups[index] = prev
+                                    },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowUp,
+                                        stringResource(R.string.scanlator_move_up),
+                                        tint = if (canMoveUp) SumikaColors.textPrimary else SumikaColors.textSecondary.copy(alpha = 0.35f),
+                                    )
+                                }
+                                IconButton(
+                                    enabled = canMoveDown,
+                                    onClick = {
+                                        val next = groups[index + 1]
+                                        groups[index + 1] = groups[index]
+                                        groups[index] = next
+                                    },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        stringResource(R.string.scanlator_move_down),
+                                        tint = if (canMoveDown) SumikaColors.textPrimary else SumikaColors.textSecondary.copy(alpha = 0.35f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val ordered = groups.toList()
+                val skip = skipDuplicates
+                scope.launch {
+                    if (ordered.isNotEmpty()) library.setScanlatorPriority(mangaId, ordered)
+                    AppPrefs.setSkipDuplicates(context, mangaId, skip)
+                    onDismiss()
+                }
+            }) {
+                Text(stringResource(R.string.save), color = SumikaColors.accent, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary)
+            }
+        },
     )
 }
 

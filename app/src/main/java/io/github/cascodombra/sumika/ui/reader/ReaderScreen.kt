@@ -1097,7 +1097,7 @@ private fun ChapterListSheet(
     onDismiss: () -> Unit,
     onOpen: (Long) -> Unit,
 ) {
-    val chapters by library.chapters(mangaId).collectAsState(initial = null)
+    val chapters by library.visibleChapters(mangaId).collectAsState(initial = null)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(chapters != null) {
         val i = chapters?.indexOfFirst { it.id == currentId } ?: -1

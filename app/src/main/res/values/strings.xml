@@ -710,4 +710,13 @@
     <string name="settings_delete_after_watched">Delete after watching</string>
     <string name="settings_delete_after_watched_hint">A downloaded episode is deleted once you finish it.</string>
     <string name="player_offline">Downloaded</string>
+    <string name="scanlator_priority_title">Scanlator priority</string>
+    <string name="scanlator_priority_hint">When skipping duplicates, groups higher in this list are kept.</string>
+    <string name="scanlator_skip_duplicates">Skip duplicates</string>
+    <string name="scanlator_skip_duplicates_hint">Keep only one chapter per number, choosing the highest-ranked group.</string>
+    <string name="scanlator_unknown">Unknown group</string>
+    <string name="scanlator_priority_empty">No groups found yet.</string>
+    <string name="scanlator_move_up">Move up</string>
+    <string name="scanlator_move_down">Move down</string>
+    <string name="save">Save</string>
 </resources>
