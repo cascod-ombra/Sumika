@@ -406,6 +406,7 @@ fun AnimeLibrary() {
         arrangeAnime(rows.orEmpty(), filter, sort, ascending, category, links, query)
     }
 
+    val fresh = rows.orEmpty().sumOf { it.fresh }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(108.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
@@ -429,15 +430,13 @@ fun AnimeLibrary() {
                         AppPrefs.setAnimeLibrarySortAsc(context, ascending)
                     },
                     onHistory = { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY },
-                    checkLabel = stringResource(R.string.anime_check_updates),
                     running = progress.running,
-                    fresh = rows.orEmpty().sumOf { it.fresh },
-                    onCheck = {
-                        if (!progress.running) scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) }
-                        AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
-                    },
+                    fresh = fresh,
                     menu = listOf(
-                        LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES },
+                        LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), fresh) {
+                            if (!progress.running) scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) }
+                            AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
+                        },
                         LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES },
                     ),
                 )

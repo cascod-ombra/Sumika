@@ -15,10 +15,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,11 +44,11 @@ import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 
 /** One entry of the Library's ⋮ menu. */
-class LibraryMenuEntry(val icon: ImageVector, val label: String, val onClick: () -> Unit)
+class LibraryMenuEntry(val icon: ImageVector, val label: String, val count: Int = 0, val onClick: () -> Unit)
 
 /**
  * Header actions shared by the manga and the anime Library, so both look and behave the same:
- * filter, sort (tap again to flip the direction), History, check for new items (badge = new ones), ⋮.
+ * filter, sort (tap again to flip the direction), History, and ⋮ with Updates first (badge = new items).
  */
 @Composable
 fun RowScope.LibraryActions(
@@ -61,10 +60,8 @@ fun RowScope.LibraryActions(
     ascending: Boolean,
     onSort: (Int) -> Unit,
     onHistory: () -> Unit,
-    checkLabel: String,
     running: Boolean,
     fresh: Int,
-    onCheck: () -> Unit,
     menu: List<LibraryMenuEntry>,
 ) {
     var filterMenu by remember { mutableStateOf(false) }
@@ -74,7 +71,7 @@ fun RowScope.LibraryActions(
     Box {
         IconButton(onClick = { filterMenu = true }) {
             BadgedBox(badge = { if (filter != 0) Badge(containerColor = SumikaColors.accent) }) {
-                Icon(Icons.Outlined.FilterList, stringResource(R.string.library_filter), tint = SumikaColors.textPrimary)
+                Icon(Icons.Outlined.FilterAlt, stringResource(R.string.library_filter), tint = SumikaColors.textPrimary)
             }
         }
         DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }, containerColor = GlassMenu, shape = shape, border = GlassPopupBorder) {
@@ -108,25 +105,23 @@ fun RowScope.LibraryActions(
     IconButton(onClick = onHistory) {
         Icon(Icons.Outlined.History, stringResource(R.string.library_history), tint = SumikaColors.textPrimary)
     }
-    IconButton(onClick = onCheck) {
-        if (running) {
-            CircularProgressIndicator(color = SumikaColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-        } else {
-            BadgedBox(badge = {
-                if (fresh > 0) Badge(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent) {
-                    Text(if (fresh > 99) "99+" else fresh.toString())
-                }
-            }) { Icon(Icons.Outlined.NewReleases, checkLabel, tint = SumikaColors.textPrimary) }
-        }
-    }
     Box {
         IconButton(onClick = { moreMenu = true }) {
-            Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = SumikaColors.textPrimary)
+            if (running) {
+                CircularProgressIndicator(color = SumikaColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+            } else {
+                // New chapters or episodes show as a number on ⋮; Updates inside it opens them.
+                BadgedBox(badge = {
+                    if (fresh > 0) Badge(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent) {
+                        Text(if (fresh > 99) "99+" else fresh.toString())
+                    }
+                }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = SumikaColors.textPrimary) }
+            }
         }
         DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = GlassMenu, shape = shape, border = GlassPopupBorder) {
             menu.forEach { e ->
                 DropdownMenuItem(
-                    text = { Text(e.label, color = SumikaColors.textPrimary) },
+                    text = { Text(if (e.count > 0) "${e.label} (${e.count})" else e.label, color = SumikaColors.textPrimary) },
                     leadingIcon = { Icon(e.icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { moreMenu = false; e.onClick() },
                 )

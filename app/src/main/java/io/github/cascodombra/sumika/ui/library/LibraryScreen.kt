@@ -152,6 +152,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     }
     val res = context.resources
 
+    val fresh = rows.orEmpty().sumOf { it.fresh }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(108.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
@@ -176,15 +177,13 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                         AppPrefs.setLibrarySortAsc(context, ascending)
                     },
                     onHistory = { onPage(LibraryPage.HISTORY) },
-                    checkLabel = stringResource(R.string.library_check_updates),
                     running = progress.running,
-                    fresh = rows.orEmpty().sumOf { it.fresh },
-                    onCheck = {
-                        if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
-                        onPage(LibraryPage.UPDATES)
-                    },
+                    fresh = fresh,
                     menu = listOf(
-                        LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates)) { onPage(LibraryPage.UPDATES) },
+                        LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), fresh) {
+                            if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
+                            onPage(LibraryPage.UPDATES)
+                        },
                         LibraryMenuEntry(Icons.Outlined.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) },
                         LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { onPage(LibraryPage.CATEGORIES) },
                     ),
