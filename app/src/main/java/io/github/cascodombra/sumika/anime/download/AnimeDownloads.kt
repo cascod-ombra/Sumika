@@ -1390,10 +1390,17 @@ class AnimeDownloads(
             .build()
         val key = keyFactory.buildCacheKey(spec)
         val redirected = ContentMetadata.getRedirectedUri(cache.getContentMetadata(key)) ?: uri
+        val cacheMissSource = object : DataSource {
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {}
+            override fun open(dataSpec: DataSpec): Long = throw IOException("Cache miss")
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+            override fun getUri(): Uri? = null
+            override fun close() {}
+        }
         val cacheOnly = CacheDataSource.Factory()
             .setCache(cache)
             .setCacheKeyFactory(keyFactory)
-            .setUpstreamDataSourceFactory(DataSource.Factory { throw IOException("Cache miss") })
+            .setUpstreamDataSourceFactory(DataSource.Factory { cacheMissSource })
             .setCacheWriteDataSinkFactory(null)
             .setFlags(0)
             .createDataSource()
