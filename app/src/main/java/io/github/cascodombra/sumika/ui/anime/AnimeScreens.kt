@@ -150,7 +150,7 @@ private fun engine(): AnimeEngine {
 }
 
 private object AnimeHomeCache {
-    var popularSource = 0L
+    var popularKey = ""
     var popular: List<SAnime> = emptyList()
     var popularAt = 0L
     var recSeeds: List<Int> = emptyList()
@@ -174,21 +174,23 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val favorite = remember(extensions, favoriteId) { favoriteId.takeIf { it != 0L }?.let { library.source(it) } }
     val scope = rememberCoroutineScope()
 
-    val popular by produceState(AnimeHomeCache.popular.takeIf { AnimeHomeCache.popularSource == favoriteId }.orEmpty(), favorite) {
+    var sortKey by remember(favoriteId) { mutableStateOf(io.github.cascodombra.sumika.ui.home.PopularSort.saved(context, favoriteId)) }
+    val sortOptions = remember(favorite) {
+        (favorite as? AnimeCatalogueSource)?.let {
+            io.github.cascodombra.sumika.ui.home.PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), it.supportsLatest, io.github.cascodombra.sumika.ui.home.PopularSort.animeSortValues(it))
+        }.orEmpty()
+    }
+    val cacheKey = "$favoriteId|$sortKey"
+    val popular by produceState(AnimeHomeCache.popular.takeIf { AnimeHomeCache.popularKey == cacheKey }.orEmpty(), favorite, sortKey) {
         val src = favorite as? AnimeCatalogueSource ?: return@produceState
-        if (AnimeHomeCache.popularSource == favoriteId && System.currentTimeMillis() - AnimeHomeCache.popularAt < AnimeHomeCache.TTL) return@produceState
-        runCatching { withContext(Dispatchers.IO) { src.getPopularAnime(1).animes } }.onSuccess {
-            AnimeHomeCache.popularSource = favoriteId
+        if (AnimeHomeCache.popularKey == cacheKey && System.currentTimeMillis() - AnimeHomeCache.popularAt < AnimeHomeCache.TTL) return@produceState
+        value = emptyList()
+        runCatching { withContext(Dispatchers.IO) { io.github.cascodombra.sumika.ui.home.PopularSort.loadAnime(src, sortKey) } }.onSuccess {
+            AnimeHomeCache.popularKey = cacheKey
             AnimeHomeCache.popular = it
             AnimeHomeCache.popularAt = System.currentTimeMillis()
             value = it
         }
-    }
-    val wrappedYear = remember { io.github.cascodombra.sumika.ui.home.wrappedYear() }
-    val wrapped by produceState<io.github.cascodombra.sumika.data.WrappedStats?>(null, history) { value = library.wrapped(wrappedYear) }
-    var showWrapped by remember { mutableStateOf(false) }
-    if (showWrapped) wrapped?.let { w ->
-        io.github.cascodombra.sumika.ui.wrapped.WrappedScreen(w, cover = { animeCoverRequest(context, library.source(it.source ?: 0), it.thumbnailUrl) }) { showWrapped = false }
     }
     val seeds = remember(history) { history.orEmpty().mapNotNull { it.anime.anilistId }.distinct().take(6) }
     val recs by produceState(AnimeHomeCache.recs.takeIf { AnimeHomeCache.recSeeds == seeds }.orEmpty(), seeds, rows) {
@@ -203,7 +205,6 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
-        wrapped?.let { w -> item(key = "wrapped") { io.github.cascodombra.sumika.ui.wrapped.WrappedCard(w) { showWrapped = true } } }
         val list = history.orEmpty()
         val cont = list.firstOrNull()
         if (cont != null) {
@@ -224,11 +225,11 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                 }
             }
         }
-        if (list.size > 1) {
+        if (list.isNotEmpty()) {
             item(key = "history") {
                 Column {
                     SectionHeader(stringResource(R.string.anime_recent), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY }
-                    CoverRow(list.drop(1), key = { it.anime.id }) { h ->
+                    CoverRow(list, key = { it.anime.id }) { h ->
                         CoverCard(
                             title = h.anime.title,
                             cover = animeCoverRequest(context, library.source(h.anime.source), h.anime.thumbnailUrl),
@@ -258,6 +259,8 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
             item(key = "popular") {
                 Column {
                     SectionHeader(stringResource(R.string.home_popular_on, favorite.name))
+                    io.github.cascodombra.sumika.ui.home.SortChips(sortOptions, sortKey) { sortKey = it; io.github.cascodombra.sumika.ui.home.PopularSort.save(context, favoriteId, it) }
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 10.dp))
                     if (popular.isEmpty()) {
                         Text(stringResource(R.string.home_loading), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
                     } else {
@@ -703,10 +706,13 @@ private fun AnimeDetail(animeId: Long) {
                         onClearHistory = { scope.launch { library.clearHistory(a.id) } },
                     )
                 }
-                Text(
-                    a.title, color = SumikaColors.textPrimary, fontSize = 30.sp, fontWeight = FontWeight.Black, lineHeight = 34.sp,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 8.dp),
+                // Anime headers often show a still instead of the cover: the cover is drawn next to the title.
+                io.github.cascodombra.sumika.ui.common.HeaderTitle(
+                    a.title,
+                    cover = a.thumbnailUrl?.let { animeCoverRequest(context, source, it) },
+                    showCover = a.backgroundUrl != null || androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600,
+                    fontSize = 30.sp,
+                    modifier = Modifier.align(Alignment.BottomStart),
                 )
             }
         }

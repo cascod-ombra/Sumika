@@ -57,7 +57,7 @@ import kotlinx.coroutines.withContext
 
 /** Home rows that come from the network, kept for the process so switching tabs does not refetch. */
 private object HomeCache {
-    var popularSource = 0L
+    var popularKey = ""
     var popular: List<SManga> = emptyList()
     var popularAt = 0L
     var recSeeds: List<Int> = emptyList()
@@ -90,11 +90,19 @@ fun MangaHome(
     val favoriteId = remember { AppPrefs.favoriteSource(context) }
     val favorite = favoriteId.takeIf { it != 0L }?.let { library.source(it) }
 
-    val popular by produceState(HomeCache.popular.takeIf { HomeCache.popularSource == favoriteId }.orEmpty(), favorite) {
+    var sortKey by remember(favoriteId) { mutableStateOf(PopularSort.saved(context, favoriteId)) }
+    val sortOptions = remember(favorite) {
+        (favorite as? CatalogueSource)?.let {
+            PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), it.supportsLatest, PopularSort.mangaSortValues(it))
+        }.orEmpty()
+    }
+    val cacheKey = "$favoriteId|$sortKey"
+    val popular by produceState(HomeCache.popular.takeIf { HomeCache.popularKey == cacheKey }.orEmpty(), favorite, sortKey) {
         val src = favorite as? CatalogueSource ?: return@produceState
-        if (HomeCache.popularSource == favoriteId && System.currentTimeMillis() - HomeCache.popularAt < HomeCache.TTL) return@produceState
-        runCatching { withContext(Dispatchers.IO) { src.getPopularManga(1).mangas } }.onSuccess {
-            HomeCache.popularSource = favoriteId
+        if (HomeCache.popularKey == cacheKey && System.currentTimeMillis() - HomeCache.popularAt < HomeCache.TTL) return@produceState
+        value = emptyList()
+        runCatching { withContext(Dispatchers.IO) { PopularSort.loadManga(src, sortKey) } }.onSuccess {
+            HomeCache.popularKey = cacheKey
             HomeCache.popular = it
             HomeCache.popularAt = System.currentTimeMillis()
             value = it
@@ -112,16 +120,9 @@ fun MangaHome(
         }
     }
 
-    val wrappedYear = remember { wrappedYear() }
-    val wrapped by produceState<io.github.cascodombra.sumika.data.WrappedStats?>(null, history) { value = library.wrapped(wrappedYear) }
-    var showWrapped by remember { mutableStateOf(false) }
-    if (showWrapped) wrapped?.let { w ->
-        io.github.cascodombra.sumika.ui.wrapped.WrappedScreen(w, cover = { coverRequest(context, library.source(it.source ?: 0), it.thumbnailUrl) }) { showWrapped = false }
-    }
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
-        wrapped?.let { w -> item(key = "wrapped") { io.github.cascodombra.sumika.ui.wrapped.WrappedCard(w) { showWrapped = true } } }
         val list = history.orEmpty()
         val cont = list.firstOrNull()
         if (cont != null) {
@@ -140,11 +141,11 @@ fun MangaHome(
                 }
             }
         }
-        if (list.size > 1) {
+        if (list.isNotEmpty()) {
             item(key = "history") {
                 Column {
                     SectionHeader(stringResource(R.string.home_recent), stringResource(R.string.home_see_all), onSeeHistory)
-                    CoverRow(list.drop(1), key = { it.manga.id }) { h ->
+                    CoverRow(list, key = { it.manga.id }) { h ->
                         CoverCard(
                             title = h.manga.title,
                             cover = coverRequest(context, library.source(h.manga.source), h.manga.thumbnailUrl),
@@ -174,6 +175,8 @@ fun MangaHome(
             item(key = "popular") {
                 Column {
                     SectionHeader(stringResource(R.string.home_popular_on, favorite.name), stringResource(R.string.home_see_all)) { onBrowseSource(favorite.id) }
+                    SortChips(sortOptions, sortKey) { sortKey = it; PopularSort.save(context, favoriteId, it) }
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 10.dp))
                     if (popular.isEmpty()) {
                         Text(stringResource(R.string.home_loading), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
                     } else {

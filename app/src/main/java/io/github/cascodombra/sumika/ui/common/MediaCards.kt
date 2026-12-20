@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -173,5 +174,42 @@ fun ContinueCard(cover: Any?, color: Color, title: String, line1: String, line2:
             Text(line1, color = SumikaColors.textPrimary.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (line2 != null) Text(line2, color = SumikaColors.textPrimary.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 2)
         }
+    }
+}
+
+/**
+ * Series title at the bottom of the cover header. When the background does not show the whole cover
+ * (wide screens crop it, anime often use a still instead) the cover is drawn whole next to the title.
+ */
+@Composable
+fun HeaderTitle(title: String, cover: Any?, showCover: Boolean, fontSize: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier) {
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+    androidx.compose.foundation.layout.Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        if (showCover && cover != null) {
+            coil3.compose.AsyncImage(
+                model = cover,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .size(if (wide) 150.dp else 104.dp, if (wide) 220.dp else 152.dp)
+                    .then(androidx.compose.ui.Modifier.shadow(12.dp, RoundedCornerShape(12.dp)))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SumikaColors.cardSurface),
+            )
+            androidx.compose.foundation.layout.Spacer(Modifier.width(16.dp))
+        }
+        Text(
+            title,
+            color = SumikaColors.textPrimary,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Black,
+            lineHeight = fontSize * 1.12f,
+            maxLines = 3,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

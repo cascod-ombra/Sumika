@@ -345,3 +345,53 @@ fun WrappedCard(stats: WrappedStats, onClick: () -> Unit) {
         }
     }
 }
+
+/**
+ * Settings entries for the Wrapped, one for manga and one for anime. Stats are counted only when a row
+ * is tapped, so the anime engine stays asleep until then.
+ */
+@Composable
+fun WrappedRows() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val app = context.applicationContext as io.github.cascodombra.sumika.SumikaApplication
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val year = androidx.compose.runtime.remember { io.github.cascodombra.sumika.ui.home.wrappedYear() }
+    var shown by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Pair<WrappedStats, Boolean>?>(null) }
+    var empty by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    io.github.cascodombra.sumika.designsystem.components.GroupTitle(
+        stringResource(R.string.wrapped_group, year),
+        modifier = androidx.compose.ui.Modifier.padding(horizontal = 16.dp),
+    )
+    io.github.cascodombra.sumika.designsystem.components.NavigationRow(
+        androidx.compose.material.icons.Icons.Outlined.AutoAwesome,
+        stringResource(R.string.wrapped_brand_manga, year),
+        stringResource(R.string.wrapped_row_sub_manga),
+    ) {
+        scope.launch { app.library.wrapped(year)?.let { shown = it to false } ?: run { empty = true } }
+    }
+    io.github.cascodombra.sumika.designsystem.components.NavigationRow(
+        androidx.compose.material.icons.Icons.Outlined.AutoAwesome,
+        stringResource(R.string.wrapped_brand_anime, year),
+        stringResource(R.string.wrapped_row_sub_anime),
+    ) {
+        scope.launch { app.animeEngine().library.wrapped(year)?.let { shown = it to true } ?: run { empty = true } }
+    }
+    if (empty) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { empty = false },
+            containerColor = io.github.cascodombra.sumika.designsystem.theme.SumikaColors.elevatedSurface,
+            text = { Text(stringResource(R.string.wrapped_empty), color = io.github.cascodombra.sumika.designsystem.theme.SumikaColors.textPrimary) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { empty = false }) {
+                    Text(stringResource(R.string.done), color = io.github.cascodombra.sumika.designsystem.theme.SumikaColors.accent)
+                }
+            },
+        )
+    }
+    shown?.let { (stats, anime) ->
+        WrappedScreen(stats, cover = {
+            if (anime) io.github.cascodombra.sumika.image.animeCoverRequest(context, app.animeEngine().library.source(it.source ?: 0), it.thumbnailUrl)
+            else io.github.cascodombra.sumika.image.coverRequest(context, app.library.source(it.source ?: 0), it.thumbnailUrl)
+        }) { shown = null }
+    }
+}

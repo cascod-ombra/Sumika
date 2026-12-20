@@ -592,4 +592,10 @@
     <string name="ext_repo_kind_anime">Anime · many sources, Italian ones too</string>
     <string name="ext_repo_use">Use</string>
     <string name="ext_repo_picked">Selected</string>
+    <string name="home_sort_popular">Popular</string>
+    <string name="home_sort_latest">Latest</string>
+    <string name="wrapped_group">Your %1$d</string>
+    <string name="wrapped_row_sub_manga">Time, top series, genres and reading habits</string>
+    <string name="wrapped_row_sub_anime">Time, top series, genres and watching habits</string>
+    <string name="wrapped_empty">Nothing to show yet: read or watch for at least a minute this year.</string>
 </resources>

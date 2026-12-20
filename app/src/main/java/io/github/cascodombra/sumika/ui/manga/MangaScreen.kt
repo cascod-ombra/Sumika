@@ -477,15 +477,13 @@ private fun Header(
             Spacer(Modifier.width(6.dp))
             menu()
         }
-        Text(
+        // On phones the cover fills the header; on wide screens it is cropped, so it is shown whole too.
+        io.github.cascodombra.sumika.ui.common.HeaderTitle(
             manga.title,
-            color = SumikaColors.textPrimary,
+            cover = request,
+            showCover = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600,
             fontSize = 32.sp,
-            fontWeight = FontWeight.Black,
-            lineHeight = 36.sp,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.align(Alignment.BottomStart),
         )
     }
 }

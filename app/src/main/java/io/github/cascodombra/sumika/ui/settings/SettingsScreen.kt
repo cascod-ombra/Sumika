@@ -122,6 +122,7 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
             item { ScreenHeader(stringResource(R.string.tab_settings)) }
             item { AppCard() }
             item(key = "update") { UpdateRow() }
+            item(key = "wrapped") { io.github.cascodombra.sumika.ui.wrapped.WrappedRows() }
             SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
                 item(key = "g-$group") {
                     GroupTitle(stringResource(group), modifier = Modifier.padding(horizontal = 16.dp))
