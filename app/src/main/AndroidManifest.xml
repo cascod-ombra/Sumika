@@ -25,6 +25,13 @@
             android:supportsPictureInPicture="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sumika" android:host="anilist-auth" />
+                <data android:scheme="sumika" android:host="mal-auth" />
+            </intent-filter>
         </activity>
 
         <!-- App icon variants: exactly one alias is enabled (Settings > Appearance > App icon). -->

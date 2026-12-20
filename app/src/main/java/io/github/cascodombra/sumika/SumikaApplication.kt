@@ -36,6 +36,7 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
             .build()
     }
 
+    val tracking by lazy { io.github.cascodombra.sumika.tracking.Accounts(this) }
     val updater: AppUpdater by lazy { AppUpdater(this, http, appScope) }
 
     val extensions: ExtensionManager by lazy { ExtensionManager(this, appScope) }

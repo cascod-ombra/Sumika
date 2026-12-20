@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
         ThemeState.light = AppPrefs.lightTheme(this)
         applySystemBars()
         super.onCreate(savedInstanceState)
+        handleLogin(intent)
         ThemeState.choice = AppPrefs.theme(this)
         ThemeState.coverColors = AppPrefs.coverColors(this)
         LogoState.color = AppPrefs.logo(this)
@@ -62,7 +63,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleLogin(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_UPDATES, false)) openUpdates.value = true
+    }
+
+    private fun handleLogin(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW) return
+        val callback = intent.dataString ?: return
+        intent.data = null
+        (application as SumikaApplication).tracking.finish(callback)
     }
 
     companion object {

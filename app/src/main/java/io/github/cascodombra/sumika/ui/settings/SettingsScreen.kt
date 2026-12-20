@@ -174,6 +174,16 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
                 SettingsPage.DOWNLOADS -> DownloadSettingsPage()
                 SettingsPage.STORAGE -> StorageSettingsPage()
                 SettingsPage.SECURITY -> SecuritySettingsPage()
+                SettingsPage.TRACKING -> {
+                    val accounts = (LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).tracking
+                    val connected by accounts.connected.collectAsState()
+                    io.github.cascodombra.sumika.tracking.Service.entries.forEach { service ->
+                        val active = service in connected
+                        NavigationRow(Icons.Outlined.Sync, service.label, if (active) "Log out" else "Log in") {
+                            if (active) accounts.logout(service) else accounts.login(service)
+                        }
+                    }
+                }
                 SettingsPage.BACKUP -> BackupSettingsPage()
                 else -> EmptyState(
                     title = stringResource(R.string.settings_coming_title),
