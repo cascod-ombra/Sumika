@@ -1,9 +1,7 @@
 package io.github.cascodombra.sumika.extension.repo
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.protobuf.ProtoBuf
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.BufferedSource
@@ -74,7 +72,7 @@ class StoreClient(private val http: () -> OkHttpClient) {
                     else -> json.decodeFromString<StoreIndex>(text).toStore(url)
                 }
             }
-            else -> ProtoBuf.decodeFromByteArray<StoreIndex>(bytes).toStore(url)
+            else -> StoreProto.index(bytes).toStore(url)
         }
     }
 
@@ -112,14 +110,14 @@ class StoreClient(private val http: () -> OkHttpClient) {
             if (firstByte(bytes) == '{'.code.toByte()) {
                 json.decodeFromString<StoreIndex.ExtensionList>(bytes.decodeToString())
             } else {
-                ProtoBuf.decodeFromByteArray<StoreIndex.ExtensionList>(bytes)
+                StoreProto.list(bytes)
             }
         } else {
             val bytes = get(store.indexUrl)
             val index = if (firstByte(bytes) == '{'.code.toByte()) {
                 json.decodeFromString<StoreIndex>(bytes.decodeToString())
             } else {
-                ProtoBuf.decodeFromByteArray<StoreIndex>(bytes)
+                StoreProto.index(bytes)
             }
             index.extensionList ?: StoreIndex.ExtensionList()
         }

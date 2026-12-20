@@ -45,6 +45,14 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.RemoveDone
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +97,7 @@ import coil3.network.httpHeaders
 import coil3.toBitmap
 import eu.kanade.tachiyomi.source.model.SManga
 import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.ui.explore.safeFilters
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.ChapterEntity
 import io.github.cascodombra.sumika.data.MangaEntity
@@ -117,7 +126,7 @@ private const val SCORES_AFTER_MS = 7 * 24 * 3600 * 1000L
  * questa pagina viene dalla copertina.
  */
 @Composable
-fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
+fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit, onOpenManga: (Long) -> Unit = {}) {
     val context = LocalContext.current
     val app = context.applicationContext as SumikaApplication
     val missingSource = stringResource(R.string.manga_missing_source)
@@ -187,6 +196,7 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
     val queued = remember(queue) { queue.associateBy { it.chapterId } }
     val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
     var pickCategories by remember { mutableStateOf(false) }
+    var migrating by remember { mutableStateOf(false) }
     fun download(list: List<ChapterEntity>) = downloads.enqueue(
         list.map { DownloadItem(it.id, m.id, m.title, it.name) },
     )
@@ -195,7 +205,24 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
         Modifier.fillMaxSize().background(SumikaColors.background),
         contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp),
     ) {
-        item { Header(m, source, accent, onBack, onRefresh = { refreshTick++ }, refreshing = refreshing) }
+        item {
+            Header(m, source, accent, onBack, onRefresh = { refreshTick++ }, refreshing = refreshing) {
+                SeriesMenu(
+                    canMigrate = !isLocal,
+                    webUrl = remember(m.url, source) {
+                        (source as? eu.kanade.tachiyomi.source.online.HttpSource)?.let { s ->
+                            runCatching { s.getMangaUrl(eu.kanade.tachiyomi.source.model.SManga.create().apply { url = m.url; title = m.title }) }.getOrNull()
+                        }
+                    },
+                    title = m.title,
+                    onMigrate = { migrating = true },
+                    onCategories = if (m.favorite && categories.isNotEmpty()) ({ pickCategories = true }) else null,
+                    onAllRead = { scope.launch { library.setRead(chapters.map { it.id }, true) } },
+                    onAllUnread = { scope.launch { library.setRead(chapters.map { it.id }, false) } },
+                    onClearHistory = { scope.launch { library.clearHistory(m.id) } },
+                )
+            }
+        }
         item {
             InfoRow(
                 manga = m,
@@ -274,6 +301,77 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
         }
     }
     if (pickCategories) CategoryDialog(m.id) { pickCategories = false }
+    if (migrating) {
+        val extensions by app.extensions.extensions.collectAsStateWithLifecycle()
+        val device = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+        val targets = remember(extensions) {
+            val loaded = extensions.filterIsInstance<io.github.cascodombra.sumika.extension.Extension.Loaded>()
+            val langs = io.github.cascodombra.sumika.ui.common.SourceLanguages.enabled(
+                io.github.cascodombra.sumika.ui.common.SourceLanguages.saved(context, false), device,
+                loaded.map { e -> e.sources.mapNotNull { (it as? eu.kanade.tachiyomi.source.CatalogueSource)?.lang }.toSet() },
+            )
+            loaded.flatMap { it.sources }.filterIsInstance<eu.kanade.tachiyomi.source.CatalogueSource>()
+                .filter { it.id != m.source && it.lang in langs }.sortedBy { it.name.lowercase() }
+        }
+        io.github.cascodombra.sumika.ui.common.MigrateScreen(
+            title = m.title,
+            fromSource = source?.name ?: stringResource(R.string.manga_missing_source_short),
+            sources = targets,
+            sourceId = { it.id },
+            sourceName = { s -> if (targets.count { it.name == s.name } > 1) "${s.name} (${s.lang.uppercase()})" else s.name },
+            search = { s, q -> kotlinx.coroutines.withContext(Dispatchers.IO) { s.getSearchManga(1, q, s.safeFilters()).mangas } },
+            resultKey = { it.url },
+            resultTitle = { it.title },
+            card = { s, t, click -> io.github.cascodombra.sumika.ui.explore.MangaCard(s, t, click) },
+            withCategories = true,
+            migrate = { s, t, o -> library.migrate(m.id, s, t, o) },
+            onDone = { newId -> migrating = false; onOpenManga(newId) },
+            onDismiss = { migrating = false },
+        )
+    }
+}
+
+/** The ⋮ menu of a series page. */
+@Composable
+private fun SeriesMenu(
+    canMigrate: Boolean,
+    webUrl: String?,
+    title: String,
+    onMigrate: () -> Unit,
+    onCategories: (() -> Unit)?,
+    onAllRead: () -> Unit,
+    onAllUnread: () -> Unit,
+    onClearHistory: () -> Unit,
+) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        CircleButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = SumikaColors.elevatedSurface) {
+            @Composable
+            fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(label), color = Color.White) },
+                    leadingIcon = { Icon(icon, null, tint = Color.White) },
+                    onClick = { open = false; action() },
+                )
+            if (canMigrate) item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)
+            onCategories?.let { item(R.string.library_categories, Icons.Outlined.Category, it) }
+            item(R.string.series_mark_all_read, Icons.Outlined.DoneAll, onAllRead)
+            item(R.string.series_mark_all_unread, Icons.Outlined.RemoveDone, onAllUnread)
+            item(R.string.series_clear_history, Icons.Outlined.History, onClearHistory)
+            if (webUrl != null) {
+                item(R.string.series_open_web, Icons.Outlined.OpenInBrowser) {
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(webUrl))) }
+                }
+                item(R.string.series_share, Icons.Outlined.Share) {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, "$title\n$webUrl")
+                    context.startActivity(android.content.Intent.createChooser(send, null))
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -344,6 +442,7 @@ private fun Header(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     refreshing: Boolean,
+    menu: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val request = remember(manga.thumbnailUrl) { coverRequest(context, source, manga.thumbnailUrl) }
@@ -375,6 +474,8 @@ private fun Header(
             } else {
                 CircleButton(Icons.Outlined.Refresh, stringResource(R.string.manga_refresh), onRefresh)
             }
+            Spacer(Modifier.width(6.dp))
+            menu()
         }
         Text(
             manga.title,

@@ -122,6 +122,46 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         chapterDao.sync(mangaId, fresh)
     }
 
+    /**
+     * Moves a series to another source: the new entry joins the library with the read chapters,
+     * reading time and (optionally) categories of the old one. Returns the new id.
+     */
+    suspend fun migrate(fromId: Long, source: Source, target: SManga, options: MigrationOptions): Long = withContext(Dispatchers.IO) {
+        val old = mangaDao.get(fromId) ?: error("Series not found")
+        val toId = open(source, target)
+        if (toId == fromId) return@withContext toId
+        refresh(toId)
+        val oldChapters = chapterDao.list(fromId)
+        val newChapters = chapterDao.list(toId)
+        // Never swap a series for an empty one: the library entry and its progress would look lost.
+        if (newChapters.isEmpty() && oldChapters.isNotEmpty()) throw EmptyMigrationTarget()
+        if (options.chapters) {
+            val moved = transferProgress(
+                oldChapters.map { Progress(it.number, it.read, it.lastPage.toLong(), it.readMillis, it.lastReadAt) },
+                newChapters.map { it.number },
+            )
+            val changed = newChapters.zip(moved).mapNotNull { (c, p) ->
+                p?.let { c.copy(read = c.read || it.done, lastPage = if (it.done) c.lastPage else it.position.toInt(), readMillis = c.readMillis + it.millis, lastReadAt = maxOf(c.lastReadAt, it.lastAt)) }
+            }
+            if (changed.isNotEmpty()) chapterDao.update(changed)
+        }
+        val fresh = mangaDao.get(toId)!!
+        mangaDao.update(
+            fresh.copy(
+                favorite = true,
+                dateAdded = if (old.favorite && old.dateAdded > 0) old.dateAdded else System.currentTimeMillis(),
+                readerMode = fresh.readerMode ?: old.readerMode,
+                readMillis = fresh.readMillis + if (options.chapters) old.readMillis else 0,
+                lastReadAt = maxOf(fresh.lastReadAt, if (options.chapters) old.lastReadAt else 0),
+            ),
+        )
+        // Time is moved, not copied: counted once in stats even if the original stays or comes back later.
+        if (options.chapters) clearHistory(fromId)
+        if (options.categories) categoryDao.setCategories(toId, categoryDao.categoriesOf(fromId))
+        if (!options.keepOriginal) mangaDao.setFavorite(fromId, false, old.dateAdded)
+        toId
+    }
+
     suspend fun setFavorite(mangaId: Long, favorite: Boolean) =
         mangaDao.setFavorite(mangaId, favorite, System.currentTimeMillis())
 

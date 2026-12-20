@@ -231,7 +231,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         openManga?.let { id ->
             CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-                    MangaScreen(mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it })
+                    MangaScreen(mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it }, onOpenManga = { openManga = it })
                 }
             }
         }

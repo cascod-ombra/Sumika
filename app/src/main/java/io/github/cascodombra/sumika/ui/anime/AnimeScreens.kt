@@ -38,6 +38,12 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.RemoveDone
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -589,6 +595,35 @@ private fun AnimeDetail(animeId: Long) {
 
     val a = anime ?: return
     val source = library.source(a.source)
+    var migrating by remember { mutableStateOf(false) }
+    if (migrating) {
+        val extensions by engine().extensions.extensions.collectAsStateWithLifecycle()
+        val device = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+        val targets = remember(extensions) {
+            val loaded = extensions.filterIsInstance<io.github.cascodombra.sumika.extension.Extension.Loaded>()
+            val langs = io.github.cascodombra.sumika.ui.common.SourceLanguages.enabled(
+                io.github.cascodombra.sumika.ui.common.SourceLanguages.saved(context, true), device,
+                loaded.map { e -> e.animeSources.map { it.lang }.toSet() },
+            )
+            loaded.flatMap { it.animeSources }.filterIsInstance<eu.kanade.tachiyomi.animesource.AnimeCatalogueSource>()
+                .filter { it.id != a.source && it.lang in langs }.sortedBy { it.name.lowercase() }
+        }
+        io.github.cascodombra.sumika.ui.common.MigrateScreen(
+            title = a.title,
+            fromSource = source?.name ?: stringResource(R.string.manga_missing_source_short),
+            sources = targets,
+            sourceId = { it.id },
+            sourceName = { s -> if (targets.count { it.name == s.name } > 1) "${s.name} (${s.lang.uppercase()})" else s.name },
+            search = { s, q -> kotlinx.coroutines.withContext(Dispatchers.IO) { s.getSearchAnime(1, q, s.safeFilters()).animes } },
+            resultKey = { it.url },
+            resultTitle = { it.title },
+            card = { s, t, click -> AnimeCard(s, t, click) },
+            withCategories = false,
+            migrate = { s, t, o -> library.migrate(a.id, s, t, o) },
+            onDone = { newId -> migrating = false; AnimeNav.openAnime = newId },
+            onDismiss = { migrating = false },
+        )
+    }
 
     LaunchedEffect(a.thumbnailUrl, a.coverColorDone) {
         if (a.coverColorDone || a.thumbnailUrl.isNullOrBlank()) return@LaunchedEffect
@@ -647,6 +682,19 @@ private fun AnimeDetail(animeId: Long) {
                     } else {
                         CircleButton(Icons.Outlined.Refresh, stringResource(R.string.manga_refresh)) { refreshTick++ }
                     }
+                    Spacer(Modifier.width(6.dp))
+                    AnimeMenu(
+                        webUrl = remember(a.url, source) {
+                            (source as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.let { s ->
+                                runCatching { s.getAnimeUrl(eu.kanade.tachiyomi.animesource.model.SAnime.create().apply { url = a.url; title = a.title }) }.getOrNull()
+                            }
+                        },
+                        title = a.title,
+                        onMigrate = { migrating = true },
+                        onAllSeen = { scope.launch { library.setSeen(episodes.map { it.id }, true) } },
+                        onAllUnseen = { scope.launch { library.setSeen(episodes.map { it.id }, false) } },
+                        onClearHistory = { scope.launch { library.clearHistory(a.id) } },
+                    )
                 }
                 Text(
                     a.title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black, lineHeight = 34.sp,
@@ -873,5 +921,45 @@ private fun android.content.Context.openUrl(url: String) {
             android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
         )
+    }
+}
+
+/** The ⋮ menu of an anime page. */
+@Composable
+private fun AnimeMenu(
+    webUrl: String?,
+    title: String,
+    onMigrate: () -> Unit,
+    onAllSeen: () -> Unit,
+    onAllUnseen: () -> Unit,
+    onClearHistory: () -> Unit,
+) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        CircleButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = SumikaColors.elevatedSurface) {
+            @Composable
+            fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(label), color = Color.White) },
+                    leadingIcon = { Icon(icon, null, tint = Color.White) },
+                    onClick = { open = false; action() },
+                )
+            item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)
+            item(R.string.series_mark_all_seen, Icons.Outlined.DoneAll, onAllSeen)
+            item(R.string.series_mark_all_unseen, Icons.Outlined.RemoveDone, onAllUnseen)
+            item(R.string.series_clear_watch_history, Icons.Outlined.History, onClearHistory)
+            if (webUrl != null) {
+                item(R.string.series_open_web, Icons.Outlined.OpenInBrowser) {
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(webUrl))) }
+                }
+                item(R.string.series_share, Icons.Outlined.Share) {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, "$title\n$webUrl")
+                    context.startActivity(android.content.Intent.createChooser(send, null))
+                }
+            }
+        }
     }
 }

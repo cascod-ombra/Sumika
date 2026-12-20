@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
@@ -97,6 +98,7 @@ enum class SettingsPage(
     val phase: Int,
 ) {
     READER(R.string.settings_reader, R.string.settings_reader_sub, Icons.Outlined.AutoStories, R.string.settings_group_reading, 1),
+    PLAYER(R.string.settings_player, R.string.settings_player_sub, Icons.Outlined.SmartDisplay, R.string.settings_group_reading, 0),
     DOWNLOADS(R.string.settings_downloads, R.string.settings_downloads_sub, Icons.Rounded.Download, R.string.settings_group_reading, 3),
     LIBRARY(R.string.settings_library, R.string.settings_library_sub, Icons.Outlined.CollectionsBookmark, R.string.settings_group_library, 3),
     TRACKING(R.string.settings_tracking, R.string.settings_tracking_sub, Icons.Outlined.Sync, R.string.settings_group_library, 4),
@@ -163,6 +165,7 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
                         },
                     )
                 }
+                SettingsPage.PLAYER -> PlayerSettingsPage()
                 SettingsPage.LIBRARY -> LibrarySettingsPage()
                 SettingsPage.DOWNLOADS -> DownloadSettingsPage()
                 SettingsPage.STORAGE -> StorageSettingsPage()

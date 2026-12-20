@@ -114,6 +114,39 @@ class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val
         episodeDao.sync(animeId, fresh)
     }
 
+    /** Moves an anime to another source, carrying watched episodes, positions and watch time. Returns the new id. */
+    suspend fun migrate(fromId: Long, source: AnimeSource, target: SAnime, options: io.github.cascodombra.sumika.data.MigrationOptions): Long = withContext(Dispatchers.IO) {
+        val old = animeDao.get(fromId) ?: error("Anime not found")
+        val toId = open(source, target)
+        if (toId == fromId) return@withContext toId
+        refresh(toId)
+        val oldEpisodes = episodeDao.list(fromId)
+        val newEpisodes = episodeDao.list(toId)
+        if (newEpisodes.isEmpty() && oldEpisodes.isNotEmpty()) throw io.github.cascodombra.sumika.data.EmptyMigrationTarget()
+        if (options.chapters) {
+            val moved = io.github.cascodombra.sumika.data.transferProgress(
+                oldEpisodes.map { io.github.cascodombra.sumika.data.Progress(it.number, it.seen, it.positionMs, it.watchMillis, it.lastWatchedAt) },
+                newEpisodes.map { it.number },
+            )
+            val changed = newEpisodes.zip(moved).mapNotNull { (e, p) ->
+                p?.let { e.copy(seen = e.seen || it.done, positionMs = if (it.done) e.positionMs else it.position, watchMillis = e.watchMillis + it.millis, lastWatchedAt = maxOf(e.lastWatchedAt, it.lastAt)) }
+            }
+            if (changed.isNotEmpty()) episodeDao.update(changed)
+        }
+        val fresh = animeDao.get(toId)!!
+        animeDao.update(
+            fresh.copy(
+                favorite = true,
+                dateAdded = if (old.favorite && old.dateAdded > 0) old.dateAdded else System.currentTimeMillis(),
+                watchMillis = fresh.watchMillis + if (options.chapters) old.watchMillis else 0,
+                lastWatchedAt = maxOf(fresh.lastWatchedAt, if (options.chapters) old.lastWatchedAt else 0),
+            ),
+        )
+        if (options.chapters) clearHistory(fromId)
+        if (!options.keepOriginal) animeDao.setFavorite(fromId, false, old.dateAdded)
+        toId
+    }
+
     suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
     suspend fun setSeen(ids: List<Long>, seen: Boolean) = episodeDao.setSeen(ids, seen)

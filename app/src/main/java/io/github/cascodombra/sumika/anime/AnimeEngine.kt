@@ -73,7 +73,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
      * through the shared cache. External subtitle tracks become side-loaded subtitles and external
      * audio tracks are merged in, so the track menu shows them like embedded ones.
      */
-    fun mediaSource(video: Video, client: OkHttpClient): MediaSource {
+    fun mediaSource(video: Video, client: OkHttpClient, mime: String? = videoMime(video.videoUrl)): MediaSource {
         val headers = video.headers?.toMultimap()?.mapValues { it.value.joinToString(", ") }.orEmpty()
         // DefaultDataSource sends http(s) through the source's client and also reads file:, content: and data: URIs.
         val upstream = androidx.media3.datasource.DefaultDataSource.Factory(
@@ -95,7 +95,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         }
         val item = MediaItem.Builder()
             .setUri(video.videoUrl)
-            .setMimeType(videoMime(video.videoUrl))
+            .setMimeType(mime)
             .setSubtitleConfigurations(subtitles)
             .build()
         val main = factory.createMediaSource(item)
@@ -103,6 +103,30 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
             factory.createMediaSource(MediaItem.Builder().setUri(it.url).setMimeType(videoMime(it.url)).build())
         }
         return if (audio.isEmpty()) main else MergingMediaSource(main, *audio.toTypedArray())
+    }
+
+    /**
+     * Format of a video whose link does not say it (many hosters serve HLS playlists from links
+     * without ".m3u8"). Reads the server's content type and the first bytes, with the video's
+     * headers; null = let the player sniff a plain file.
+     */
+    suspend fun probeMime(video: Video, client: OkHttpClient): String? {
+        videoMime(video.videoUrl)?.let { return it }
+        val url = video.videoUrl
+        if (!url.startsWith("http", ignoreCase = true)) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val request = okhttp3.Request.Builder().url(url)
+                    .apply { video.headers?.let { headers(it) } }
+                    .header("Range", "bytes=0-2047")
+                    .build()
+                client.newCall(request).execute().use { r ->
+                    if (!r.isSuccessful) return@use null
+                    val head = r.body.source().let { src -> src.request(2048); src.buffer.snapshot().utf8().take(2048) }
+                    sniffMime(r.header("Content-Type"), head)
+                }
+            }.getOrNull()
+        }
     }
 
     @Synchronized
@@ -127,6 +151,17 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
             return when {
                 ".m3u8" in path -> MimeTypes.APPLICATION_M3U8
                 path.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
+                else -> null
+            }
+        }
+
+        /** HLS or DASH from the content type or the first bytes of the response; null for anything else. */
+        fun sniffMime(contentType: String?, head: String): String? {
+            val type = contentType.orEmpty().lowercase()
+            val start = head.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+            return when {
+                "mpegurl" in type || start.startsWith("#EXTM3U") -> MimeTypes.APPLICATION_M3U8
+                "dash+xml" in type || "<MPD" in start.take(512) -> MimeTypes.APPLICATION_MPD
                 else -> null
             }
         }

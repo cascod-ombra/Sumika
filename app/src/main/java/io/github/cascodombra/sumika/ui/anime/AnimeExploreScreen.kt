@@ -3,6 +3,7 @@ package io.github.cascodombra.sumika.ui.anime
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.filled.Star
 import io.github.cascodombra.sumika.AppPrefs
@@ -102,13 +103,26 @@ fun AnimeExploreScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var globalQuery by rememberSaveable { mutableStateOf("") }
     val device = LocalConfiguration.current.locales[0].language
-    val sources = remember(extensions, device) {
-        // Un'estensione multilingua (es. MangaDex) crea una sorgente per lingua: di quelle si mostrano
-        // solo la lingua del telefono e "Multi". Le estensioni di una sola lingua si vedono sempre.
-        extensions.filterIsInstance<Extension.Loaded>().flatMap { ext ->
-            val langs = ext.animeSources.map { it.lang() }.toSet()
-            if (langs.size <= 1) ext.animeSources else ext.animeSources.filter { it.lang() == device || it.lang() == "all" }
-        }.sortedWith(compareBy({ it.name.lowercase() }, { it.lang() }))
+    val context = LocalContext.current
+    var savedLangs by remember { mutableStateOf(io.github.cascodombra.sumika.ui.common.SourceLanguages.saved(context, true)) }
+    var showLangs by remember { mutableStateOf(false) }
+    val loadedExts = remember(extensions) { extensions.filterIsInstance<Extension.Loaded>() }
+    val allLangs = remember(loadedExts) { io.github.cascodombra.sumika.ui.common.SourceLanguages.sorted(loadedExts.flatMap { e -> e.animeSources.map { it.lang() } }) }
+    val enabledLangs = remember(loadedExts, device, savedLangs) {
+        io.github.cascodombra.sumika.ui.common.SourceLanguages.enabled(savedLangs, device, loadedExts.map { e -> e.animeSources.map { it.lang() }.toSet() })
+    }
+    // Only the languages switched on in the Languages dialog.
+    val sources = remember(loadedExts, enabledLangs) {
+        loadedExts.flatMap { it.animeSources }.filter { it.lang() in enabledLangs }
+            .sortedWith(compareBy({ it.name.lowercase() }, { it.lang() }))
+    }
+    if (showLangs) {
+        io.github.cascodombra.sumika.ui.common.LanguagesDialog(
+            available = allLangs,
+            enabled = enabledLangs,
+            onChange = { savedLangs = it; io.github.cascodombra.sumika.ui.common.SourceLanguages.save(context, true, it) },
+            onDismiss = { showLangs = false },
+        )
     }
 
     // Opened from Home: a title to search everywhere, or a source to browse.
@@ -130,7 +144,13 @@ fun AnimeExploreScreen(
     if (globalQuery.isNotBlank()) BackHandler { globalQuery = ""; query = "" }
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
-        item { ScreenHeader(stringResource(R.string.tab_explore)) }
+        item {
+            ScreenHeader(stringResource(R.string.tab_explore)) {
+                if (allLangs.size > 1) IconButton(onClick = { showLangs = true }) {
+                    Icon(androidx.compose.material.icons.Icons.Outlined.Translate, stringResource(R.string.explore_languages), tint = Color.White)
+                }
+            }
+        }
         item {
             SearchField(
                 value = query,
@@ -171,7 +191,7 @@ fun AnimeExploreScreen(
             }
         } else {
             items(sources, key = { it.id }) { source ->
-                NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) }, title = source.name, subtitle = languageName(source.lang())) { openQuery = ""; openId = source.id }
+                NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) }, title = source.name, subtitle = io.github.cascodombra.sumika.ui.common.languageName(source.lang())) { openQuery = ""; openId = source.id }
             }
         }
     }
@@ -179,11 +199,6 @@ fun AnimeExploreScreen(
 
 private fun AnimeSource.lang(): String = lang
 
-private fun languageName(code: String): String = when (code) {
-    "all", "mul" -> "Multi"
-    "", "und", "other" -> "—"
-    else -> java.util.Locale.forLanguageTag(code).let { it.getDisplayLanguage(it).replaceFirstChar(Char::uppercase) }
-}
 
 private enum class Listing(val label: Int) {
     POPULAR(R.string.source_popular),
@@ -274,7 +289,7 @@ private fun AnimeSourceBrowser(source: AnimeSource, initialQuery: String, onBack
 private class SearchRequest(val query: String, val filters: AnimeFilterList)
 
 /** Some extensions throw while building filters (e.g. before a first request): treat as none. */
-private fun AnimeCatalogueSource.safeFilters(): AnimeFilterList = try { getFilterList() } catch (_: Throwable) { AnimeFilterList() }
+internal fun AnimeCatalogueSource.safeFilters(): AnimeFilterList = try { getFilterList() } catch (_: Throwable) { AnimeFilterList() }
 
 /** Pagine già caricate di ogni catalogo: riaprendo una sorgente la griglia è subito pronta. */
 private class AnimeCatalog {
@@ -380,7 +395,7 @@ private fun AnimeGrid(source: AnimeSource, listing: Listing, search: SearchReque
 
 /** Copertina 2:3 con il titolo sotto, su due righe. */
 @Composable
-private fun AnimeCard(source: AnimeSource, manga: SAnime, onClick: () -> Unit) {
+internal fun AnimeCard(source: AnimeSource, manga: SAnime, onClick: () -> Unit) {
     val context = LocalContext.current
     val request = remember(manga.thumbnail_url) { animeCoverRequest(context, source, manga.thumbnail_url) }
     Column(Modifier.clickable(onClick = onClick)) {
@@ -431,7 +446,7 @@ private fun GlobalSearchRow(source: AnimeSource, query: String, onOpenSource: ()
             subtitle = when {
                 result == null -> stringResource(R.string.global_searching)
                 result!!.isFailure -> stringResource(R.string.global_failed)
-                else -> stringResource(R.string.global_count, result!!.getOrThrow().size)
+                else -> androidx.compose.ui.res.pluralStringResource(R.plurals.global_count, result!!.getOrThrow().size, result!!.getOrThrow().size)
             },
             onClick = onOpenSource,
         )

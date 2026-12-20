@@ -110,6 +110,17 @@ class ExtensionManager(
     /** Legge un repository dal link incollato, senza ancora aggiungerlo. */
     suspend fun previewStore(link: String): Store = withContext(Dispatchers.IO) { client.fetchStore(link) }
 
+    /**
+     * Manga or anime repository? Decided by the extensions it lists; null when it lists none
+     * (or cannot be read now), and then it stays with the mode the user added it from.
+     */
+    suspend fun storeKind(store: Store): ExtensionKind? = withContext(Dispatchers.IO) {
+        val list = runCatching { client.fetchExtensions(store) }.getOrNull().orEmpty()
+        if (list.isEmpty()) return@withContext null
+        val anime = list.count { kindOf(it) == ExtensionKind.ANIME }
+        if (anime * 2 > list.size) ExtensionKind.ANIME else ExtensionKind.MANGA
+    }
+
     /** Aggiunge (o aggiorna) un repository già letto con [previewStore]. */
     suspend fun addStore(store: Store) {
         val list = _stores.value.filterNot { it.indexUrl == store.indexUrl || it.signingKey == store.signingKey } + store
@@ -143,7 +154,8 @@ class ExtensionManager(
                 }
             }
         }
-        _available.value = all.sortedBy { it.name.lowercase() }
+        // A repository may mix manga and anime extensions: each list shows only its own kind.
+        _available.value = all.filter { kindOf(it) == kind }.sortedBy { it.name.lowercase() }
         _storeErrors.value = errors
         _refreshing.value = false
     }
@@ -224,8 +236,12 @@ class ExtensionManager(
         reload()
     }
 
-    private companion object {
-        const val KEY_TRUSTED = "trusted_keys"
-        const val KEY_STORES = "stores"
+    companion object {
+        /** Anime extensions use the "animeextension" package namespace; everything else is manga. */
+        fun kindOf(item: Available): ExtensionKind =
+            if (".animeextension." in item.pkg) ExtensionKind.ANIME else ExtensionKind.MANGA
+
+        private const val KEY_TRUSTED = "trusted_keys"
+        private const val KEY_STORES = "stores"
     }
 }

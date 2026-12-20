@@ -308,7 +308,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         val keep = player.currentPosition.takeIf { player.mediaItemCount > 0 && it > 0 }
         error = null
         val option = state.videos[videoIndex]
-        player.setMediaSource(engine.mediaSource(option.video, client))
+        player.setMediaSource(engine.mediaSource(option.video, client, engine.probeMime(option.video, client)))
         player.prepare()
         val resume = keep ?: episode.positionMs.takeIf { !episode.seen && it > 0 && (episode.durationMs == 0L || it < episode.durationMs * 0.95) } ?: 0L
         if (resume > 0) player.seekTo(resume)

@@ -98,6 +98,8 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val texts = problemTexts()
     val genericError = stringResource(R.string.ext_err_network)
+    val movedToAnime = stringResource(R.string.ext_store_moved_anime)
+    val movedToManga = stringResource(R.string.ext_store_moved_manga)
 
     var message by remember { mutableStateOf<String?>(null) }
     val working = remember { mutableStateMapOf<String, Boolean>() }
@@ -243,7 +245,23 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
     storePreview?.let { store ->
         ConfirmStoreDialog(store, onCancel = { storePreview = null }) {
             storePreview = null
-            run("store") { manager.addStore(store) }
+            run("store") {
+                // A repository of the other kind goes where it belongs, so its extensions can be installed.
+                val target = manager.storeKind(store)?.takeIf { it != manager.kind }
+                when (target) {
+                    null -> manager.addStore(store)
+                    io.github.cascodombra.sumika.extension.ExtensionKind.ANIME -> {
+                        app.animeEngine().extensions.addStore(store)
+                        // In Manga mode the anime engine only woke up to save the repository.
+                        if (!anime) app.releaseAnimeEngine()
+                        message = movedToAnime
+                    }
+                    io.github.cascodombra.sumika.extension.ExtensionKind.MANGA -> {
+                        app.extensions.addStore(store)
+                        message = movedToManga
+                    }
+                }
+            }
         }
     }
     pendingFile?.let { ready ->
