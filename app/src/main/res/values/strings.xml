@@ -281,6 +281,13 @@
     <string name="filters_apply">Apply</string>
     <string name="filters_reset">Reset</string>
     <string name="filters_none">This source has no filters.</string>
+    <string name="filters_save">Save</string>
+    <string name="filters_save_title">Save filter preset</string>
+    <string name="filters_rename_title">Rename preset</string>
+    <string name="filters_preset_delete">Delete</string>
+    <string name="filters_preset_rename">Rename</string>
+    <string name="filters_preset_set_default">Set as default</string>
+    <string name="filters_preset_unset_default">Remove default</string>
     <string name="global_searching">Searching…</string>
     <string name="global_failed">Search failed</string>
     <string name="notify_channel_updates">New chapters and episodes</string>

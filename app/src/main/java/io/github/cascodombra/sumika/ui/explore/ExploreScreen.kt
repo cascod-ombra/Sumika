@@ -241,12 +241,35 @@ private enum class Listing(val label: Int) {
  */
 @Composable
 private fun SourceBrowser(source: Source, initialQuery: String, initialTag: String?, onBack: () -> Unit, onOpen: (SManga) -> Unit) {
+    val context = LocalContext.current
     val catalogue = source as? CatalogueSource
-    var listing by rememberSaveable(source.id) { mutableStateOf(if (initialQuery.isNotBlank()) Listing.SEARCH else Listing.POPULAR) }
+    var presets by remember(source.id) { mutableStateOf(io.github.cascodombra.sumika.ui.common.FilterPresets.load(context, source.id, anime = false)) }
+    val defaultPreset = remember(source.id) { presets.firstOrNull { it.isDefault } }
+    val useDefault = remember(source.id, initialQuery, initialTag) {
+        initialQuery.isBlank() && initialTag.isNullOrBlank() && defaultPreset != null && catalogue != null
+    }
+    var filters by remember(source.id) {
+        mutableStateOf(
+            (catalogue?.safeFilters() ?: FilterList()).also {
+                io.github.cascodombra.sumika.ui.common.rememberDefaults(source.id, it)
+                if (useDefault && it.isNotEmpty() && defaultPreset != null) {
+                    io.github.cascodombra.sumika.ui.common.resetFilters(source.id, it)
+                    io.github.cascodombra.sumika.ui.common.FilterPresets.apply(it, defaultPreset.filters)
+                }
+            },
+        )
+    }
+    var listing by rememberSaveable(source.id) {
+        mutableStateOf(if (initialQuery.isNotBlank() || (useDefault && filters.isNotEmpty())) Listing.SEARCH else Listing.POPULAR)
+    }
     var query by rememberSaveable(source.id) { mutableStateOf(initialQuery) }
     var searchKey by rememberSaveable(source.id) { mutableIntStateOf(0) }
-    var filters by remember(source.id) { mutableStateOf((catalogue?.safeFilters() ?: FilterList()).also { io.github.cascodombra.sumika.ui.common.rememberDefaults(source.id, it) }) }
-    var appliedFilters by remember(source.id) { mutableStateOf(0) }
+    var appliedFilters by remember(source.id) {
+        mutableStateOf(if (useDefault && filters.isNotEmpty()) io.github.cascodombra.sumika.ui.common.changedFilters(source.id, filters) else 0)
+    }
+    var activePreset by remember(source.id) {
+        mutableStateOf(if (useDefault && filters.isNotEmpty()) defaultPreset?.name else null)
+    }
     var version by remember { mutableIntStateOf(0) }
     var showFilters by remember { mutableStateOf(false) }
     val search = SearchRequest(query.trim(), filters)
@@ -262,13 +285,13 @@ private fun SourceBrowser(source: Source, initialQuery: String, initialTag: Stri
         } else {
             query = tag
         }
+        activePreset = null
         listing = Listing.SEARCH
         searchKey++
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
-        val context = LocalContext.current
         var favorite by remember(source.id) { mutableStateOf(source.id in AppPrefs.favoriteSources(context, false)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { PageHeader(source.name, stringResource(R.string.back), onBack) }
@@ -312,7 +335,36 @@ private fun SourceBrowser(source: Source, initialQuery: String, initialTag: Stri
         FilterSheet(
             filters = filters,
             version = version,
-            onChanged = { version++ },
+            presets = presets,
+            activePreset = activePreset,
+            onSavePreset = { name ->
+                presets = io.github.cascodombra.sumika.ui.common.FilterPresets.save(
+                    context, source.id, anime = false, name = name,
+                    entries = io.github.cascodombra.sumika.ui.common.FilterPresets.capture(filters),
+                )
+                activePreset = name.trim()
+            },
+            onApplyPreset = { preset ->
+                val next = catalogue.safeFilters().also {
+                    io.github.cascodombra.sumika.ui.common.resetFilters(source.id, it)
+                    io.github.cascodombra.sumika.ui.common.FilterPresets.apply(it, preset.filters)
+                }
+                filters = next
+                activePreset = preset.name
+                version++
+            },
+            onRenamePreset = { oldName, newName ->
+                presets = io.github.cascodombra.sumika.ui.common.FilterPresets.rename(context, source.id, anime = false, oldName = oldName, newName = newName)
+                if (activePreset?.equals(oldName, ignoreCase = true) == true) activePreset = newName.trim()
+            },
+            onDeletePreset = { name ->
+                presets = io.github.cascodombra.sumika.ui.common.FilterPresets.delete(context, source.id, anime = false, name = name)
+                if (activePreset?.equals(name, ignoreCase = true) == true) activePreset = null
+            },
+            onSetDefaultPreset = { name, isDef ->
+                presets = io.github.cascodombra.sumika.ui.common.FilterPresets.setDefault(context, source.id, anime = false, name = name, isDefault = isDef)
+            },
+            onChanged = { activePreset = null; version++ },
             onApply = {
                 appliedFilters = io.github.cascodombra.sumika.ui.common.changedFilters(source.id, filters)
                 listing = Listing.SEARCH
@@ -322,6 +374,7 @@ private fun SourceBrowser(source: Source, initialQuery: String, initialTag: Stri
             onReset = {
                 filters = catalogue.safeFilters().also { io.github.cascodombra.sumika.ui.common.resetFilters(source.id, it) }
                 appliedFilters = 0
+                activePreset = null
                 version++
             },
             onDismiss = { showFilters = false },

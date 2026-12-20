@@ -13,6 +13,8 @@ import io.github.cascodombra.sumika.data.MangaCategory
 import io.github.cascodombra.sumika.data.MangaEntity
 import io.github.cascodombra.sumika.data.ScanlatorPriority
 import io.github.cascodombra.sumika.data.SumikaDatabase
+import io.github.cascodombra.sumika.ui.common.FilterPresets
+import io.github.cascodombra.sumika.ui.common.SourceFilterPresets
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -50,6 +52,7 @@ data class SumikaBackup(
     val categories: List<BCategory> = emptyList(),
     val animeCategories: List<BCategory> = emptyList(),
     val settings: Map<String, JsonElement> = emptyMap(),
+    val filterPresets: List<SourceFilterPresets> = emptyList(),
 ) {
     companion object {
         const val FORMAT = "sumika-backup"
@@ -201,10 +204,12 @@ object Backups {
         val settings = if (!withSettings) emptyMap() else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
             .filterKeys { !isPrivateSetting(it) && !it.startsWith("sync_") }
             .mapNotNull { (k, v) -> settingToJson(v)?.let { k to it } }.toMap()
+        val filterPresets = FilterPresets.exportAll(context)
         return SumikaBackup(
             createdAt = now, manga = manga, anime = anime,
             categories = cats.map { BCategory(it.name, it.order, it.hidden) },
             animeCategories = animeCats.map { BCategory(it.name, it.order, it.hidden) }, settings = settings,
+            filterPresets = filterPresets,
         )
     }
 
@@ -372,6 +377,9 @@ object Backups {
             val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             for ((k, v) in b.settings) if (!isPrivateSetting(k) && !k.startsWith("sync_")) putSetting(e, k, v)
             e.apply()
+        }
+        if (b.filterPresets.isNotEmpty()) {
+            FilterPresets.importAll(context, b.filterPresets)
         }
         return RestoreResult(b.manga.size, b.anime.size, chapters, fromOtherApp)
     }

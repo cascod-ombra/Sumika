@@ -1,6 +1,8 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +58,8 @@ import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.ui.common.FilterPreset
+import io.github.cascodombra.sumika.ui.common.FilterPresetBar
 
 /**
  * Editor for an anime source's own filters (copy of the manga sheet for AnimeFilter) (tags, sort, status...). The filter objects are mutated in place,
@@ -66,6 +70,13 @@ import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 fun AnimeFilterSheet(
     filters: AnimeFilterList,
     version: Int,
+    presets: List<FilterPreset> = emptyList(),
+    activePreset: String? = null,
+    onSavePreset: (String) -> Unit = {},
+    onApplyPreset: (FilterPreset) -> Unit = {},
+    onRenamePreset: (String, String) -> Unit = { _, _ -> },
+    onDeletePreset: (String) -> Unit = {},
+    onSetDefaultPreset: (String, Boolean) -> Unit = { _, _ -> },
     onChanged: () -> Unit,
     onApply: () -> Unit,
     onReset: () -> Unit,
@@ -80,12 +91,27 @@ fun AnimeFilterSheet(
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.filters_title), fontSize = 22.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = onReset) { Text(stringResource(R.string.filters_reset), color = SumikaColors.textPrimary) }
+                OutlinedButton(
+                    onClick = onReset,
+                    border = BorderStroke(1.dp, SumikaColors.textPrimary.copy(alpha = 0.25f)),
+                ) { Text(stringResource(R.string.filters_reset), color = SumikaColors.textPrimary) }
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = onApply,
                     colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
                 ) { Text(stringResource(R.string.filters_apply), fontWeight = FontWeight.Bold) }
+            }
+            if (filters.isNotEmpty() || presets.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                FilterPresetBar(
+                    presets = presets,
+                    activePreset = activePreset,
+                    onSave = onSavePreset,
+                    onApply = onApplyPreset,
+                    onRename = onRenamePreset,
+                    onDelete = onDeletePreset,
+                    onSetDefault = onSetDefaultPreset,
+                )
             }
             Spacer(Modifier.height(8.dp))
             // version is a parameter: changing it recomposes the list (filters are plain mutable objects).
@@ -190,10 +216,11 @@ private fun TagChip(label: String, state: Int, onClick: () -> Unit) {
     val (bg, fg) = when (state) {
         AnimeFilter.TriState.STATE_INCLUDE -> SumikaColors.accent to SumikaColors.onAccent
         AnimeFilter.TriState.STATE_EXCLUDE -> Color(0xFF5A1620) to Color(0xFFFF8A9A)
-        else -> SumikaColors.cardSurface to SumikaColors.textPrimary
+        else -> SumikaColors.textPrimary.copy(alpha = 0.12f) to SumikaColors.textPrimary
     }
+    val edge = if (state == 0) Modifier.border(1.dp, SumikaColors.textPrimary.copy(alpha = 0.22f), RoundedCornerShape(50)) else Modifier
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(bg).then(edge).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (state) {
@@ -208,10 +235,11 @@ private fun TagChip(label: String, state: Int, onClick: () -> Unit) {
 
 @Composable
 private fun SortChip(label: String, selected: Boolean, ascending: Boolean, onClick: () -> Unit) {
-    val bg = if (selected) SumikaColors.accent else SumikaColors.cardSurface
+    val bg = if (selected) SumikaColors.accent else SumikaColors.textPrimary.copy(alpha = 0.12f)
     val fg = if (selected) SumikaColors.onAccent else SumikaColors.textPrimary
+    val edge = if (selected) Modifier else Modifier.border(1.dp, SumikaColors.textPrimary.copy(alpha = 0.22f), RoundedCornerShape(50))
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(bg).then(edge).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected) {
@@ -232,7 +260,15 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onChange(!checked) }.padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked, onCheckedChange = onChange, colors = CheckboxDefaults.colors(checkedColor = SumikaColors.accent, checkmarkColor = SumikaColors.onAccent))
+        Checkbox(
+            checked,
+            onCheckedChange = onChange,
+            colors = CheckboxDefaults.colors(
+                checkedColor = SumikaColors.accent,
+                uncheckedColor = SumikaColors.textSecondary,
+                checkmarkColor = SumikaColors.onAccent,
+            ),
+        )
         Text(label, fontSize = 15.sp)
     }
 }
@@ -249,7 +285,12 @@ private fun TriRow(label: String, state: Int, onChange: (Int) -> Unit) {
 private fun TextRow(label: String, value: String, onChange: (String) -> Unit) {
     Label(label)
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(SumikaColors.cardSurface).padding(horizontal = 12.dp, vertical = 12.dp),
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(SumikaColors.textPrimary.copy(alpha = 0.08f))
+            .border(1.dp, SumikaColors.textPrimary.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         BasicTextField(
             value = value,

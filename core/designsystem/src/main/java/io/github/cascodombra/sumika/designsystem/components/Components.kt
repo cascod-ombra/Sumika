@@ -2,9 +2,11 @@ package io.github.cascodombra.sumika.designsystem.components
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -107,17 +109,23 @@ fun GroupTitle(text: String, hint: String? = null, modifier: Modifier = Modifier
 }
 
 /** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
+fun PillChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (selected) c.primary else c.onSurface.copy(alpha = 0.12f), label = "pill")
+    val clickMod = if (onLongClick != null) {
+        Modifier.combinedClickable(role = Role.Tab, onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(role = Role.Tab, onClick = onClick)
+    }
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
             // Unselected choices keep a thin edge so they read as buttons on any background.
             .then(if (selected) Modifier else Modifier.border(1.dp, c.onSurface.copy(alpha = 0.22f), RoundedCornerShape(50)))
-            .clickable(role = Role.Tab, onClick = onClick)
+            .then(clickMod)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
         Text(
