@@ -259,4 +259,11 @@
     <string name="ropt_auto_seconds">Seconds per page</string>
     <string name="reader_auto_play">Start auto-scroll</string>
     <string name="reader_auto_pause">Pause auto-scroll</string>
+    <string name="appearance_logo">Logo colour</string>
+    <string name="appearance_logo_hint">The brush-stroke book shown in Home and Settings.</string>
+    <string name="appearance_icon">App icon</string>
+    <string name="appearance_icon_hint">The icon on your home screen. Some launchers take a few seconds to update it.</string>
+    <string name="logo_ink">Ink</string>
+    <string name="logo_paper">Paper</string>
+    <string name="logo_accent">Theme</string>
 </resources>

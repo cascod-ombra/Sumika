@@ -49,6 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import io.github.cascodombra.sumika.reader.ReaderPrefs
 import io.github.cascodombra.sumika.ui.reader.ReaderOptions
@@ -77,6 +79,10 @@ import io.github.cascodombra.sumika.designsystem.components.SoftCard
 import io.github.cascodombra.sumika.designsystem.components.SumikaLogo
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.designsystem.theme.ThemeChoice
+import io.github.cascodombra.sumika.designsystem.components.LogoColor
+import io.github.cascodombra.sumika.designsystem.components.LogoState
+import io.github.cascodombra.sumika.AppIcon
+import io.github.cascodombra.sumika.AppIcons
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 
 /**
@@ -191,7 +197,7 @@ private fun AppCard() {
         Box(
             Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center,
-        ) { SumikaLogo(32.dp) }
+        ) { SumikaLogo(38.dp) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text("Sumika", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -289,6 +295,128 @@ private fun AppearancePage() {
             colors = SwitchDefaults.colors(checkedTrackColor = SumikaColors.accent, checkedThumbColor = SumikaColors.onAccent),
         )
     }
+    Spacer(Modifier.height(26.dp))
+    LogoColorPicker()
+    Spacer(Modifier.height(26.dp))
+    AppIconPicker()
+}
+
+/** Logo colour inside the app: the logo on dark round tiles, ticked when chosen. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LogoColorPicker() {
+    val context = LocalContext.current
+    GroupTitle(stringResource(R.string.appearance_logo), stringResource(R.string.appearance_logo_hint))
+    Spacer(Modifier.height(12.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        maxItemsInEachRow = 4,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        LogoColor.entries.forEach { option ->
+            val selected = LogoState.color == option
+            val tint = option.color ?: SumikaColors.accent
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        LogoState.color = option
+                        AppPrefs.setLogo(context, option)
+                    }
+                    .padding(vertical = 6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(2.dp, if (selected) tint else Color.Transparent, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { SumikaLogo(40.dp, tint = tint) }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(logoLabel(option)),
+                    color = if (selected) Color.White else SumikaColors.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+/** Launcher icon: previews of the adaptive icon (rounded square) for every variant. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppIconPicker() {
+    val context = LocalContext.current
+    var current by remember { mutableStateOf(AppIcons.current(context)) }
+    GroupTitle(stringResource(R.string.appearance_icon), stringResource(R.string.appearance_icon_hint))
+    Spacer(Modifier.height(12.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        maxItemsInEachRow = 4,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        AppIcon.entries.forEach { icon ->
+            val selected = current == icon
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        if (!selected) {
+                            AppIcons.set(context, icon)
+                            current = icon
+                        }
+                    }
+                    .padding(vertical = 6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(icon.background)
+                        .border(2.dp, if (selected) Color.White else Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { SumikaLogo(36.dp, tint = icon.mark) }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(iconLabel(icon)),
+                    color = if (selected) Color.White else SumikaColors.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+private fun logoLabel(c: LogoColor): Int = when (c) {
+    LogoColor.INK -> R.string.logo_ink
+    LogoColor.ACCENT -> R.string.logo_accent
+    LogoColor.CRIMSON -> R.string.theme_crimson
+    LogoColor.AMBER -> R.string.theme_amber
+    LogoColor.GREEN -> R.string.theme_green
+    LogoColor.INDIGO -> R.string.theme_indigo
+    LogoColor.LAVENDER -> R.string.theme_lavender
+    LogoColor.CYAN -> R.string.theme_cyan
+}
+
+private fun iconLabel(i: AppIcon): Int = when (i) {
+    AppIcon.INK -> R.string.logo_ink
+    AppIcon.PAPER -> R.string.logo_paper
+    AppIcon.CRIMSON -> R.string.theme_crimson
+    AppIcon.AMBER -> R.string.theme_amber
+    AppIcon.GREEN -> R.string.theme_green
+    AppIcon.INDIGO -> R.string.theme_indigo
+    AppIcon.LAVENDER -> R.string.theme_lavender
+    AppIcon.CYAN -> R.string.theme_cyan
 }
 
 /**

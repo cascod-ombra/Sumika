@@ -67,7 +67,7 @@ fun HomeScreen() {
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SumikaLogo(30.dp)
+                SumikaLogo(56.dp)
                 Spacer(Modifier.width(14.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(HomeFilter.entries) { f ->

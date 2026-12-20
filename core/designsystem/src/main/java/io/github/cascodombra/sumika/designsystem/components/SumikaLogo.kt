@@ -7,7 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -18,56 +17,63 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import kotlinx.coroutines.delay
 
-/**
- * Simbolo di Sumika ("rifugio"): un tetto pieno sopra un libro aperto pieno, con lo spazio della
- * rilegatura al centro. Si tinge col colore del tema.
- */
+/** Sumika mark: an open book drawn with one brush stroke. Filled with white; tinted when drawn. */
 val SumikaMark: ImageVector by lazy {
-    ImageVector.Builder("SumikaMark", 24.dp, 24.dp, 24f, 24f).apply {
-        val fill = SolidColor(Color.White)
-        // Tetto: una "V" rovesciata spessa.
-        path(fill = fill) {
-            moveTo(12f, 2.6f)
-            lineTo(22.4f, 10.6f)
-            lineTo(20.6f, 12.3f)
-            lineTo(12f, 5.7f)
-            lineTo(3.4f, 12.3f)
-            lineTo(1.6f, 10.6f)
-            close()
-        }
-        // Pagina sinistra.
-        path(fill = fill) {
-            moveTo(11.2f, 13.2f)
-            curveTo(9.3f, 12f, 7.2f, 11.5f, 5f, 11.6f)
-            lineTo(5f, 18.6f)
-            curveTo(7.2f, 18.5f, 9.3f, 19f, 11.2f, 20.3f)
-            close()
-        }
-        // Pagina destra.
-        path(fill = fill) {
-            moveTo(12.8f, 13.2f)
-            curveTo(14.7f, 12f, 16.8f, 11.5f, 19f, 11.6f)
-            lineTo(19f, 18.6f)
-            curveTo(16.8f, 18.5f, 14.7f, 19f, 12.8f, 20.3f)
-            close()
-        }
-    }.build()
+    ImageVector.Builder(
+        name = "SumikaMark",
+        defaultWidth = MARK_VIEWPORT_W.dp / 20,
+        defaultHeight = MARK_VIEWPORT_H.dp / 20,
+        viewportWidth = MARK_VIEWPORT_W,
+        viewportHeight = MARK_VIEWPORT_H,
+    ).addPath(
+        pathData = addPathNodes(MARK_PATH),
+        pathFillType = PathFillType.EvenOdd,
+        fill = SolidColor(Color.White),
+    ).build()
 }
 
-/** Logo tinto col colore del tema (nel tema Adattivo segue la copertina come il resto dell'app). */
+/** Colour of the logo inside the app. INK is the original off-white artwork. */
+enum class LogoColor(val key: String, val color: Color?) {
+    INK("ink", Color(0xFFF4F1EA)),
+    ACCENT("accent", null),
+    CRIMSON("crimson", Color(0xFFEE2A4A)),
+    AMBER("amber", Color(0xFFF59E0B)),
+    GREEN("green", Color(0xFF1DB954)),
+    INDIGO("indigo", Color(0xFF8B8EF8)),
+    LAVENDER("lavender", Color(0xFFA78BFA)),
+    CYAN("cyan", Color(0xFF06B6D4));
+
+    companion object {
+        fun fromKey(key: String?): LogoColor = entries.firstOrNull { it.key == key } ?: INK
+    }
+}
+
+/** Current logo colour as Compose state, so changing it in settings redraws every logo at once. */
+object LogoState {
+    var color by mutableStateOf(LogoColor.INK)
+    val tint: Color get() = color.color ?: SumikaColors.accent
+}
+
+/** Logo [width] wide; the height follows the artwork's proportions. */
 @Composable
-fun SumikaLogo(size: Dp, modifier: Modifier = Modifier) {
+fun SumikaLogo(width: Dp, modifier: Modifier = Modifier, tint: Color = LogoState.tint) {
     Image(
         SumikaMark,
         contentDescription = "Sumika",
-        colorFilter = ColorFilter.tint(SumikaColors.accent),
-        modifier = modifier.size(size),
+        colorFilter = ColorFilter.tint(tint),
+        modifier = modifier.width(width).aspectRatio(MARK_VIEWPORT_W / MARK_VIEWPORT_H),
     )
 }
 
@@ -89,6 +95,6 @@ fun LaunchSplash(onDone: () -> Unit) {
         Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }.background(SumikaColors.background),
         contentAlignment = Alignment.Center,
     ) {
-        SumikaLogo(96.dp, Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
+        SumikaLogo(150.dp, Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
     }
 }

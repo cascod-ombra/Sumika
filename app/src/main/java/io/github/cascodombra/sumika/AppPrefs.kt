@@ -1,6 +1,7 @@
 package io.github.cascodombra.sumika
 
 import android.content.Context
+import io.github.cascodombra.sumika.designsystem.components.LogoColor
 import io.github.cascodombra.sumika.designsystem.theme.ThemeChoice
 
 /** Preferenze semplici dell'app (in seguito passeranno a un archivio dedicato). */
@@ -9,6 +10,7 @@ object AppPrefs {
     private const val KEY_THEME = "theme"
     private const val KEY_COVER_COLORS = "cover_colors"
     private const val KEY_READER_MODE = "reader_mode"
+    private const val KEY_LOGO = "logo_color"
 
     fun theme(context: Context): ThemeChoice =
         ThemeChoice.fromKey(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_THEME, null))
@@ -30,5 +32,12 @@ object AppPrefs {
 
     fun setReaderMode(context: Context, mode: String) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_READER_MODE, mode).apply()
+    }
+
+    fun logo(context: Context): LogoColor =
+        LogoColor.fromKey(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_LOGO, null))
+
+    fun setLogo(context: Context, color: LogoColor) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_LOGO, color.key).apply()
     }
 }
