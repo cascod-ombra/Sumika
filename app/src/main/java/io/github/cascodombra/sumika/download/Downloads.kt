@@ -120,7 +120,9 @@ class Downloads(private val context: Context) {
         try {
             val chapter = app.library.chapter(item.chapterId) ?: error("Chapter not found")
             val manga = app.library.mangaOnce(item.mangaId) ?: error("Series not found")
-            val source = app.library.source(manga.source) as? HttpSource ?: error("The extension for this series is not installed")
+            val any = app.library.source(manga.source)
+            if (any is io.github.cascodombra.sumika.local.LocalSource) error("Local files are already on the device")
+            val source = any as? HttpSource ?: error("The extension for this series is not installed")
             val pages = app.library.pages(chapter, manga)
             if (pages.isEmpty()) error("No pages")
             val dir = chapterDir(item.mangaId, item.chapterId).apply { mkdirs() }

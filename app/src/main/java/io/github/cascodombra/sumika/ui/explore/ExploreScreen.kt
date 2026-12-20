@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,12 +96,27 @@ fun ExploreScreen(
     pending: ExploreRequest? = null,
     onPendingConsumed: () -> Unit = {},
 ) {
-    val manager = (LocalContext.current.applicationContext as SumikaApplication).extensions
+    val app = LocalContext.current.applicationContext as SumikaApplication
+    val manager = app.extensions
+    val local = app.library.local
+    var localName by remember { mutableStateOf<String?>(null) }
+    var localTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(localTick) { localName = withContext(Dispatchers.IO) { local.folderName() } }
     val extensions by manager.extensions.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
     var openQuery by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var globalQuery by rememberSaveable { mutableStateOf("") }
+    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching { local.setFolder(uri) }
+            localTick++
+            openQuery = ""
+            openId = io.github.cascodombra.sumika.local.LocalSource.ID
+        }
+    }
     val device = LocalConfiguration.current.locales[0].language
     val sources = remember(extensions, device) {
         // Un'estensione multilingua (es. MangaDex) crea una sorgente per lingua: di quelle si mostrano
@@ -121,7 +137,7 @@ fun ExploreScreen(
         onPendingConsumed()
     }
 
-    val open = openId?.let { id -> sources.firstOrNull { it.id == id } }
+    val open = openId?.let { id -> if (id == local.id) local else sources.firstOrNull { it.id == id } }
     if (open != null) {
         BackHandler { openId = null }
         SourceBrowser(open, openQuery, onBack = { openId = null }, onOpen = { onOpenManga(open, it) })
@@ -151,6 +167,16 @@ fun ExploreScreen(
                 )
             }
             return@LazyColumn
+        }
+        item { SectionTitle(stringResource(R.string.explore_on_device)) }
+        item {
+            NavigationRow(
+                Icons.Outlined.Folder,
+                stringResource(R.string.local_title),
+                localName?.let { stringResource(R.string.local_folder_is, it) } ?: stringResource(R.string.local_pick_hint),
+            ) {
+                if (local.folder == null) pickFolder.launch(null) else { openQuery = ""; openId = local.id }
+            }
         }
         item { SectionTitle(stringResource(R.string.explore_sources)) }
         if (sources.isEmpty()) {

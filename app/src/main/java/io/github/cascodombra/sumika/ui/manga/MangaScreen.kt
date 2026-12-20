@@ -181,6 +181,7 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
     val ordered = if (newestFirst) chapters else chapters.asReversed()
     val continueWith = remember(chapters) { continueChapter(chapters) }
     val downloads = app.downloads
+    val isLocal = m.source == io.github.cascodombra.sumika.local.LocalSource.ID
     val downloaded by downloads.downloaded.collectAsStateWithLifecycle()
     val queue by downloads.queue.collectAsStateWithLifecycle()
     val queued = remember(queue) { queue.associateBy { it.chapterId } }
@@ -220,7 +221,7 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
                 count = chapters.size,
                 newestFirst = newestFirst,
                 onSort = { newestFirst = !newestFirst },
-                onDownloadUnread = { download(chapters.filter { !it.read }.asReversed()) },
+                onDownloadUnread = if (isLocal) null else ({ download(chapters.filter { !it.read }.asReversed()) }),
             )
         }
         when {
@@ -260,13 +261,13 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
                             queued[chapter.id] != null -> queued[chapter.id]!!.let { ChapterDownload.Queued(it.done, it.total, it.error) }
                             else -> ChapterDownload.None
                         },
-                        onDownload = {
+                        onDownload = if (isLocal) null else ({
                             when {
                                 chapter.id in downloaded -> downloads.delete(m.id, chapter.id)
                                 queued[chapter.id] != null -> downloads.cancel(chapter.id)
                                 else -> download(listOf(chapter))
                             }
-                        },
+                        }),
                     )
                 }
             }
@@ -561,7 +562,7 @@ private fun Genres(genres: List<String>) {
 }
 
 @Composable
-private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit, onDownloadUnread: () -> Unit) {
+private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit, onDownloadUnread: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 18.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -573,7 +574,7 @@ private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onDownloadUnread) {
+        if (onDownloadUnread != null) IconButton(onClick = onDownloadUnread) {
             Icon(Icons.Rounded.Download, stringResource(R.string.manga_download_unread), tint = SumikaColors.textSecondary)
         }
         TextButton(onClick = onSort) {
@@ -597,7 +598,7 @@ private fun ChapterRow(
     onClick: () -> Unit,
     onToggleRead: () -> Unit,
     download: ChapterDownload,
-    onDownload: () -> Unit,
+    onDownload: (() -> Unit)?,
 ) {
     val res = LocalContext.current.resources
     val haptic = LocalHapticFeedback.current
@@ -652,7 +653,7 @@ private fun ChapterRow(
             Spacer(Modifier.width(8.dp))
             Icon(Icons.Outlined.CheckCircle, stringResource(R.string.manga_read_mark), tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
         }
-        DownloadButton(download, accent, onDownload)
+        if (onDownload != null) DownloadButton(download, accent, onDownload)
     }
 }
 

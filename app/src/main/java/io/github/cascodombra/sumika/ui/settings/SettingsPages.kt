@@ -199,6 +199,16 @@ fun StorageSettingsPage() {
             scope.launch { withContext(Dispatchers.IO) { app.downloads.deleteAll() }; tick++ }
         }
     }
+    var localName by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(tick) { localName = withContext(Dispatchers.IO) { app.library.local.folderName() } }
+    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> if (uri != null) { runCatching { app.library.local.setFolder(uri) }; tick++ } }
+    ActionRow(
+        stringResource(R.string.local_folder_setting),
+        localName ?: stringResource(R.string.local_folder_none),
+        stringResource(if (localName == null) R.string.local_choose else R.string.local_change),
+    ) { pickFolder.launch(null) }
     Text(stringResource(R.string.settings_storage_hint), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
 }
 

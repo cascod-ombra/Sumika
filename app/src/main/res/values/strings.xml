@@ -442,4 +442,12 @@
     <string name="player_forward">Forward 10 seconds</string>
     <string name="player_speed">Speed</string>
     <string name="player_resize">Fit or fill</string>
+    <string name="explore_on_device">On this device</string>
+    <string name="local_title">Local files</string>
+    <string name="local_pick_hint">Choose a folder with CBZ, ZIP or image folders</string>
+    <string name="local_folder_is">Folder: %1$s</string>
+    <string name="local_folder_setting">Local files folder</string>
+    <string name="local_folder_none">No folder chosen</string>
+    <string name="local_choose">Choose</string>
+    <string name="local_change">Change</string>
 </resources>

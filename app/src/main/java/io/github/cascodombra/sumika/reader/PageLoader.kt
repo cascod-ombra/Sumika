@@ -75,11 +75,16 @@ class PageLoader(
         states[index].value = PageState.Loading(0)
         try {
             val page = pages[index]
-            val http = source as? HttpSource ?: error("This source cannot load pages")
-            if (page.imageUrl.isNullOrEmpty()) page.imageUrl = http.getImageUrl(page)
             val tmp = File(dir, "$index.part")
-            http.getImage(page).use { response ->
-                tmp.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+            val local = source as? PageStreamSource
+            if (local != null) {
+                local.openPage(page).use { input -> tmp.outputStream().use { out -> input.copyTo(out) } }
+            } else {
+                val http = source as? HttpSource ?: error("This source cannot load pages")
+                if (page.imageUrl.isNullOrEmpty()) page.imageUrl = http.getImageUrl(page)
+                http.getImage(page).use { response ->
+                    tmp.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+                }
             }
             if (tmp.length() == 0L) error("Empty image")
             if (!tmp.renameTo(file)) error("Could not save the page")
