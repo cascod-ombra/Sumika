@@ -17,7 +17,10 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import eu.kanade.tachiyomi.animesource.model.Video
+import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import io.github.cascodombra.sumika.anime.download.AnimeDownloads
 import io.github.cascodombra.sumika.data.SumikaDatabase
+import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import okhttp3.OkHttpClient
 import io.github.cascodombra.sumika.extension.ExtensionKind
 import io.github.cascodombra.sumika.extension.ExtensionManager
@@ -39,7 +42,9 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val extensions = ExtensionManager(context, scope, ExtensionKind.ANIME).also { it.start() }
-    val library = AnimeLibrary(context, db, extensions)
+    private val downloadsLazy = lazy { AnimeDownloads(context, this) }
+    val downloads: AnimeDownloads by downloadsLazy
+    val library = AnimeLibrary(context, db, extensions) { ids -> deleteWatchedDownloads(ids) }
     val updater = AnimeUpdater(library)
 
     private var cache: SimpleCache? = null
@@ -107,6 +112,60 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
     }
 
     /**
+     * Builds an offline-first [MediaSource] from a completed episode download: reads from the
+     * dedicated download cache (`FLAG_IGNORE_CACHE_ON_ERROR` off, with upstream client/headers so
+     * any missing segment can still stream if online), attaches local subtitle files and merges
+     * cached external audio tracks. Returns null if the episode is not downloaded.
+     */
+    suspend fun downloadedMediaSource(episodeId: Long): MediaSource? {
+        if (!downloadsLazy.isInitialized() && !AnimeDownloads.metaFile(context, episodeId).exists()) return null
+        val meta = downloads.meta(episodeId) ?: return null
+        val episode = library.episode(episodeId)
+        val anime = episode?.let { library.animeOnce(it.animeId) }
+        val source = anime?.let { library.source(it.source) }
+        val client = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
+        val upstream = androidx.media3.datasource.DefaultDataSource.Factory(
+            context,
+            OkHttpDataSource.Factory(client).setDefaultRequestProperties(meta.headers),
+        )
+        val data = CacheDataSource.Factory()
+            .setCache(downloads.downloadCache())
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(0)
+        val factory = DefaultMediaSourceFactory(data)
+        val subtitles = meta.subtitles.filter { File(it.path).isFile }.mapIndexed { i, sub ->
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.fromFile(File(sub.path)))
+                .setMimeType(sub.mime)
+                .setLabel(sub.lang.ifBlank { "Track ${i + 1}" })
+                .setLanguage(sub.lang)
+                .setSelectionFlags(if (i == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                .build()
+        }
+        val item = meta.request.toDownloadRequest().toMediaItem(
+            MediaItem.Builder().setSubtitleConfigurations(subtitles),
+        )
+        val main = factory.createMediaSource(item)
+        val audio = meta.audioTracks.filter { it.url.isNotBlank() }.map { track ->
+            factory.createMediaSource(
+                MediaItem.Builder()
+                    .setUri(track.url)
+                    .setMimeType(track.mime ?: videoMime(track.url))
+                    .apply { if (track.customCacheKey != null) setCustomCacheKey(track.customCacheKey) }
+                    .build(),
+            )
+        }
+        return if (audio.isEmpty()) main else MergingMediaSource(main, *audio.toTypedArray())
+    }
+
+    private fun deleteWatchedDownloads(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        if (downloadsLazy.isInitialized() || ids.any { AnimeDownloads.metaFile(context, it).exists() }) {
+            downloads.delete(ids)
+        }
+    }
+
+    /**
      * Format of a video whose link does not say it (many hosters serve HLS playlists from links
      * without ".m3u8"). Reads the server's content type and the first bytes, with the video's
      * headers; null = let the player sniff a plain file.
@@ -133,6 +192,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
     @Synchronized
     fun release() {
         scope.cancel()
+        if (downloadsLazy.isInitialized()) runCatching { downloads.release() }
         runCatching { cache?.release() }
         cache = null
         Log.i(TAG, "anime engine released")

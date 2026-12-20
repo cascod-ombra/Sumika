@@ -61,4 +61,14 @@ object PlayerSettings {
     fun setSubBold(c: Context, v: Boolean) = p(c).edit().putBoolean("player_sub_bold", v).apply()
     fun subYellow(c: Context) = p(c).getBoolean("player_sub_yellow", false)
     fun setSubYellow(c: Context, v: Boolean) = p(c).edit().putBoolean("player_sub_yellow", v).apply()
+
+    /** Anime downloads: preferred quality ("best", "1080", "720", "480", "360"). */
+    fun downloadQuality(c: Context): String = p(c).getString("anime_download_quality", "720") ?: "720"
+    fun setDownloadQuality(c: Context, v: String) = p(c).edit().putString("anime_download_quality", v).apply()
+    fun downloadWifiOnly(c: Context): Boolean = p(c).getBoolean("anime_download_wifi_only", true)
+    fun setDownloadWifiOnly(c: Context, v: Boolean) = p(c).edit().putBoolean("anime_download_wifi_only", v).apply()
+    fun downloadParallel(c: Context): Int = p(c).getInt("anime_download_parallel", 1).coerceIn(1, 3)
+    fun setDownloadParallel(c: Context, v: Int) = p(c).edit().putInt("anime_download_parallel", v.coerceIn(1, 3)).apply()
+    fun deleteAfterWatched(c: Context): Boolean = p(c).getBoolean("anime_delete_after_watched", false)
+    fun setDeleteAfterWatched(c: Context, v: Boolean) = p(c).edit().putBoolean("anime_delete_after_watched", v).apply()
 }

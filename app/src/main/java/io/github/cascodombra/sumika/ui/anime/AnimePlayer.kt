@@ -100,6 +100,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.ui.compose.ContentFrame
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.R
@@ -120,7 +121,14 @@ import kotlinx.coroutines.launch
 private sealed interface Load {
     data object Loading : Load
     data class Failed(val message: String) : Load
-    data class Ready(val anime: AnimeEntity, val episode: EpisodeEntity, val videos: List<VideoOption>, val prev: EpisodeEntity?, val next: EpisodeEntity?) : Load
+    data class Ready(
+        val anime: AnimeEntity,
+        val episode: EpisodeEntity,
+        val videos: List<VideoOption>,
+        val prev: EpisodeEntity?,
+        val next: EpisodeEntity?,
+        val offlineSource: MediaSource? = null,
+    ) : Load
 }
 
 /** One choosable audio or subtitle track of the current video. */
@@ -153,8 +161,13 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
             val episode = library.episode(episodeId) ?: error("Episode not found")
             val anime = library.animeOnce(episode.animeId) ?: error("Anime not found")
             val (next, prev) = library.neighbours(episode)
-            val videos = library.videos(episode, anime)
-            if (videos.isEmpty()) Load.Failed(noVideos) else Load.Ready(anime, episode, videos, prev, next)
+            val offlineSource = engine.downloadedMediaSource(episodeId)
+            if (offlineSource != null) {
+                Load.Ready(anime, episode, emptyList(), prev, next, offlineSource)
+            } else {
+                val videos = library.videos(episode, anime)
+                if (videos.isEmpty()) Load.Failed(noVideos) else Load.Ready(anime, episode, videos, prev, next)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -215,7 +228,11 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val source = library.source(state.anime.source)
     val client = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
     val player: ExoPlayer = remember { engine.buildPlayer() }
+    var playingOffline by remember(state.episode.id) { mutableStateOf(state.offlineSource != null) }
+    var streamVideos by remember(state.episode.id) { mutableStateOf(state.videos) }
     var videoIndex by remember { mutableIntStateOf(0) }
+    val noVideos = stringResource(R.string.player_no_videos)
+    val offlineLabel = stringResource(R.string.player_offline)
     var isPlaying by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
     var position by remember { mutableLongStateOf(0L) }
@@ -262,7 +279,13 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
             override fun onCues(cueGroup: CueGroup) { cues = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n") }
             override fun onTracksChanged(t: Tracks) { tracks = t }
-            override fun onPlayerError(e: PlaybackException) { error = e.errorCodeName + (e.cause?.message?.let { ": $it" } ?: "") }
+            override fun onPlayerError(e: PlaybackException) {
+                if (playingOffline) {
+                    playingOffline = false
+                } else {
+                    error = e.errorCodeName + (e.cause?.message?.let { ": $it" } ?: "")
+                }
+            }
             override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
                 if (size.width > 0 && size.height > 0) aspect = Rational(size.width, size.height).coerceForPip()
             }
@@ -304,12 +327,35 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         }
     }
 
-    // (Re)load when the chosen video changes, keeping the position.
-    LaunchedEffect(videoIndex) {
+    // (Re)load when offline mode or the chosen video changes, keeping the position.
+    LaunchedEffect(playingOffline, videoIndex) {
         val keep = player.currentPosition.takeIf { player.mediaItemCount > 0 && it > 0 }
         error = null
-        val option = state.videos[videoIndex]
-        player.setMediaSource(engine.mediaSource(option.video, client, engine.probeMime(option.video, client), privatePlayback))
+        val sourceToPlay = if (playingOffline && state.offlineSource != null) {
+            state.offlineSource
+        } else {
+            val videos = streamVideos.ifEmpty {
+                try {
+                    buffering = true
+                    library.videos(episode, state.anime).also { streamVideos = it }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    val root = generateSequence(e) { it.cause }.last()
+                    error = root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName
+                    buffering = false
+                    return@LaunchedEffect
+                }
+            }
+            if (videos.isEmpty()) {
+                error = noVideos
+                buffering = false
+                return@LaunchedEffect
+            }
+            val option = videos[videoIndex]
+            engine.mediaSource(option.video, client, engine.probeMime(option.video, client), privatePlayback)
+        }
+        player.setMediaSource(sourceToPlay)
         player.prepare()
         val resume = keep ?: episode.positionMs.takeIf { !episode.seen && it > 0 && (episode.durationMs == 0L || it < episode.durationMs * 0.95) } ?: 0L
         if (resume > 0) player.seekTo(resume)
@@ -331,7 +377,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             lastTick = now
             if (!privatePlayback && now - lastSave > 5_000 && duration > 0) {
                 lastSave = now
-                library.saveProgress(episode.id, position, duration)
+                library.saveProgress(episode.id, position, duration, allowAutoDelete = false)
                 if (watched > 0) { library.addWatchTime(episode.id, episode.animeId, watched); watched = 0 }
             }
         }
@@ -357,8 +403,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     }
     // Opening/ending/recap times: from the source, otherwise from AniSkip (needs the MyAnimeList id).
     val segmentsKnown = duration > 0
-    LaunchedEffect(videoIndex, segmentsKnown) {
-        val own = state.videos[videoIndex].video.timestamps.toSegments()
+    LaunchedEffect(playingOffline, videoIndex, segmentsKnown) {
+        val own = streamVideos.getOrNull(videoIndex)?.video?.timestamps?.toSegments().orEmpty()
         if (own.isNotEmpty() || !segmentsKnown) { segments = own; return@LaunchedEffect }
         if (!io.github.cascodombra.sumika.anime.PlayerSettings.aniSkip(context) || episode.number <= 0f) return@LaunchedEffect
         val mal = state.anime.malId ?: runCatching { app.scores.find(state.anime.title, "ANIME")?.malId }.getOrNull() ?: return@LaunchedEffect
@@ -414,7 +460,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             s = OverlayState(
                 title = state.anime.title,
                 episode = episode.name,
-                quality = state.videos[videoIndex].label,
+                quality = if (playingOffline) offlineLabel else streamVideos.getOrNull(videoIndex)?.label.orEmpty(),
                 isPlaying = isPlaying,
                 buffering = buffering,
                 position = position,
@@ -427,7 +473,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 upNext = upNext,
                 cues = cues,
                 error = error,
-                canChooseQuality = state.videos.size > 1,
+                canChooseQuality = streamVideos.size > 1,
                 segments = segments,
                 skip = currentSkip,
                 notice = notice,
@@ -468,9 +514,9 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
                 val all = sheetMode == SheetMode.ALL
-                if (all) SheetLabel(stringResource(R.string.player_quality))
-                if (all) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.videos.forEachIndexed { i, v -> PillChip(v.label, i == videoIndex) { videoIndex = i; settings = false } }
+                if (all && streamVideos.isNotEmpty()) SheetLabel(stringResource(R.string.player_quality))
+                if (all && streamVideos.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    streamVideos.forEachIndexed { i, v -> PillChip(v.label, !playingOffline && i == videoIndex) { playingOffline = false; videoIndex = i; settings = false } }
                 }
                 // Resolutions inside an adaptive stream (HLS/DASH): Auto lets ExoPlayer adapt to the connection.
                 val resolutions = videoChoices(tracks)

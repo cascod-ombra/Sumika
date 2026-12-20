@@ -125,7 +125,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
     // The anime engine sleeps in manga mode: created on the first switch to Anime, released on the way back.
     LaunchedEffect(mode) {
         when (mode) {
-            ContentMode.ANIME -> app.animeEngine()
+            ContentMode.ANIME -> { app.cancelAnimeEngineRelease(); app.animeEngine() }
             ContentMode.MANGA -> { AnimeNav.reset(); app.releaseAnimeEngine() }
             null -> Unit
         }

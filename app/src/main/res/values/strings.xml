@@ -653,4 +653,11 @@
     <string name="selection_unread">Mark unread</string>
     <string name="selection_watched">Mark watched</string>
     <string name="selection_unwatched">Mark not watched</string>
+    <!-- Anime downloads -->
+    <string name="anime_downloads_title">Anime downloads</string>
+    <plurals name="anime_download_active">
+        <item quantity="one">%1$d episode · %2$d%%</item>
+        <item quantity="other">%1$d episodes · %2$d%%</item>
+    </plurals>
+    <string name="player_offline">Downloaded</string>
 </resources>

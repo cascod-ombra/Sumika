@@ -1,0 +1,60 @@
+package io.github.cascodombra.sumika.anime.download
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import io.github.cascodombra.sumika.anime.PlayerSettings
+import kotlinx.serialization.json.Json
+
+/**
+ * Shared preferences persistence and WorkManager scheduling for the anime download queue.
+ * Kept separate from Media3 so app startup can resume pending downloads without waking the anime engine.
+ */
+object AnimeDownloadScheduler {
+    const val WORK = "anime-downloads"
+    const val PREFS_FILE = "anime_downloads"
+    const val KEY_QUEUE = "queue"
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun loadQueue(context: Context): List<QueuedEpisode> =
+        context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+            .getString(KEY_QUEUE, null)
+            ?.let { runCatching { json.decodeFromString<List<QueuedEpisode>>(it) }.getOrNull() }
+            .orEmpty()
+
+    fun saveQueue(context: Context, queue: List<QueuedEpisode>) {
+        context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_QUEUE, json.encodeToString(queue))
+            .apply()
+    }
+
+    /** Enqueues the unique download worker respecting the Wi-Fi only preference. */
+    fun enqueueWork(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(
+                if (PlayerSettings.downloadWifiOnly(context)) NetworkType.UNMETERED else NetworkType.CONNECTED,
+            )
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            WORK,
+            ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<AnimeDownloadWorker>().setConstraints(constraints).build(),
+        )
+    }
+
+    fun cancelWork(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(WORK)
+    }
+
+    /** Schedules the worker on app startup only if there are queued items without errors. */
+    fun resumeIfPending(context: Context) {
+        if (loadQueue(context).any { it.error == null }) {
+            enqueueWork(context)
+        }
+    }
+}

@@ -49,9 +49,10 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
 
     val downloads: Downloads by lazy { Downloads(this) }
 
-    /** Anime engine: stays null in manga mode. Stub until the anime block lands. */
+    /** Anime engine: stays null in manga mode. */
     @Volatile
     private var anime: io.github.cascodombra.sumika.anime.AnimeEngine? = null
+    private val animeHold = io.github.cascodombra.sumika.anime.EngineHold()
 
     /** Image downloads through each source's client; anime sources only while the engine runs. */
     private val coverCalls by lazy {
@@ -68,9 +69,47 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
     /** True only while the anime engine exists (for checks and tests). */
     val animeEngineRunning: Boolean get() = anime != null
 
-    /** Back to Manga: the player cache, anime extensions and their class loaders are dropped. */
+    fun holdAnimeEngine() {
+        animeHold.hold()
+    }
+
+    suspend fun unholdAnimeEngine() {
+        val isAnime = io.github.cascodombra.sumika.mode.ModeStore.get(this) == ContentMode.ANIME
+        if (animeHold.unhold(isAnime)) {
+            releaseAnimeNow()
+        }
+    }
+
+    suspend fun <T> withAnimeEngineHold(block: suspend (io.github.cascodombra.sumika.anime.AnimeEngine) -> T): T {
+        holdAnimeEngine()
+        return try {
+            block(animeEngine())
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (io.github.cascodombra.sumika.mode.ModeStore.get(this@SumikaApplication) != ContentMode.ANIME) {
+                    animeHold.requestRelease(isAnimeMode = false)
+                }
+                unholdAnimeEngine()
+            }
+        }
+    }
+
+    fun cancelAnimeEngineRelease() {
+        animeHold.cancelReleaseRequest()
+    }
+
+    /** Back to Manga: drops the engine when no background hold is active, else defers until done. */
     fun releaseAnimeEngine() {
-        val engine = synchronized(this) { anime.also { anime = null } } ?: return
+        if (animeHold.requestRelease(isAnimeMode = false)) {
+            releaseAnimeNow()
+        }
+    }
+
+    private fun releaseAnimeNow() {
+        val engine = synchronized(this) {
+            if (animeHold.activeHolds() > 0) return
+            anime.also { anime = null }
+        } ?: return
         coverCalls.forget(engine.extensions.animeSources.map { it.id })
         engine.release()
     }
@@ -101,5 +140,6 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         extensions.start()
         UpdateScheduler.apply(this)
         downloads.start()
+        io.github.cascodombra.sumika.anime.download.AnimeDownloadScheduler.resumeIfPending(this)
     }
 }

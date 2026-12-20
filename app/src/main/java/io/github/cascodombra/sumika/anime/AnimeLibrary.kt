@@ -31,7 +31,12 @@ data class VideoOption(val hoster: String, val video: Video) {
 }
 
 /** Anime, episodes and watch progress: the bridge between the database and anime extensions. */
-class AnimeLibrary(private val context: Context, private val db: SumikaDatabase, private val extensions: ExtensionManager) {
+class AnimeLibrary(
+    private val context: Context,
+    private val db: SumikaDatabase,
+    private val extensions: ExtensionManager,
+    private val onEpisodesWatched: ((List<Long>) -> Unit)? = null,
+) {
     private val animeDao = db.anime()
     private val episodeDao = db.episodes()
     private val activityDao = db.activity()
@@ -173,14 +178,20 @@ class AnimeLibrary(private val context: Context, private val db: SumikaDatabase,
                 episodeDao.setSeen(batch, seen)
             }
         }
+        if (seen && PlayerSettings.deleteAfterWatched(context)) {
+            onEpisodesWatched?.invoke(ids)
+        }
     }
 
     /** Saves where playback is. Past the "watched" share of the length (85% by default) it counts as watched. */
-    suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long) {
+    suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long, allowAutoDelete: Boolean = true) {
         if (AppPrefs.incognito(context) || durationMs <= 0) return
         val seen = positionMs >= durationMs * (PlayerSettings.seenPercent(context) / 100.0)
         recordCompletion(context, db, "anime", listOf(episodeId), seen) {
             episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
+        }
+        if (allowAutoDelete && seen && PlayerSettings.deleteAfterWatched(context)) {
+            onEpisodesWatched?.invoke(listOf(episodeId))
         }
     }
 
