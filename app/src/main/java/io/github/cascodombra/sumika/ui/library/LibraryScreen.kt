@@ -31,7 +31,7 @@ import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NewReleases
@@ -184,7 +184,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                             if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
                             onPage(LibraryPage.UPDATES)
                         },
-                        LibraryMenuEntry(Icons.Outlined.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) },
+                        LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) },
                         LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { onPage(LibraryPage.CATEGORIES) },
                     ),
                 )

@@ -21,12 +21,45 @@ class QualitySelectorTest {
 
     @Test
     fun picksExactOrClosestBelowAndLowestAbove() {
+        val knownOnly = listOf("1080p", "720p - Vidstream", "480")
         assertEquals("1080p", QualitySelector.selectLabel(labels, "best"))
         assertEquals("1080p", QualitySelector.selectLabel(labels, "1080"))
         assertEquals("720p - Vidstream", QualitySelector.selectLabel(labels, "720"))
         assertEquals("480", QualitySelector.selectLabel(labels, "480"))
-        // Nothing at or below 360: falls back to lowest available above (480).
-        assertEquals("480", QualitySelector.selectLabel(labels, "360"))
+        // With unknown-height "HD" present and no exact 360 match, unknown wins so DownloadHelper can choose.
+        assertEquals("HD", QualitySelector.selectLabel(labels, "360"))
+        // When all heights are known and none is <= 360, falls back to lowest available above (480).
+        assertEquals("480", QualitySelector.selectLabel(knownOnly, "360"))
+    }
+
+    @Test
+    fun prefersAdaptiveOverLowerFixedMp4() {
+        val candidates = listOf(
+            QualityCandidate("Auto", height = null, adaptive = true),
+            QualityCandidate("180p", height = 180, adaptive = false),
+        )
+        assertEquals("Auto", QualitySelector.select(candidates, "720"))
+        assertEquals("Auto", QualitySelector.select(candidates, "best"))
+        // Exact known height still wins when it equals the target.
+        assertEquals("180p", QualitySelector.select(candidates, "180"))
+    }
+
+    @Test
+    fun prefersAdaptiveOverUnknownNonAdaptiveAndSupportsPreferUnknownFalse() {
+        val mixed = listOf(
+            QualityCandidate("Default MP4", height = null, adaptive = false),
+            QualityCandidate("Auto HLS", height = null, adaptive = true),
+            QualityCandidate("480p", height = 480, adaptive = false),
+        )
+        assertEquals("Auto HLS", QualitySelector.select(mixed, "720"))
+        assertEquals("Auto HLS", QualitySelector.select(mixed, "best"))
+
+        val manifestTracks = listOf(
+            QualityCandidate("1080p", height = 1080, adaptive = false),
+            QualityCandidate("unknown", height = null, adaptive = false),
+            QualityCandidate("480p", height = 480, adaptive = false),
+        )
+        assertEquals("480p", QualitySelector.select(manifestTracks, "720", preferUnknown = false))
     }
 
     @Test

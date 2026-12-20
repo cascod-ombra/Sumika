@@ -38,6 +38,7 @@ import coil3.SingletonImageLoader
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.anime.PlayerSettings
 import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
@@ -135,11 +136,39 @@ fun DownloadSettingsPage() {
     val context = LocalContext.current
     var wifi by remember { mutableStateOf(AppPrefs.downloadWifiOnly(context)) }
     var delete by remember { mutableStateOf(AppPrefs.deleteAfterRead(context)) }
+    var animeQuality by remember { mutableStateOf(PlayerSettings.downloadQuality(context)) }
+    var animeWifi by remember { mutableStateOf(PlayerSettings.downloadWifiOnly(context)) }
+    var animeParallel by remember { mutableIntStateOf(PlayerSettings.downloadParallel(context)) }
+    var animeDelete by remember { mutableStateOf(PlayerSettings.deleteAfterWatched(context)) }
+
+    GroupTitle(stringResource(R.string.mode_manga))
     ToggleRow(stringResource(R.string.settings_download_wifi), stringResource(R.string.settings_download_wifi_hint), wifi) {
         wifi = it; AppPrefs.setDownloadWifiOnly(context, it)
     }
     ToggleRow(stringResource(R.string.settings_delete_after_read), stringResource(R.string.settings_delete_after_read_hint), delete) {
         delete = it; AppPrefs.setDeleteAfterRead(context, it)
+    }
+
+    GroupTitle(stringResource(R.string.mode_anime))
+    ChoiceRow(
+        title = stringResource(R.string.settings_anime_download_quality),
+        hint = stringResource(R.string.settings_anime_download_quality_hint),
+        options = listOf("best", "1080", "720", "480", "360"),
+        selected = animeQuality,
+        label = { q -> if (q == "best") stringResource(R.string.settings_anime_download_quality_best) else "${q}p" },
+    ) { animeQuality = it; PlayerSettings.setDownloadQuality(context, it) }
+    ToggleRow(stringResource(R.string.settings_download_wifi), stringResource(R.string.settings_anime_download_wifi_hint), animeWifi) {
+        animeWifi = it; PlayerSettings.setDownloadWifiOnly(context, it)
+    }
+    ChoiceRow(
+        title = stringResource(R.string.settings_anime_download_parallel),
+        hint = stringResource(R.string.settings_anime_download_parallel_hint),
+        options = listOf(1, 2, 3),
+        selected = animeParallel,
+        label = { it.toString() },
+    ) { animeParallel = it; PlayerSettings.setDownloadParallel(context, it) }
+    ToggleRow(stringResource(R.string.settings_delete_after_watched), stringResource(R.string.settings_delete_after_watched_hint), animeDelete) {
+        animeDelete = it; PlayerSettings.setDeleteAfterWatched(context, it)
     }
 }
 

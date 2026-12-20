@@ -5,7 +5,14 @@ import io.github.cascodombra.sumika.ui.library.LibraryMenuEntry
 import io.github.cascodombra.sumika.ui.library.CategoryChips
 import io.github.cascodombra.sumika.ui.library.NameDialog
 import io.github.cascodombra.sumika.ui.library.bleed
+import io.github.cascodombra.sumika.ui.common.DownloadState
+import io.github.cascodombra.sumika.ui.common.ItemDownload
 import io.github.cascodombra.sumika.ui.common.ListAction
+import io.github.cascodombra.sumika.anime.download.EpisodeDownload
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Download
+import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
@@ -138,7 +145,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Pages opened over the anime tabs. */
-enum class AnimeLibraryPage { UPDATES, HISTORY, CATEGORIES }
+enum class AnimeLibraryPage { UPDATES, HISTORY, DOWNLOADS, CATEGORIES }
 
 /** Navigation state of the anime side. Reset whenever the mode or the tab changes. */
 object AnimeNav {
@@ -383,6 +390,7 @@ fun AnimeLibrary() {
     when (AnimeNav.libraryPage) {
         AnimeLibraryPage.UPDATES -> { AnimeUpdatesPage(); return }
         AnimeLibraryPage.HISTORY -> { AnimeHistoryPage(); return }
+        AnimeLibraryPage.DOWNLOADS -> { AnimeDownloadsPage(); return }
         AnimeLibraryPage.CATEGORIES -> { AnimeCategoriesPage(); return }
         null -> Unit
     }
@@ -437,6 +445,7 @@ fun AnimeLibrary() {
                             if (!progress.running) scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) }
                             AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
                         },
+                        LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { AnimeNav.libraryPage = AnimeLibraryPage.DOWNLOADS },
                         LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES },
                     ),
                 )
@@ -496,6 +505,236 @@ fun AnimeLibrary() {
         }
     }
     categoriesFor?.let { id -> AnimeCategoryDialog(id) { categoriesFor = null } }
+}
+
+/** Anime downloads: queue with progress/retry/cancel, downloaded episodes grouped by anime, and total size. */
+private data class DownloadedEpisodeRow(
+    val episodeId: Long,
+    val episodeName: String,
+    val number: Float,
+    val bytes: Long,
+)
+
+private data class AnimeDownloadGroup(
+    val animeId: Long,
+    val animeTitle: String,
+    val episodes: List<DownloadedEpisodeRow>,
+    val totalBytes: Long,
+)
+
+@Composable
+private fun AnimeDownloadsPage() {
+    val context = LocalContext.current
+    val engine = engine()
+    val library = engine.library
+    val downloads = engine.downloads
+    val queue by downloads.queue.collectAsStateWithLifecycle()
+    val state by downloads.state.collectAsStateWithLifecycle()
+    val doneMap = remember(state) {
+        state.entries.mapNotNull { (id, s) -> if (s is EpisodeDownload.Done) id to s.bytes else null }.toMap()
+    }
+    val totalBytes = remember(doneMap) { doneMap.values.sum() }
+    var labels by remember { mutableStateOf<Map<Long, Pair<String, String>>>(emptyMap()) }
+    var groups by remember { mutableStateOf<List<AnimeDownloadGroup>>(emptyList()) }
+
+    LaunchedEffect(queue) {
+        val missing = queue.filter { it.episodeId !in labels }
+        if (missing.isEmpty()) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            missing.associate { q ->
+                val epName = library.episode(q.episodeId)?.name ?: "Episode #${q.episodeId}"
+                val animeTitle = library.animeOnce(q.animeId)?.title ?: "Anime #${q.animeId}"
+                q.episodeId to (animeTitle to epName)
+            }
+        }
+        labels = labels + loaded
+    }
+
+    LaunchedEffect(doneMap.keys) {
+        val grouped = withContext(Dispatchers.IO) {
+            val byAnime = LinkedHashMap<Long, MutableList<DownloadedEpisodeRow>>()
+            val titles = HashMap<Long, String>()
+            doneMap.forEach { (episodeId, bytes) ->
+                val meta = downloads.meta(episodeId) ?: return@forEach
+                val ep = library.episode(episodeId)
+                val animeId = meta.animeId
+                if (animeId !in titles) {
+                    titles[animeId] = library.animeOnce(animeId)?.title ?: "Anime #$animeId"
+                }
+                val list = byAnime.getOrPut(animeId) { ArrayList() }
+                list += DownloadedEpisodeRow(
+                    episodeId = episodeId,
+                    episodeName = ep?.name ?: "Episode #$episodeId",
+                    number = ep?.number ?: 0f,
+                    bytes = bytes,
+                )
+            }
+            byAnime.map { (animeId, eps) ->
+                val sorted = eps.sortedWith(compareBy<DownloadedEpisodeRow> { it.number }.thenBy { it.episodeName })
+                AnimeDownloadGroup(
+                    animeId = animeId,
+                    animeTitle = titles[animeId].orEmpty(),
+                    episodes = sorted,
+                    totalBytes = sorted.sumOf { it.bytes },
+                )
+            }.sortedBy { it.animeTitle.lowercase() }
+        }
+        groups = grouped
+    }
+
+    val hasErrors = queue.any { it.error != null }
+    BackHandler { AnimeNav.libraryPage = null }
+    io.github.cascodombra.sumika.ui.library.SubPage(
+        title = stringResource(R.string.library_downloads),
+        onBack = { AnimeNav.libraryPage = null },
+        actions = {
+            if (hasErrors) {
+                TextButton(onClick = { downloads.retryAll() }) {
+                    Text(stringResource(R.string.downloads_retry_all), color = SumikaColors.accent)
+                }
+            }
+            if (queue.isNotEmpty()) {
+                TextButton(onClick = { downloads.cancelAll() }) {
+                    Text(stringResource(R.string.downloads_cancel_all), color = SumikaColors.accent)
+                }
+            }
+        },
+    ) {
+        item {
+            Text(
+                pluralStringResource(
+                    R.plurals.anime_downloads_summary,
+                    doneMap.size,
+                    doneMap.size,
+                    android.text.format.Formatter.formatShortFileSize(context, totalBytes),
+                ),
+                color = SumikaColors.textSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        if (queue.isEmpty() && doneMap.isEmpty()) {
+            item {
+                EmptyState(
+                    stringResource(R.string.downloads_empty_title),
+                    stringResource(R.string.anime_downloads_empty_body),
+                    icon = Icons.Rounded.Download,
+                )
+            }
+        }
+        items(queue, key = { "q-${it.episodeId}" }) { q ->
+            val queued = state[q.episodeId] as? EpisodeDownload.Queued
+            val progress = queued?.progress ?: 0
+            val err = queued?.error ?: q.error
+            val (animeTitle, episodeName) = labels[q.episodeId] ?: ("…" to "…")
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(animeTitle, color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (err != null) {
+                        Text(
+                            episodeName,
+                            color = SumikaColors.textSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            err,
+                            color = Color(0xFFFF8A95),
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            if (progress > 0) "$episodeName · $progress%" else episodeName,
+                            color = SumikaColors.textSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (err == null) {
+                        Spacer(Modifier.size(6.dp))
+                        if (progress > 0) {
+                            LinearProgressIndicator(
+                                progress = { progress / 100f },
+                                color = SumikaColors.accent,
+                                trackColor = SumikaColors.outline,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = SumikaColors.accent,
+                                trackColor = SumikaColors.outline,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                if (err != null) {
+                    IconButton(onClick = { downloads.retry(q.episodeId) }) {
+                        Icon(Icons.Outlined.Refresh, stringResource(R.string.update_retry), tint = SumikaColors.accent)
+                    }
+                }
+                IconButton(onClick = { downloads.cancel(q.episodeId) }) {
+                    Icon(Icons.Outlined.Close, stringResource(R.string.downloads_cancel), tint = SumikaColors.textSecondary)
+                }
+            }
+        }
+        if (groups.isNotEmpty()) {
+            item {
+                GroupTitle(stringResource(R.string.anime_downloads_completed), modifier = Modifier.padding(horizontal = 16.dp))
+            }
+            groups.forEach { group ->
+                item(key = "g-${group.animeId}") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { AnimeNav.openAnime = group.animeId }
+                            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(group.animeTitle, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                pluralStringResource(R.plurals.anime_episodes, group.episodes.size, group.episodes.size) +
+                                    " · " + android.text.format.Formatter.formatShortFileSize(context, group.totalBytes),
+                                color = SumikaColors.textSecondary,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        IconButton(onClick = { downloads.deleteAnime(group.animeId) }) {
+                            Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.anime_downloads_delete_all), tint = SumikaColors.textSecondary)
+                        }
+                    }
+                }
+                items(group.episodes, key = { "d-${it.episodeId}" }) { ep ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 28.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(ep.episodeName, color = SumikaColors.textPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                android.text.format.Formatter.formatShortFileSize(context, ep.bytes),
+                                color = SumikaColors.textSecondary,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        IconButton(onClick = { downloads.delete(listOf(ep.episodeId)) }) {
+                            Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.download_delete), tint = SumikaColors.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Anime categories: create, rename and delete, like the manga Categories page. */
@@ -793,6 +1032,8 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     val onAccent = onColorFor(accent)
     val ordered = if (newestFirst) episodes else episodes.asReversed()
     val next = remember(episodes) { continueEpisode(episodes) }
+    val downloads = engine().downloads
+    val downloadState by downloads.state.collectAsStateWithLifecycle()
     // Multiple selection: a long press starts it, back or ✕ ends it.
     var selecting by remember(animeId) { mutableStateOf(false) }
     val selected = remember(animeId) { androidx.compose.runtime.mutableStateListOf<Long>() }
@@ -924,6 +1165,9 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                     pluralStringResource(R.plurals.anime_episodes, episodes.size, episodes.size),
                     fontSize = 20.sp, fontWeight = FontWeight.Black, color = SumikaColors.textPrimary, modifier = Modifier.weight(1f),
                 )
+                IconButton(onClick = { downloads.enqueue(a.id, episodes.filter { !it.seen }.map { it.id }.asReversed()) }) {
+                    Icon(Icons.Rounded.Download, stringResource(R.string.anime_download_unwatched), tint = SumikaColors.textSecondary)
+                }
                 TextButton(onClick = { newestFirst = !newestFirst }) {
                     Text(stringResource(if (newestFirst) R.string.manga_sort_newest else R.string.manga_sort_oldest), color = SumikaColors.textPrimary)
                 }
@@ -948,6 +1192,15 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                     )
                 }
                 items(ordered, key = { it.id }) { ep ->
+                    val dlState = when (val s = downloadState[ep.id]) {
+                        is EpisodeDownload.Done -> ItemDownload.Done
+                        is EpisodeDownload.Queued -> ItemDownload.Queued(
+                            done = if (s.progress > 0) s.progress else 0,
+                            total = if (s.progress > 0) 100 else 0,
+                            error = s.error,
+                        )
+                        null -> ItemDownload.None
+                    }
                     EpisodeRow(
                         ep, accent, onAccent, current = ep.id == next?.id,
                         selecting = selecting, selected = ep.id in selected,
@@ -959,12 +1212,21 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                             if (!selecting) { selecting = true; selected.clear() }
                             if (ep.id !in selected) selected.add(ep.id)
                         },
+                        download = dlState,
                         menu = buildList {
                             if (ep.seen) add(ListAction(Icons.Outlined.RemoveDone, res.getString(R.string.anime_mark_unseen)) { scope.launch { library.setSeen(listOf(ep.id), false) } })
                             else add(ListAction(Icons.Outlined.Done, res.getString(R.string.anime_mark_seen)) { scope.launch { library.setSeen(listOf(ep.id), true) } })
                             // Episodes come newest first: the ones after this are the earlier ones.
                             val earlier = episodes.dropWhile { it.id != ep.id }.drop(1)
                             if (earlier.isNotEmpty()) add(ListAction(Icons.Outlined.DoneAll, res.getString(R.string.anime_mark_previous_seen)) { scope.launch { library.setSeen(earlier.map { it.id }, true) } })
+                            when (dlState) {
+                                ItemDownload.Done -> add(ListAction(Icons.Outlined.Delete, res.getString(R.string.download_delete)) { downloads.delete(listOf(ep.id)) })
+                                is ItemDownload.Queued -> {
+                                    if (dlState.error != null) add(ListAction(Icons.Outlined.Refresh, res.getString(R.string.update_retry)) { downloads.retry(ep.id) })
+                                    add(ListAction(Icons.Outlined.Close, res.getString(R.string.download_cancel)) { downloads.cancel(ep.id) })
+                                }
+                                ItemDownload.None -> add(ListAction(Icons.Rounded.Download, res.getString(R.string.manga_download)) { downloads.enqueue(a.id, listOf(ep.id)) })
+                            }
                         },
                     )
                 }
@@ -979,6 +1241,11 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         onToggleAll = { if (selected.size == episodes.size) selected.clear() else { selected.clear(); selected.addAll(episodes.map { it.id }) } },
         onClose = { endSelection() },
         actions = listOf(
+            ListAction(Icons.Rounded.Download, stringResource(R.string.manga_download)) {
+                val ids = episodes.filter { it.id in selected && downloadState[it.id] == null }.map { it.id }.asReversed()
+                downloads.enqueue(a.id, ids)
+                endSelection()
+            },
             ListAction(Icons.Outlined.DoneAll, stringResource(R.string.selection_watched)) { val ids = selected.toList(); scope.launch { library.setSeen(ids, true) }; endSelection() },
             ListAction(Icons.Outlined.RemoveDone, stringResource(R.string.selection_unwatched)) { val ids = selected.toList(); scope.launch { library.setSeen(ids, false) }; endSelection() },
         ),
@@ -991,7 +1258,8 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
 @Composable
 private fun EpisodeRow(
     ep: EpisodeEntity, accent: Color, onAccent: Color, current: Boolean,
-    selecting: Boolean, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, menu: List<ListAction>,
+    selecting: Boolean, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit,
+    download: ItemDownload, menu: List<ListAction>,
 ) {
     val res = LocalContext.current.resources
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -1030,15 +1298,31 @@ private fun EpisodeRow(
             if (parts.isNotEmpty()) Text(parts.joinToString(" · "), color = SumikaColors.textSecondary, fontSize = 12.sp, maxLines = 2)
             if (started) {
                 Spacer(Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    progress = { (ep.positionMs / ep.durationMs.toFloat()).coerceIn(0f, 1f) },
-                    color = accent, trackColor = SumikaColors.cardSurface, modifier = Modifier.fillMaxWidth(0.6f).height(3.dp),
-                )
+                val fraction = (ep.positionMs.toDouble() / ep.durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
+                Box(
+                    Modifier
+                        .width(96.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(SumikaColors.cardSurface),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(fraction)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(accent),
+                    )
+                }
             }
         }
         if (ep.seen) {
             Spacer(Modifier.width(8.dp))
             Icon(Icons.Outlined.CheckCircle, stringResource(R.string.anime_mark_seen), tint = accent, modifier = Modifier.size(18.dp))
+        }
+        if (download != ItemDownload.None) {
+            Spacer(Modifier.width(8.dp))
+            DownloadState(download, accent, doneDescription = stringResource(R.string.anime_downloaded))
         }
         // While selecting, the row menu steps aside: the bar below acts on the selection.
         androidx.compose.animation.AnimatedVisibility(!selecting, enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {

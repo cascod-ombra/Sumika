@@ -6,8 +6,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.outlined.ErrorOutline
+import io.github.cascodombra.sumika.ui.common.DownloadState
+import io.github.cascodombra.sumika.ui.common.ItemDownload
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.IconButton
@@ -320,9 +320,9 @@ fun MangaScreen(
                 }
                 val chapterRow: @Composable (ChapterEntity) -> Unit = { chapter ->
                     val state = when {
-                        chapter.id in downloaded -> ChapterDownload.Done
-                        queued[chapter.id] != null -> queued[chapter.id]!!.let { ChapterDownload.Queued(it.done, it.total, it.error) }
-                        else -> ChapterDownload.None
+                        chapter.id in downloaded -> ItemDownload.Done
+                        queued[chapter.id] != null -> queued[chapter.id]!!.let { ItemDownload.Queued(it.done, it.total, it.error) }
+                        else -> ItemDownload.None
                     }
                     ChapterRow(
                         chapter = chapter,
@@ -348,9 +348,9 @@ fun MangaScreen(
                             if (earlier.isNotEmpty()) add(ListAction(Icons.Outlined.DoneAll, res.getString(R.string.chapter_mark_previous_read)) { scope.launch { library.setRead(earlier.map { it.id }, true) } })
                             if (!isLocal) add(
                                 when (state) {
-                                    ChapterDownload.Done -> ListAction(Icons.Outlined.Delete, res.getString(R.string.download_delete)) { downloads.delete(m.id, chapter.id) }
-                                    is ChapterDownload.Queued -> ListAction(Icons.Outlined.Close, res.getString(R.string.download_cancel)) { downloads.cancel(chapter.id) }
-                                    ChapterDownload.None -> ListAction(Icons.Rounded.Download, res.getString(R.string.manga_download)) { download(listOf(chapter)) }
+                                    ItemDownload.Done -> ListAction(Icons.Outlined.Delete, res.getString(R.string.download_delete)) { downloads.delete(m.id, chapter.id) }
+                                    is ItemDownload.Queued -> ListAction(Icons.Outlined.Close, res.getString(R.string.download_cancel)) { downloads.cancel(chapter.id) }
+                                    ItemDownload.None -> ListAction(Icons.Rounded.Download, res.getString(R.string.manga_download)) { download(listOf(chapter)) }
                                 },
                             )
                         },
@@ -500,13 +500,6 @@ internal fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
     )
-}
-
-/** Download state of one chapter, for the icon at the end of its row. */
-sealed interface ChapterDownload {
-    data object None : ChapterDownload
-    data class Queued(val done: Int, val total: Int, val error: String?) : ChapterDownload
-    data object Done : ChapterDownload
 }
 
 /**
@@ -732,7 +725,7 @@ private fun ChapterRow(
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    download: ChapterDownload?,
+    download: ItemDownload?,
     menu: List<ListAction>,
 ) {
     val res = LocalContext.current.resources
@@ -791,7 +784,7 @@ private fun ChapterRow(
             Spacer(Modifier.width(8.dp))
             Icon(Icons.Outlined.CheckCircle, stringResource(R.string.manga_read_mark), tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
         }
-        if (download != null && download != ChapterDownload.None) {
+        if (download != null && download != ItemDownload.None) {
             Spacer(Modifier.width(8.dp))
             DownloadState(download, accent)
         }
@@ -800,27 +793,6 @@ private fun ChapterRow(
             io.github.cascodombra.sumika.ui.common.RowMenu(menu)
         }
         if (selecting) Spacer(Modifier.width(12.dp))
-    }
-}
-
-/** Download state next to a chapter: a ring while queued (filling with progress), a tick once downloaded. */
-@Composable
-private fun DownloadState(state: ChapterDownload, accent: Color) {
-    Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-        when (state) {
-            ChapterDownload.None -> Unit
-            ChapterDownload.Done -> Icon(Icons.Rounded.DownloadDone, stringResource(R.string.manga_downloaded), tint = accent, modifier = Modifier.size(20.dp))
-            is ChapterDownload.Queued -> if (state.error != null) {
-                Icon(Icons.Outlined.ErrorOutline, state.error, tint = Color(0xFFFF6B7A), modifier = Modifier.size(22.dp))
-            } else if (state.total > 0) {
-                CircularProgressIndicator(
-                    progress = { state.done / state.total.toFloat() },
-                    color = accent, trackColor = SumikaColors.outline, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp),
-                )
-            } else {
-                CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
-            }
-        }
     }
 }
 

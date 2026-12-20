@@ -1,10 +1,11 @@
 package io.github.cascodombra.sumika.anime.download
 
-/** A selectable video stream or HLS variant with its parsed height and optional bitrate. */
+/** A selectable video stream or HLS/DASH variant with its parsed height, optional bitrate, and adaptive flag. */
 data class QualityCandidate<T>(
     val value: T,
     val height: Int?,
     val bitrate: Int? = null,
+    val adaptive: Boolean = false,
 )
 
 /**
@@ -26,20 +27,38 @@ object QualitySelector {
 
     /**
      * Picks one candidate from [candidates] (assumed ordered from best/preferred to fallback):
-     * - "best": highest known height (tie-broken by highest bitrate, then earliest index).
-     * - Numeric height (e.g. "720"): closest known height <= target; if none exist, lowest > target.
-     * - If no candidate has a known height, returns the first item (best order).
+     * - "best": first adaptive candidate wins (its highest variant is chosen later); otherwise the
+     *   highest known height (tie-broken by highest bitrate, then earliest index).
+     * - Numeric height (e.g. "720"):
+     *   (a) exact known height match (tie-broken by highest bitrate, then earliest index);
+     *   (b) else, first adaptive candidate, or (when [preferUnknown] is true) first candidate with
+     *       unknown height so DownloadHelper can choose the best variant inside it;
+     *   (c) else closest known height <= target, or lowest > target if none exist.
      */
-    fun <T> select(candidates: List<QualityCandidate<T>>, preferredQuality: String): T {
+    fun <T> select(
+        candidates: List<QualityCandidate<T>>,
+        preferredQuality: String,
+        preferUnknown: Boolean = true,
+    ): T {
         require(candidates.isNotEmpty()) { "candidates must not be empty" }
         val indexed = candidates.mapIndexed { index, candidate -> Indexed(index, candidate) }
         val known = indexed.filter { it.candidate.height != null }
-        if (known.isEmpty()) return candidates.first().value
 
         val target = preferredQuality.trim().lowercase().removeSuffix("p").toIntOrNull()
         if (target == null) {
+            indexed.firstOrNull { it.candidate.adaptive }?.let { return it.candidate.value }
+            if (known.isEmpty()) return candidates.first().value
             return known.maxWith(bestComparator()).candidate.value
         }
+        val exact = known.filter { it.candidate.height == target }
+        if (exact.isNotEmpty()) {
+            return exact.maxWith(bestComparator()).candidate.value
+        }
+        indexed.firstOrNull { it.candidate.adaptive }?.let { return it.candidate.value }
+        if (preferUnknown) {
+            indexed.firstOrNull { it.candidate.height == null }?.let { return it.candidate.value }
+        }
+        if (known.isEmpty()) return candidates.first().value
         val atOrBelow = known.filter { it.candidate.height!! <= target }
         if (atOrBelow.isNotEmpty()) {
             return atOrBelow.maxWith(bestComparator()).candidate.value

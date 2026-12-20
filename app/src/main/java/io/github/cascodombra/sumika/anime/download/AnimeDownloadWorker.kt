@@ -3,6 +3,7 @@ package io.github.cascodombra.sumika.anime.download
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -17,22 +18,36 @@ import io.github.cascodombra.sumika.work.UpdateWorker
  * alive for the duration of the run.
  */
 class AnimeDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    private data class RenderedNotification(
+        val title: String,
+        val text: String?,
+        val progress: Int,
+        val indeterminate: Boolean,
+    )
+
     override suspend fun doWork(): Result {
         val app = applicationContext as SumikaApplication
-        setForeground(foregroundInfo(null))
+        var lastRendered = render(null)
+        var lastUpdatedAt = SystemClock.elapsedRealtime()
+        setForeground(foregroundInfo(lastRendered))
         app.withAnimeEngineHold { engine ->
             engine.extensions.awaitLoaded()
             engine.downloads.drainQueue(PlayerSettings.downloadParallel(applicationContext)) { summary ->
-                setForeground(foregroundInfo(summary))
+                val rendered = render(summary)
+                val now = SystemClock.elapsedRealtime()
+                if (rendered != lastRendered && now - lastUpdatedAt >= MIN_NOTIFY_INTERVAL_MS) {
+                    lastRendered = rendered
+                    lastUpdatedAt = now
+                    setForeground(foregroundInfo(rendered))
+                }
             }
         }
         return Result.success()
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(null)
+    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(render(null))
 
-    private fun foregroundInfo(summary: DownloadProgressSummary?): ForegroundInfo {
-        UpdateWorker.ensureChannel(applicationContext)
+    private fun render(summary: DownloadProgressSummary?): RenderedNotification {
         val title = when {
             summary == null -> applicationContext.getString(R.string.anime_downloads_title)
             summary.activeCount > 1 -> applicationContext.getString(R.string.anime_downloads_title)
@@ -48,11 +63,21 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             )
             else -> "${summary.episodeName} · ${summary.progress}%"
         }
+        return RenderedNotification(
+            title = title,
+            text = text,
+            progress = summary?.progress ?: 0,
+            indeterminate = summary == null,
+        )
+    }
+
+    private fun foregroundInfo(rendered: RenderedNotification): ForegroundInfo {
+        UpdateWorker.ensureChannel(applicationContext)
         val n = NotificationCompat.Builder(applicationContext, UpdateWorker.CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setProgress(100, summary?.progress ?: 0, summary == null)
+            .setContentTitle(rendered.title)
+            .setContentText(rendered.text)
+            .setProgress(100, rendered.progress, rendered.indeterminate)
             .setOngoing(true)
             .setSilent(true)
             .build()
@@ -65,5 +90,6 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
 
     private companion object {
         const val NOTIFICATION_ID = 1003
+        const val MIN_NOTIFY_INTERVAL_MS = 1000L
     }
 }

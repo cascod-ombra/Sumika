@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.anime.download.AnimeDownloads
+import io.github.cascodombra.sumika.anime.download.episodeCacheKeyFactory
 import io.github.cascodombra.sumika.data.SumikaDatabase
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import okhttp3.OkHttpClient
@@ -130,6 +131,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         )
         val data = CacheDataSource.Factory()
             .setCache(downloads.downloadCache())
+            .setCacheKeyFactory(episodeCacheKeyFactory(episodeId))
             .setUpstreamDataSourceFactory(upstream)
             .setCacheWriteDataSinkFactory(null)
             .setFlags(0)
