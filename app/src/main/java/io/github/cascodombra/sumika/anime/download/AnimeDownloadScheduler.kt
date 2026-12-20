@@ -1,6 +1,7 @@
 package io.github.cascodombra.sumika.anime.download
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -8,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import io.github.cascodombra.sumika.anime.PlayerSettings
 import kotlinx.serialization.json.Json
+import java.util.concurrent.TimeUnit
 
 /**
  * Shared preferences persistence and WorkManager scheduling for the anime download queue.
@@ -43,7 +45,10 @@ object AnimeDownloadScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(
             WORK,
             ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<AnimeDownloadWorker>().setConstraints(constraints).build(),
+            OneTimeWorkRequestBuilder<AnimeDownloadWorker>()
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
+                .build(),
         )
     }
 

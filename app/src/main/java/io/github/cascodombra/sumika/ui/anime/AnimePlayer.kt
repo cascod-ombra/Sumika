@@ -107,6 +107,8 @@ import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.anime.VideoOption
+import io.github.cascodombra.sumika.anime.selectInitialVideoIndex
+import io.github.cascodombra.sumika.anime.shouldPrefetchNextEpisode
 import io.github.cascodombra.sumika.data.AnimeEntity
 import io.github.cascodombra.sumika.data.EpisodeEntity
 import io.github.cascodombra.sumika.designsystem.components.PillChip
@@ -165,7 +167,7 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
             if (offlineSource != null) {
                 Load.Ready(anime, episode, emptyList(), prev, next, offlineSource)
             } else {
-                val videos = library.videos(episode, anime)
+                val videos = engine.awaitVideos(episode, anime, forceRefresh = reloadTick > 0)
                 if (videos.isEmpty()) Load.Failed(noVideos) else Load.Ready(anime, episode, videos, prev, next)
             }
         } catch (e: CancellationException) {
@@ -209,7 +211,13 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 PillChip(stringResource(R.string.update_retry), selected = true) { reloadTick++ }
             }
-            is Load.Ready -> PlayerContent(state, engine, activity, onBack, onEpisode = { AnimeNav.playEpisode = it })
+            is Load.Ready -> PlayerContent(
+                state,
+                engine,
+                activity,
+                onBack,
+                onEpisode = { AnimeNav.play(engine, it) },
+            )
         }
         if (load !is Load.Ready) {
             IconButton(onClick = onBack, modifier = Modifier.padding(8.dp)) {
@@ -230,7 +238,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val player: ExoPlayer = remember { engine.buildPlayer() }
     var playingOffline by remember(state.episode.id) { mutableStateOf(state.offlineSource != null) }
     var streamVideos by remember(state.episode.id) { mutableStateOf(state.videos) }
-    var videoIndex by remember { mutableIntStateOf(0) }
+    var videoIndex by remember(state.episode.id) {
+        mutableIntStateOf(selectInitialVideoIndex(state.videos.map { it.video.preferred }))
+    }
+    var playbackReady by remember(state.episode.id, videoIndex, playingOffline) { mutableStateOf(false) }
+    var probedMimeOverride by remember(state.episode.id, videoIndex) { mutableStateOf<String?>(null) }
+    var fallbackProbeDone by remember(state.episode.id, videoIndex) { mutableStateOf(false) }
+    var pendingProbeError by remember(state.episode.id, videoIndex) { mutableStateOf<String?>(null) }
+    var activeProbeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val noVideos = stringResource(R.string.player_no_videos)
     val offlineLabel = stringResource(R.string.player_offline)
     var isPlaying by remember { mutableStateOf(false) }
@@ -270,7 +285,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing; if (playing) upNext = false }
             override fun onPlaybackStateChanged(s: Int) {
                 buffering = s == Player.STATE_BUFFERING
-                if (s == Player.STATE_READY) duration = player.duration.coerceAtLeast(0)
+                if (s == Player.STATE_READY) {
+                    playbackReady = true
+                    pendingProbeError = null
+                    activeProbeJob?.cancel()
+                    duration = player.duration.coerceAtLeast(0)
+                }
                 if (s == Player.STATE_ENDED) {
                     if (!privatePlayback) scope.launch { library.saveProgress(episode.id, player.duration, player.duration) }
                     if (sleepAtEnd) { sleepAtEnd = false; controls = true }
@@ -283,7 +303,31 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 if (playingOffline) {
                     playingOffline = false
                 } else {
-                    error = e.errorCodeName + (e.cause?.message?.let { ": $it" } ?: "")
+                    val isFormatError = e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                        e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                        e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+                        e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+                    val msg = e.errorCodeName + (e.cause?.message?.let { ": $it" } ?: "")
+                    val currentVideo = streamVideos.getOrNull(videoIndex)?.video
+                    if (isFormatError && activeProbeJob?.isActive == true) {
+                        pendingProbeError = msg
+                    } else if (isFormatError && currentVideo != null && probedMimeOverride == null && !fallbackProbeDone) {
+                        fallbackProbeDone = true
+                        buffering = true
+                        activeProbeJob?.cancel()
+                        activeProbeJob = scope.launch {
+                            val detected = engine.probeMime(currentVideo, client)
+                            val urlMime = AnimeEngine.videoMime(currentVideo.videoUrl)
+                            if (detected != null && detected != urlMime) {
+                                probedMimeOverride = detected
+                            } else {
+                                buffering = false
+                                error = msg
+                            }
+                        }
+                    } else {
+                        error = msg
+                    }
                 }
             }
             override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
@@ -323,12 +367,16 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             val dur = player.duration
             if (!privatePlayback && dur > 0) engineScopeSave(engine, episode.id, pos, dur)
             player.removeListener(listener)
+            activeProbeJob?.cancel()
             player.release()
         }
     }
 
-    // (Re)load when offline mode or the chosen video changes, keeping the position.
-    LaunchedEffect(playingOffline, videoIndex) {
+    // (Re)load immediately when offline mode or chosen video changes without blocking on MIME probing.
+    // When the URL does not identify its container/playlist, probe in parallel and switch if HLS/DASH.
+    LaunchedEffect(playingOffline, videoIndex, probedMimeOverride) {
+        activeProbeJob?.cancel()
+        playbackReady = false
         val keep = player.currentPosition.takeIf { player.mediaItemCount > 0 && it > 0 }
         error = null
         val sourceToPlay = if (playingOffline && state.offlineSource != null) {
@@ -337,7 +385,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             val videos = streamVideos.ifEmpty {
                 try {
                     buffering = true
-                    library.videos(episode, state.anime).also { streamVideos = it }
+                    engine.awaitVideos(episode, state.anime).also { loaded ->
+                        streamVideos = loaded
+                        val preferred = selectInitialVideoIndex(loaded.map { it.video.preferred })
+                        if (preferred != videoIndex) {
+                            videoIndex = preferred
+                            return@LaunchedEffect
+                        }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -353,7 +408,23 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 return@LaunchedEffect
             }
             val option = videos[videoIndex]
-            engine.mediaSource(option.video, client, engine.probeMime(option.video, client), privatePlayback)
+            val hint = AnimeEngine.inferMimeHint(option.video.videoUrl)
+            val effectiveMime = probedMimeOverride ?: hint.mime
+            if (probedMimeOverride == null && hint.needsProbe) {
+                fallbackProbeDone = true
+                activeProbeJob = scope.launch {
+                    val detected = engine.probeMime(option.video, client)
+                    if (detected != null && detected != effectiveMime && !playbackReady) {
+                        pendingProbeError = null
+                        probedMimeOverride = detected
+                    } else if (pendingProbeError != null && !playbackReady) {
+                        buffering = false
+                        error = pendingProbeError
+                        pendingProbeError = null
+                    }
+                }
+            }
+            engine.mediaSource(option.video, client, effectiveMime, privatePlayback)
         }
         player.setMediaSource(sourceToPlay)
         player.prepare()
@@ -362,11 +433,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         player.playWhenReady = true
     }
 
-    // Position ticker, progress saving and watch time.
-    LaunchedEffect(player) {
+    // Position ticker, progress saving, watch time, and next-episode video-list prefetch.
+    LaunchedEffect(player, episode.id) {
         var watched = 0L
         var lastSave = 0L
         var lastTick = System.currentTimeMillis()
+        var prefetchedNext = false
         while (isActive) {
             delay(500)
             val now = System.currentTimeMillis()
@@ -375,6 +447,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             if (player.duration > 0) duration = player.duration
             if (player.isPlaying) watched += now - lastTick
             lastTick = now
+            if (!prefetchedNext && shouldPrefetchNextEpisode(position, duration)) {
+                next?.let { nextEp ->
+                    prefetchedNext = true
+                    engine.prefetchVideos(nextEp.id)
+                }
+            }
             if (!privatePlayback && now - lastSave > 5_000 && duration > 0) {
                 lastSave = now
                 library.saveProgress(episode.id, position, duration, allowAutoDelete = false)

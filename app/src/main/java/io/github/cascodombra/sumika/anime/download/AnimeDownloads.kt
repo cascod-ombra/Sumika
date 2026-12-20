@@ -12,30 +12,38 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.util.UriUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser
 import androidx.media3.exoplayer.drm.DrmSession
 import androidx.media3.exoplayer.drm.UnsupportedDrmException
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
 import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
 import androidx.media3.exoplayer.offline.DownloadHelper
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.Downloader
+import androidx.media3.exoplayer.offline.ProgressiveDownloader
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import io.github.cascodombra.sumika.BuildConfig
 import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.anime.PlayerSettings
+import io.github.cascodombra.sumika.anime.VideoOption
 import io.github.cascodombra.sumika.data.MissingSourceException
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import kotlinx.coroutines.CancellationException
@@ -44,7 +52,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -64,6 +73,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -73,6 +83,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -233,8 +244,10 @@ internal fun findOrphanCacheKeys(
  * Engine for downloading anime episodes for offline playback.
  *
  * Uses its own [SimpleCache] under `filesDir/anime-downloads/cache` with [NoOpCacheEvictor] so
- * downloaded episodes are never evicted by the streaming cache, plus per-episode subtitle files and
- * JSON metadata written only upon completion.
+ * downloaded episodes are never evicted by the streaming cache, bounded multi-threaded segment
+ * downloading via [BoundedSegmentExecutor], optional parallel byte-range MP4 downloads with safe
+ * single-stream fallback, completion verification before writing metadata, and per-episode
+ * isolation so episodes never share mutable state.
  */
 @OptIn(UnstableApi::class)
 class AnimeDownloads(
@@ -254,6 +267,7 @@ class AnimeDownloads(
     private var cache: SimpleCache? = null
 
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val segmentExecutor = BoundedSegmentExecutor(MAX_TOTAL_SEGMENT_THREADS)
     private val orphanCleanupDone = AtomicBoolean(false)
     private val orphanCleanupRunning = AtomicBoolean(false)
     private val draining = AtomicInteger(0)
@@ -312,6 +326,8 @@ class AnimeDownloads(
     fun isDownloaded(episodeId: Long): Boolean = episodeId in _metas.value
 
     fun meta(episodeId: Long): EpisodeDownloadMeta? = _metas.value[episodeId]
+
+    fun hasPendingWork(): Boolean = _queue.value.any { it.error == null }
 
     fun downloadedIds(animeId: Long): Flow<Set<Long>> =
         _metas.map { metas ->
@@ -425,7 +441,7 @@ class AnimeDownloads(
 
     /** Enqueues the unique WorkManager job if there are pending items without errors. */
     fun start() {
-        if (_queue.value.none { it.error == null }) return
+        if (!hasPendingWork()) return
         AnimeDownloadScheduler.enqueueWork(context)
     }
 
@@ -515,9 +531,22 @@ class AnimeDownloads(
         onProgressTick: () -> Unit,
     ) {
         val episodeId = item.episodeId
+        val startedAtMs = SystemClock.elapsedRealtime()
         var lastReportedPct = 0
         var phase = "resolve video"
         var currentUrl: String? = null
+        var urlRefreshes = 0
+        val failedUrls = HashSet<String>()
+        var downloadMode = "unknown"
+
+        fun reportPct(pct: Int) {
+            val clamped = pct.coerceIn(0, 100)
+            if (clamped > lastReportedPct) {
+                lastReportedPct = clamped
+                updateProgress(episodeId, clamped)
+                onProgressTick()
+            }
+        }
 
         try {
             val episode = engine.library.episode(episodeId) ?: error("Episode not found")
@@ -527,148 +556,195 @@ class AnimeDownloads(
             onProgressTick()
 
             val source = engine.library.source(anime.source) ?: throw MissingSourceException()
-            val videos = engine.library.videos(episode, anime)
-            if (videos.isEmpty()) error("No playable video found")
-
-            val client = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
+            val rawClient = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
+            val dlClient = engine.downloadClient(rawClient)
             val preferredQuality = PlayerSettings.downloadQuality(context)
-            val probedMimes = HashMap<Int, String?>()
-            var probeCount = 0
-            val candidates = videos.mapIndexed { index, opt ->
-                val height = QualitySelector.parseHeight(opt.label, opt.video.resolution)
-                val urlMime = AnimeEngine.videoMime(opt.video.videoUrl)
-                val candidateMime = when {
-                    urlMime != null -> urlMime
-                    height == null && probeCount < MAX_QUALITY_PROBES -> {
-                        probeCount++
-                        engine.probeMime(opt.video, client).also { probedMimes[index] = it }
+
+            while (true) {
+                ensureStillQueued(episodeId)
+                try {
+                    phase = "resolve video"
+                    val videos = engine.awaitVideos(episode, anime, forceRefresh = urlRefreshes > 0)
+                    if (videos.isEmpty()) error("No playable video found")
+
+                    val chosen = selectDownloadVideo(videos, preferredQuality, failedUrls)
+                    val video = chosen.video
+                    currentUrl = video.videoUrl
+                    phase = "main video"
+
+                    val headers = video.headers?.toMultimap()?.mapValues { it.value.joinToString(", ") }.orEmpty()
+                    val upstream = DefaultDataSource.Factory(
+                        context,
+                        OkHttpDataSource.Factory(dlClient).setDefaultRequestProperties(headers),
+                    )
+                    val mime = resolveMimeWithoutExtraProbes(video, dlClient)
+                    val uri = Uri.parse(video.videoUrl)
+                    val contentType = Util.inferContentTypeForUriAndMimeType(uri, mime)
+                    val isAdaptive = contentType == C.CONTENT_TYPE_HLS || contentType == C.CONTENT_TYPE_DASH
+
+                    val mainRequest = if (isAdaptive) {
+                        prepareAdaptiveRequestWithRetry(episodeId, uri, mime, upstream, preferredQuality)
+                    } else {
+                        DownloadRequest.Builder(episodeId.toString(), uri)
+                            .setMimeType(mime)
+                            .build()
                     }
-                    else -> null
+
+                    ensureStillQueued(episodeId)
+                    val epCache = downloadCache()
+                    val keyFactory = episodeCacheKeyFactory(episodeId)
+                    val cacheDataSourceFactory = CacheDataSource.Factory()
+                        .setCache(epCache)
+                        .setCacheKeyFactory(keyFactory)
+                        .setUpstreamDataSourceFactory(upstream)
+                    val episodeExecutor = segmentExecutor.executorFor(MAX_EPISODE_SEGMENT_THREADS) {
+                        released || !isQueued(episodeId)
+                    }
+                    val downloaderFactory = DefaultDownloaderFactory(cacheDataSourceFactory, episodeExecutor)
+
+                    activeDownload.requests.add(mainRequest)
+
+                    if (isAdaptive) {
+                        downloadMode = if (contentType == C.CONTENT_TYPE_HLS) "hls" else "dash"
+                        downloadAdaptiveWithVerify(
+                            episodeId = episodeId,
+                            phase = phase,
+                            request = mainRequest,
+                            contentType = contentType,
+                            cache = epCache,
+                            keyFactory = keyFactory,
+                            downloaderFactory = downloaderFactory,
+                            activeDownload = activeDownload,
+                            onPercent = ::reportPct,
+                        )
+                    } else {
+                        downloadMode = downloadProgressiveWithFallback(
+                            episodeId = episodeId,
+                            phase = phase,
+                            request = mainRequest,
+                            videoHeaders = video.headers,
+                            client = dlClient,
+                            cache = epCache,
+                            keyFactory = keyFactory,
+                            cacheDataSourceFactory = cacheDataSourceFactory,
+                            downloaderFactory = downloaderFactory,
+                            activeDownload = activeDownload,
+                            onPercent = ::reportPct,
+                        )
+                    }
+
+                    ensureStillQueued(episodeId)
+
+                    // Download external audio tracks into the download cache and verify them.
+                    val audioMetas = ArrayList<AudioTrackMeta>()
+                    video.audioTracks.filter { it.url.isNotBlank() }.forEachIndexed { index, track ->
+                        ensureStillQueued(episodeId)
+                        phase = "audio track $index"
+                        currentUrl = track.url
+                        val audioHint = AnimeEngine.inferMimeHint(track.url)
+                        val audioMime = if (!audioHint.needsProbe) {
+                            audioHint.mime
+                        } else {
+                            engine.probeMime(video.copy(videoUrl = track.url), dlClient)
+                        }
+                        val audioUri = Uri.parse(track.url)
+                        val audioType = Util.inferContentTypeForUriAndMimeType(audioUri, audioMime)
+                        val audioReq = DownloadRequest.Builder("${episodeId}_audio_$index", audioUri)
+                            .setMimeType(audioMime)
+                            .build()
+                        activeDownload.requests.add(audioReq)
+                        if (audioType == C.CONTENT_TYPE_HLS || audioType == C.CONTENT_TYPE_DASH) {
+                            downloadAdaptiveWithVerify(
+                                episodeId = episodeId,
+                                phase = phase,
+                                request = audioReq,
+                                contentType = audioType,
+                                cache = epCache,
+                                keyFactory = keyFactory,
+                                downloaderFactory = downloaderFactory,
+                                activeDownload = activeDownload,
+                                onPercent = {},
+                            )
+                        } else {
+                            downloadProgressiveSingleAndVerify(
+                                episodeId = episodeId,
+                                phase = phase,
+                                request = audioReq,
+                                expectedRangeTotal = null,
+                                cache = epCache,
+                                keyFactory = keyFactory,
+                                downloaderFactory = downloaderFactory,
+                                activeDownload = activeDownload,
+                                onPercent = {},
+                            )
+                        }
+                        ensureStillQueued(episodeId)
+                        audioMetas += AudioTrackMeta(
+                            url = track.url,
+                            lang = track.lang,
+                            mime = audioMime,
+                            customCacheKey = audioReq.customCacheKey,
+                        )
+                    }
+
+                    // Download external subtitle tracks to filesDir/anime-downloads/subs/<episodeId>/<n>.<ext>.
+                    val subMetas = downloadSubtitles(episodeId, video, dlClient) { subPhase, subUrl ->
+                        phase = subPhase
+                        currentUrl = subUrl
+                    }
+                    val subTotalBytes = subMetas.sumOf { File(it.path).length() }
+
+                    ensureStillQueued(episodeId)
+                    phase = "meta write"
+                    currentUrl = video.videoUrl
+                    // Read exact cached bytes from SimpleCache instead of ProgressNotifier (which is
+                    // not synchronized when Media3 downloads segments in parallel).
+                    val totalBytes = cachedBytesForEpisode(epCache, episodeId) + subTotalBytes
+                    val meta = EpisodeDownloadMeta(
+                        episodeId = episodeId,
+                        animeId = item.animeId,
+                        videoUrl = video.videoUrl,
+                        mime = mime,
+                        headers = headers,
+                        request = DownloadRequestMeta.from(mainRequest),
+                        subtitles = subMetas,
+                        audioTracks = audioMetas,
+                        bytes = totalBytes,
+                        completedAt = System.currentTimeMillis(),
+                    )
+                    writeMetaAtomically(meta)
+
+                    synchronized(queueLock) {
+                        _metas.value = _metas.value + (episodeId to meta)
+                        _queue.value = _queue.value.filter { it.episodeId != episodeId }
+                        progressByEpisode.remove(episodeId)
+                        saveQueueLocked()
+                        publishStateLocked()
+                    }
+                    if (BuildConfig.DEBUG) {
+                        val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
+                        Log.d(
+                            TAG,
+                            "Downloaded ep=$episodeId mode=$downloadMode bytes=$totalBytes elapsedMs=$elapsedMs refreshes=$urlRefreshes subs=${subMetas.size} audio=${audioMetas.size}",
+                        )
+                    }
+                    return
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (released || !isQueued(episodeId)) throw CancellationException("cancelled", e)
+                    if (urlRefreshes < MAX_URL_REFRESHES && isUrlExpiredError(e)) {
+                        currentUrl?.let { failedUrls.add(it) }
+                        urlRefreshes++
+                        engine.invalidateVideos(episodeId)
+                        Log.i(TAG, "Refreshing expired video URL for ep=$episodeId (attempt $urlRefreshes/$MAX_URL_REFRESHES)")
+                        delay(1_000L)
+                        continue
+                    }
+                    throw e
                 }
-                QualityCandidate(
-                    value = index to opt,
-                    height = height,
-                    bitrate = opt.video.bitrate,
-                    adaptive = isAdaptiveMime(candidateMime),
-                )
-            }
-            val (chosenIndex, chosen) = QualitySelector.select(
-                candidates = candidates,
-                preferredQuality = preferredQuality,
-            )
-            val video = chosen.video
-            currentUrl = video.videoUrl
-            phase = "main video"
-            val headers = video.headers?.toMultimap()?.mapValues { it.value.joinToString(", ") }.orEmpty()
-            val upstream = DefaultDataSource.Factory(
-                context,
-                OkHttpDataSource.Factory(client).setDefaultRequestProperties(headers),
-            )
-            val mime = AnimeEngine.videoMime(video.videoUrl)
-                ?: if (chosenIndex in probedMimes) probedMimes[chosenIndex]
-                else engine.probeMime(video, client)
-            val uri = Uri.parse(video.videoUrl)
-            val contentType = Util.inferContentTypeForUriAndMimeType(uri, mime)
-
-            val mainRequest = if (contentType == C.CONTENT_TYPE_HLS || contentType == C.CONTENT_TYPE_DASH) {
-                prepareAdaptiveRequest(episodeId, uri, mime, upstream, preferredQuality)
-            } else {
-                DownloadRequest.Builder(episodeId.toString(), uri)
-                    .setMimeType(mime)
-                    .build()
-            }
-
-            ensureStillQueued(episodeId)
-            val cacheDataSourceFactory = CacheDataSource.Factory()
-                .setCache(downloadCache())
-                .setCacheKeyFactory(episodeCacheKeyFactory(episodeId))
-                .setUpstreamDataSourceFactory(upstream)
-            val downloaderFactory = DefaultDownloaderFactory(cacheDataSourceFactory, Dispatchers.IO.asExecutor())
-
-            activeDownload.requests.add(mainRequest)
-            var mainBytes = 0L
-            runDownloaderWithRetry(
-                episodeId = episodeId,
-                phase = phase,
-                request = mainRequest,
-                downloaderFactory = downloaderFactory,
-                activeDownload = activeDownload,
-            ) { contentLength, bytesDownloaded, percentDownloaded ->
-                if (bytesDownloaded > mainBytes) mainBytes = bytesDownloaded
-                if (contentLength > 0 && bytesDownloaded == 0L && contentLength > mainBytes) mainBytes = contentLength
-                val pct = if (percentDownloaded >= 0f) percentDownloaded.toInt().coerceIn(0, 100) else 0
-                if (pct > lastReportedPct) {
-                    lastReportedPct = pct
-                    updateProgress(episodeId, pct)
-                    onProgressTick()
-                }
-            }
-            ensureStillQueued(episodeId)
-
-            // Download external audio tracks into the download cache.
-            val audioMetas = ArrayList<AudioTrackMeta>()
-            var audioTotalBytes = 0L
-            video.audioTracks.filter { it.url.isNotBlank() }.forEachIndexed { index, track ->
-                ensureStillQueued(episodeId)
-                phase = "audio track $index"
-                currentUrl = track.url
-                val audioMime = AnimeEngine.videoMime(track.url) ?: probeUrlMime(track.url, video, client)
-                val audioReq = DownloadRequest.Builder("${episodeId}_audio_$index", Uri.parse(track.url))
-                    .setMimeType(audioMime)
-                    .build()
-                activeDownload.requests.add(audioReq)
-                var trackBytes = 0L
-                runDownloaderWithRetry(
-                    episodeId = episodeId,
-                    phase = phase,
-                    request = audioReq,
-                    downloaderFactory = downloaderFactory,
-                    activeDownload = activeDownload,
-                ) { contentLength, bytesDownloaded, _ ->
-                    if (bytesDownloaded > trackBytes) trackBytes = bytesDownloaded
-                    if (contentLength > 0 && bytesDownloaded == 0L && contentLength > trackBytes) trackBytes = contentLength
-                }
-                ensureStillQueued(episodeId)
-                audioTotalBytes += trackBytes
-                audioMetas += AudioTrackMeta(
-                    url = track.url,
-                    lang = track.lang,
-                    mime = audioMime,
-                    customCacheKey = audioReq.customCacheKey,
-                )
-            }
-
-            // Download external subtitle tracks to filesDir/anime-downloads/subs/<episodeId>/<n>.<ext>.
-            val subMetas = downloadSubtitles(episodeId, video, client) { subPhase, subUrl ->
-                phase = subPhase
-                currentUrl = subUrl
-            }
-            val subTotalBytes = subMetas.sumOf { File(it.path).length() }
-
-            ensureStillQueued(episodeId)
-            phase = "meta write"
-            currentUrl = video.videoUrl
-            val totalBytes = mainBytes + audioTotalBytes + subTotalBytes
-            val meta = EpisodeDownloadMeta(
-                episodeId = episodeId,
-                animeId = item.animeId,
-                videoUrl = video.videoUrl,
-                mime = mime,
-                headers = headers,
-                request = DownloadRequestMeta.from(mainRequest),
-                subtitles = subMetas,
-                audioTracks = audioMetas,
-                bytes = totalBytes,
-                completedAt = System.currentTimeMillis(),
-            )
-            writeMetaAtomically(meta)
-
-            synchronized(queueLock) {
-                _metas.value = _metas.value + (episodeId to meta)
-                _queue.value = _queue.value.filter { it.episodeId != episodeId }
-                progressByEpisode.remove(episodeId)
-                saveQueueLocked()
-                publishStateLocked()
             }
         } catch (e: CancellationException) {
             if (!isQueued(episodeId)) {
@@ -688,14 +764,61 @@ class AnimeDownloads(
             cleanupPartialSubtitleParts(episodeId)
             val host = currentUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }.orEmpty().ifBlank { "unknown" }
             Log.w(TAG, "Download failed ep=$episodeId phase=$phase host=$host", e)
-            val detail = generateSequence(e) { it.cause }.last().message?.takeIf { it.isNotBlank() }
-                ?: e.javaClass.simpleName
-            val message = formatDownloadError(phase, detail)
+            val message = friendlyDownloadError(phase, e)
             synchronized(queueLock) {
                 _queue.value = moveFailedToEnd(_queue.value, episodeId, message)
                 progressByEpisode.remove(episodeId)
                 saveQueueLocked()
                 publishStateLocked()
+            }
+        }
+    }
+
+    /** Picks a stream without issuing speculative HTTP probes during candidate ranking. */
+    private fun selectDownloadVideo(
+        videos: List<VideoOption>,
+        preferredQuality: String,
+        failedUrls: Set<String>,
+    ): VideoOption {
+        val eligible = videos.filter { it.video.videoUrl !in failedUrls }.ifEmpty { videos }
+        val candidates = eligible.mapIndexed { index, opt ->
+            QualityCandidate(
+                value = index to opt,
+                height = QualitySelector.parseHeight(opt.label, opt.video.resolution),
+                bitrate = opt.video.bitrate,
+                adaptive = isLikelyAdaptiveCandidate(opt.label, opt.video.videoUrl),
+            )
+        }
+        return QualitySelector.select(candidates, preferredQuality).second
+    }
+
+    private suspend fun resolveMimeWithoutExtraProbes(video: Video, client: OkHttpClient): String? {
+        val hint = AnimeEngine.inferMimeHint(video.videoUrl)
+        if (!hint.needsProbe) return hint.mime
+        return engine.probeMime(video, client)
+    }
+
+    private suspend fun prepareAdaptiveRequestWithRetry(
+        episodeId: Long,
+        uri: Uri,
+        mime: String?,
+        upstream: DataSource.Factory,
+        preferredQuality: String,
+    ): DownloadRequest {
+        var attempt = 0
+        while (true) {
+            ensureStillQueued(episodeId)
+            try {
+                return prepareAdaptiveRequest(episodeId, uri, mime, upstream, preferredQuality)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (released || !isQueued(episodeId)) throw CancellationException("cancelled", e)
+                if (attempt >= DOWNLOAD_RETRY_BACKOFFS_MS.size || !isRetryableDownloadError(e)) throw e
+                val waitMs = retryDelayMs(attempt, e)
+                Log.i(TAG, "Retrying manifest prepare ep=$episodeId attempt=${attempt + 1}/${DOWNLOAD_RETRY_BACKOFFS_MS.size} in ${waitMs}ms")
+                attempt++
+                delay(waitMs)
             }
         }
     }
@@ -827,6 +950,483 @@ class AnimeDownloads(
         }
     }
 
+    private suspend fun downloadAdaptiveWithVerify(
+        episodeId: Long,
+        phase: String,
+        request: DownloadRequest,
+        contentType: Int,
+        cache: SimpleCache,
+        keyFactory: CacheKeyFactory,
+        downloaderFactory: DefaultDownloaderFactory,
+        activeDownload: ActiveDownload,
+        onPercent: (Int) -> Unit,
+    ) {
+        var attempt = 0
+        while (true) {
+            runDownloaderWithRetry(
+                episodeId = episodeId,
+                phase = phase,
+                request = request,
+                downloaderFactory = downloaderFactory,
+                activeDownload = activeDownload,
+            ) { _, _, percentDownloaded ->
+                if (percentDownloaded >= 0f) onPercent(percentDownloaded.toInt())
+            }
+            val check = verifyAdaptiveCompletion(cache, keyFactory, episodeId, request, contentType)
+            if (check is CompletionCheck.Ok) return
+            val reason = (check as CompletionCheck.Failed).reason
+            if (attempt >= MAX_VERIFY_RETRIES) {
+                throw IOException(reason)
+            }
+            attempt++
+            Log.i(TAG, "Adaptive verification retry ep=$episodeId phase=$phase attempt=$attempt/$MAX_VERIFY_RETRIES: $reason")
+            delay(DOWNLOAD_RETRY_BACKOFFS_MS[attempt - 1])
+        }
+    }
+
+    private suspend fun downloadProgressiveWithFallback(
+        episodeId: Long,
+        phase: String,
+        request: DownloadRequest,
+        videoHeaders: okhttp3.Headers?,
+        client: OkHttpClient,
+        cache: SimpleCache,
+        keyFactory: CacheKeyFactory,
+        cacheDataSourceFactory: CacheDataSource.Factory,
+        downloaderFactory: DefaultDownloaderFactory,
+        activeDownload: ActiveDownload,
+        onPercent: (Int) -> Unit,
+    ): String {
+        val url = request.uri.toString()
+        val isHttp = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        val rangeTotal = if (isHttp) probeRangeTotalBytes(url, videoHeaders, client) else null
+        val chunks = if (rangeTotal != null) planByteChunks(rangeTotal) else emptyList()
+
+        if (rangeTotal != null && chunks.size > 1) {
+            val cacheKey = requestCacheKey(keyFactory, request)
+            try {
+                downloadProgressiveParallel(
+                    episodeId = episodeId,
+                    phase = phase,
+                    request = request,
+                    cacheKey = cacheKey,
+                    totalBytes = rangeTotal,
+                    chunks = chunks,
+                    cache = cache,
+                    cacheDataSourceFactory = cacheDataSourceFactory,
+                    activeDownload = activeDownload,
+                    onPercent = onPercent,
+                )
+                return "mp4-parallel"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Throwable) {
+                if (released || !isQueued(episodeId)) throw CancellationException("cancelled", e)
+                if (!isRangeFallbackError(e)) throw e
+                Log.i(TAG, "Falling back to single stream ep=$episodeId: ${e.message}")
+                runCatching { cache.removeResource(cacheKey) }
+                downloadProgressiveSingleAndVerify(
+                    episodeId = episodeId,
+                    phase = phase,
+                    request = request,
+                    expectedRangeTotal = null,
+                    cache = cache,
+                    keyFactory = keyFactory,
+                    downloaderFactory = downloaderFactory,
+                    activeDownload = activeDownload,
+                    onPercent = onPercent,
+                )
+                return "mp4-fallback"
+            }
+        }
+
+        downloadProgressiveSingleAndVerify(
+            episodeId = episodeId,
+            phase = phase,
+            request = request,
+            expectedRangeTotal = rangeTotal,
+            cache = cache,
+            keyFactory = keyFactory,
+            downloaderFactory = downloaderFactory,
+            activeDownload = activeDownload,
+            onPercent = onPercent,
+        )
+        return "mp4-single"
+    }
+
+    private suspend fun downloadProgressiveParallel(
+        episodeId: Long,
+        phase: String,
+        request: DownloadRequest,
+        cacheKey: String,
+        totalBytes: Long,
+        chunks: List<ByteRange>,
+        cache: SimpleCache,
+        cacheDataSourceFactory: CacheDataSource.Factory,
+        activeDownload: ActiveDownload,
+        onPercent: (Int) -> Unit,
+    ) = coroutineScope {
+        val mediaItem = request.toMediaItem(MediaItem.Builder())
+        val directExecutor = Executor { it.run() }
+        val chunkProgress = LongArray(chunks.size)
+        val chunkLock = Any()
+        val attemptDownloaders = CopyOnWriteArrayList<Downloader>()
+
+        fun publishProgress() {
+            val sum = synchronized(chunkLock) { chunkProgress.sum() }
+            val pct = ((sum.toDouble() / totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+            onPercent(pct)
+        }
+
+        val jobs = chunks.mapIndexed { index, range ->
+            async(Dispatchers.IO) {
+                ensureStillQueued(episodeId)
+                val alreadyCached = runCatching { cache.getCachedBytes(cacheKey, range.start, range.length) }.getOrDefault(0L)
+                if (alreadyCached == range.length) {
+                    synchronized(chunkLock) { chunkProgress[index] = range.length }
+                    publishProgress()
+                    return@async
+                }
+
+                var attempt = 0
+                while (true) {
+                    ensureStillQueued(episodeId)
+                    val downloader = ProgressiveDownloader(
+                        mediaItem,
+                        cacheDataSourceFactory,
+                        directExecutor,
+                        range.start,
+                        range.length,
+                    )
+                    attemptDownloaders.add(downloader)
+                    activeDownload.downloaders.add(downloader)
+                    try {
+                        ensureStillQueued(episodeId)
+                        downloader.download { _, bytesDownloaded, _ ->
+                            if (!isQueued(episodeId) || released) {
+                                downloader.cancel()
+                                return@download
+                            }
+                            synchronized(chunkLock) {
+                                if (bytesDownloaded > chunkProgress[index]) {
+                                    chunkProgress[index] = bytesDownloaded.coerceAtMost(range.length)
+                                }
+                            }
+                            publishProgress()
+                        }
+                        ensureStillQueued(episodeId)
+                        val chunkBytes = runCatching { cache.getCachedBytes(cacheKey, range.start, range.length) }.getOrDefault(0L)
+                        if (chunkBytes != range.length) {
+                            throw RangeMismatchException("Chunk $index incomplete ($chunkBytes/${range.length} bytes)")
+                        }
+                        synchronized(chunkLock) { chunkProgress[index] = range.length }
+                        publishProgress()
+                        return@async
+                    } catch (e: Throwable) {
+                        if (released || !isQueued(episodeId)) throw CancellationException("cancelled", e)
+                        if (isRangeFallbackError(e)) throw e
+                        if (attempt >= DOWNLOAD_RETRY_BACKOFFS_MS.size || !isRetryableDownloadError(e)) throw e
+                        val waitMs = retryDelayMs(attempt, e)
+                        Log.i(
+                            TAG,
+                            "Retrying chunk $index ep=$episodeId phase=$phase attempt=${attempt + 1}/${DOWNLOAD_RETRY_BACKOFFS_MS.size} in ${waitMs}ms",
+                        )
+                        attempt++
+                        delay(waitMs)
+                    } finally {
+                        attemptDownloaders.remove(downloader)
+                        activeDownload.downloaders.remove(downloader)
+                    }
+                }
+            }
+        }
+        try {
+            jobs.awaitAll()
+        } catch (e: Throwable) {
+            attemptDownloaders.forEach { runCatching { it.cancel() } }
+            jobs.forEach { it.cancel() }
+            throw e
+        }
+
+        val finalCached = cache.getCachedBytes(cacheKey, 0L, totalBytes)
+        val check = verifyProgressiveCompletion(finalCached, totalBytes)
+        if (check is CompletionCheck.Failed) {
+            throw RangeMismatchException(check.reason)
+        }
+    }
+
+    private suspend fun downloadProgressiveSingleAndVerify(
+        episodeId: Long,
+        phase: String,
+        request: DownloadRequest,
+        expectedRangeTotal: Long?,
+        cache: SimpleCache,
+        keyFactory: CacheKeyFactory,
+        downloaderFactory: DefaultDownloaderFactory,
+        activeDownload: ActiveDownload,
+        onPercent: (Int) -> Unit,
+    ) {
+        val reportedLength = AtomicLong(-1L)
+        var attempt = 0
+        while (true) {
+            runDownloaderWithRetry(
+                episodeId = episodeId,
+                phase = phase,
+                request = request,
+                downloaderFactory = downloaderFactory,
+                activeDownload = activeDownload,
+            ) { contentLength, _, percentDownloaded ->
+                if (contentLength > 0L) reportedLength.set(contentLength)
+                if (percentDownloaded >= 0f) onPercent(percentDownloaded.toInt())
+            }
+            val cacheKey = requestCacheKey(keyFactory, request)
+            val metaLength = ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+            val expected = when {
+                expectedRangeTotal != null && expectedRangeTotal > 0L -> expectedRangeTotal
+                metaLength > 0L -> metaLength
+                reportedLength.get() > 0L -> reportedLength.get()
+                else -> -1L
+            }
+            val cachedBytes = if (expected > 0L) {
+                cache.getCachedBytes(cacheKey, 0L, expected)
+            } else {
+                cache.getCachedSpans(cacheKey).sumOf { it.length }
+            }
+            val check = verifyProgressiveCompletion(cachedBytes, expected)
+            if (check is CompletionCheck.Ok) return
+            val reason = (check as CompletionCheck.Failed).reason
+            if (attempt >= MAX_VERIFY_RETRIES) {
+                throw IOException(reason)
+            }
+            attempt++
+            Log.i(TAG, "Progressive verification retry ep=$episodeId phase=$phase attempt=$attempt/$MAX_VERIFY_RETRIES: $reason")
+            delay(DOWNLOAD_RETRY_BACKOFFS_MS[attempt - 1])
+        }
+    }
+
+    private suspend fun probeRangeTotalBytes(
+        url: String,
+        headers: okhttp3.Headers?,
+        client: OkHttpClient,
+    ): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .apply { headers?.let { headers(it) } }
+                .header("Range", "bytes=0-0")
+                .build()
+            client.newCall(request).execute().use { response ->
+                parseRangeSupport(
+                    statusCode = response.code,
+                    contentRange = response.header("Content-Range"),
+                    contentEncoding = response.header("Content-Encoding"),
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun verifyAdaptiveCompletion(
+        cache: SimpleCache,
+        keyFactory: CacheKeyFactory,
+        episodeId: Long,
+        request: DownloadRequest,
+        contentType: Int,
+    ): CompletionCheck {
+        val totalEpisodeBytes = cachedBytesForEpisode(cache, episodeId)
+        return try {
+            val (manifestBytes, baseUri) = readCachedBytes(cache, keyFactory, request.uri)
+            when (contentType) {
+                C.CONTENT_TYPE_HLS -> verifyHlsManifest(cache, keyFactory, manifestBytes, baseUri, request, totalEpisodeBytes)
+                C.CONTENT_TYPE_DASH -> verifyDashManifest(cache, keyFactory, manifestBytes, baseUri, request, totalEpisodeBytes)
+                else -> if (totalEpisodeBytes > 0L) CompletionCheck.Ok else CompletionCheck.Failed("Downloaded stream is empty")
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Could not parse cached manifest for ep=$episodeId verification", e)
+            CompletionCheck.Failed("Manifest missing or unreadable")
+        }
+    }
+
+    private fun verifyHlsManifest(
+        cache: SimpleCache,
+        keyFactory: CacheKeyFactory,
+        manifestBytes: ByteArray,
+        baseUri: Uri,
+        request: DownloadRequest,
+        totalEpisodeBytes: Long,
+    ): CompletionCheck {
+        val parser = HlsPlaylistParser()
+        val parsed = parser.parse(baseUri, ByteArrayInputStream(manifestBytes))
+        val playlists: List<HlsMediaPlaylist> = when (parsed) {
+            is HlsMediaPlaylist -> listOf(parsed)
+            is HlsMultivariantPlaylist -> {
+                val filtered = if (request.streamKeys.isEmpty()) parsed else parsed.copy(request.streamKeys)
+                val urls = filtered.mediaPlaylistUrls
+                if (urls.isEmpty()) return CompletionCheck.Failed("No media playlists found")
+                urls.map { mediaUri ->
+                    val (bytes, mediaBase) = readCachedBytes(cache, keyFactory, mediaUri)
+                    parser.parse(mediaBase, ByteArrayInputStream(bytes)) as? HlsMediaPlaylist
+                        ?: return CompletionCheck.Failed("Invalid media playlist")
+                }
+            }
+            else -> return CompletionCheck.Failed("Unsupported playlist format")
+        }
+
+        val checkedKeys = HashSet<String>()
+        var total = 0
+        var missing = 0
+
+        fun checkSegment(segUri: Uri, offset: Long, length: Long) {
+            val spec = DataSpec.Builder()
+                .setUri(segUri)
+                .setPosition(offset)
+                .setLength(length)
+                .build()
+            val key = keyFactory.buildCacheKey(spec)
+            val dedupeKey = if (length > 0L) "$key@$offset:$length" else key
+            if (!checkedKeys.add(dedupeKey)) return
+            total++
+            val present = if (length > 0L) {
+                cache.getCachedBytes(key, offset, length) == length
+            } else {
+                val expected = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                if (expected > 0L) {
+                    cache.getCachedBytes(key, 0L, expected) == expected
+                } else {
+                    cache.getCachedSpans(key).sumOf { it.length } > 0L
+                }
+            }
+            if (!present) missing++
+        }
+
+        playlists.forEach { playlist ->
+            playlist.segments.forEach { segment ->
+                segment.initializationSegment?.let { init ->
+                    checkSegment(
+                        UriUtil.resolveToUri(playlist.baseUri, init.url),
+                        init.byteRangeOffset,
+                        init.byteRangeLength,
+                    )
+                }
+                segment.fullSegmentEncryptionKeyUri?.let { keyUrl ->
+                    checkSegment(UriUtil.resolveToUri(playlist.baseUri, keyUrl), 0L, C.LENGTH_UNSET.toLong())
+                }
+                checkSegment(
+                    UriUtil.resolveToUri(playlist.baseUri, segment.url),
+                    segment.byteRangeOffset,
+                    segment.byteRangeLength,
+                )
+            }
+        }
+        return verifySegmentCompletion(total, missing, totalEpisodeBytes)
+    }
+
+    private fun verifyDashManifest(
+        cache: SimpleCache,
+        keyFactory: CacheKeyFactory,
+        manifestBytes: ByteArray,
+        baseUri: Uri,
+        request: DownloadRequest,
+        totalEpisodeBytes: Long,
+    ): CompletionCheck {
+        val parsed = DashManifestParser().parse(baseUri, ByteArrayInputStream(manifestBytes))
+        val manifest = if (request.streamKeys.isEmpty()) parsed else parsed.copy(request.streamKeys)
+        var total = 0
+        var missing = 0
+
+        for (periodIndex in 0 until manifest.periodCount) {
+            val period = manifest.getPeriod(periodIndex)
+            val periodDurationUs = manifest.getPeriodDurationUs(periodIndex)
+            for (set in period.adaptationSets) {
+                for (rep in set.representations) {
+                    val repBase = rep.baseUrls.firstOrNull()?.url ?: continue
+                    rep.initializationUri?.let { init ->
+                        total++
+                        val key = keyFactory.buildCacheKey(DataSpec.Builder().setUri(init.resolveUri(repBase)).setPosition(init.start).setLength(init.length).build())
+                        if (!isRangeCached(cache, key, init.start, init.length)) missing++
+                    }
+                    rep.indexUri?.let { idx ->
+                        total++
+                        val key = keyFactory.buildCacheKey(DataSpec.Builder().setUri(idx.resolveUri(repBase)).setPosition(idx.start).setLength(idx.length).build())
+                        if (!isRangeCached(cache, key, idx.start, idx.length)) missing++
+                    }
+                    val index = rep.index ?: continue
+                    if (!index.isExplicit || periodDurationUs == C.TIME_UNSET) continue
+                    val count = index.getSegmentCount(periodDurationUs)
+                    val first = index.firstSegmentNum
+                    for (i in 0 until count) {
+                        val uri = index.getSegmentUrl(first + i)
+                        total++
+                        val key = keyFactory.buildCacheKey(DataSpec.Builder().setUri(uri.resolveUri(repBase)).setPosition(uri.start).setLength(uri.length).build())
+                        if (!isRangeCached(cache, key, uri.start, uri.length)) missing++
+                    }
+                }
+            }
+        }
+        if (total == 0) {
+            return if (totalEpisodeBytes > 0L) CompletionCheck.Ok else CompletionCheck.Failed("Downloaded stream is empty")
+        }
+        return verifySegmentCompletion(total, missing, totalEpisodeBytes)
+    }
+
+    private fun isRangeCached(cache: SimpleCache, key: String, offset: Long, length: Long): Boolean =
+        if (length > 0L) {
+            cache.getCachedBytes(key, offset, length) == length
+        } else {
+            val expected = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+            if (expected > 0L) cache.getCachedBytes(key, 0L, expected) == expected
+            else cache.getCachedSpans(key).sumOf { it.length } > 0L
+        }
+
+    private fun readCachedBytes(
+        cache: SimpleCache,
+        keyFactory: CacheKeyFactory,
+        uri: Uri,
+    ): Pair<ByteArray, Uri> {
+        val spec = DataSpec.Builder()
+            .setUri(uri)
+            .setFlags(DataSpec.FLAG_ALLOW_GZIP)
+            .build()
+        val key = keyFactory.buildCacheKey(spec)
+        val redirected = ContentMetadata.getRedirectedUri(cache.getContentMetadata(key)) ?: uri
+        val cacheOnly = CacheDataSource.Factory()
+            .setCache(cache)
+            .setCacheKeyFactory(keyFactory)
+            .setUpstreamDataSourceFactory(DataSource.Factory { throw IOException("Cache miss") })
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(0)
+            .createDataSource()
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        try {
+            cacheOnly.open(spec)
+            while (true) {
+                val read = cacheOnly.read(buffer, 0, buffer.size)
+                if (read == C.RESULT_END_OF_INPUT) break
+                out.write(buffer, 0, read)
+            }
+        } finally {
+            runCatching { cacheOnly.close() }
+        }
+        return out.toByteArray() to redirected
+    }
+
+    private fun requestCacheKey(keyFactory: CacheKeyFactory, request: DownloadRequest): String {
+        val spec = DataSpec.Builder()
+            .setUri(request.uri)
+            .setKey(request.customCacheKey)
+            .build()
+        return keyFactory.buildCacheKey(spec)
+    }
+
+    private fun cachedBytesForEpisode(cache: SimpleCache, episodeId: Long): Long {
+        val prefix = episodeCacheKeyPrefix(episodeId)
+        return cache.keys.filter { it.startsWith(prefix) }.sumOf { key ->
+            cache.getCachedSpans(key).sumOf { it.length }
+        }
+    }
+
     private suspend fun runDownloaderWithRetry(
         episodeId: Long,
         phase: String,
@@ -860,7 +1460,7 @@ class AnimeDownloads(
                     throw e
                 }
                 val nextAttempt = attempt + 1
-                val backoffMs = DOWNLOAD_RETRY_BACKOFFS_MS[attempt]
+                val backoffMs = retryDelayMs(attempt, e)
                 val root = rootCause(e)
                 val cause = if (root !== e) {
                     "${e.javaClass.simpleName} -> ${root.javaClass.simpleName}: ${root.message}"
@@ -889,7 +1489,7 @@ class AnimeDownloads(
         return current
     }
 
-    private fun downloadSubtitles(
+    private suspend fun downloadSubtitles(
         episodeId: Long,
         video: Video,
         client: OkHttpClient,
@@ -943,13 +1543,7 @@ class AnimeDownloads(
                         ext = subtitleExtension(rawUrl, mime)
                         target = File(dir, "$index.$ext")
                         part = File(dir, "$index.$ext.part")
-                        val request = Request.Builder().url(rawUrl)
-                            .apply { video.headers?.let { headers(it) } }
-                            .build()
-                        client.newCall(request).execute().use { response ->
-                            if (!response.isSuccessful) error("HTTP ${response.code}")
-                            part.outputStream().use { out -> response.body.byteStream().copyTo(out) }
-                        }
+                        downloadHttpSubtitleWithRetry(episodeId, rawUrl, video.headers, client, part)
                     }
                     else -> error("Unsupported subtitle URL scheme '$scheme'")
                 }
@@ -973,8 +1567,47 @@ class AnimeDownloads(
         }
     }
 
-    private suspend fun probeUrlMime(url: String, video: Video, client: OkHttpClient): String? =
-        engine.probeMime(video.copy(videoUrl = url), client)
+    private suspend fun downloadHttpSubtitleWithRetry(
+        episodeId: Long,
+        url: String,
+        headers: okhttp3.Headers?,
+        client: OkHttpClient,
+        part: File,
+    ) {
+        var attempt = 0
+        while (true) {
+            ensureStillQueued(episodeId)
+            val request = Request.Builder().url(url)
+                .apply { headers?.let { headers(it) } }
+                .build()
+            try {
+                var retryWaitMs: Long? = null
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val code = response.code
+                        if (attempt < MAX_SUBTITLE_RETRIES && isRetryableHttpStatus(code)) {
+                            val retryAfter = parseRetryAfterMs(response.header("Retry-After"))
+                            val base = DOWNLOAD_RETRY_BACKOFFS_MS.getOrElse(attempt) { DOWNLOAD_RETRY_BACKOFFS_MS.last() }
+                            retryWaitMs = if (retryAfter != null) maxOf(base, retryAfter).coerceAtMost(MAX_RETRY_AFTER_MS) else base
+                            return@use
+                        }
+                        error("HTTP $code")
+                    }
+                    part.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+                    return
+                }
+                retryWaitMs?.let { waitMs ->
+                    attempt++
+                    delay(waitMs)
+                }
+            } catch (e: IOException) {
+                if (attempt >= MAX_SUBTITLE_RETRIES || !isRetryableDownloadError(e)) throw e
+                val waitMs = retryDelayMs(attempt, e)
+                attempt++
+                delay(waitMs)
+            }
+        }
+    }
 
     private fun ensureStillQueued(episodeId: Long) {
         if (released || !isQueued(episodeId)) throw CancellationException("cancelled")
@@ -1154,6 +1787,7 @@ class AnimeDownloads(
                 }
             }
         }
+        segmentExecutor.shutdown()
         runCatching { cache?.release() }
         cache = null
         runCatching { dbProvider?.close() }
@@ -1173,13 +1807,10 @@ class AnimeDownloads(
 
     companion object {
         private const val TAG = "AnimeDownloads"
-        private const val MAX_QUALITY_PROBES = 3
         private const val PROGRESS_INTERVAL_MS = 1000L
+        private const val MAX_VERIFY_RETRIES = 2
 
         const val WORK = AnimeDownloadScheduler.WORK
-
-        private fun isAdaptiveMime(mime: String?): Boolean =
-            mime == MimeTypes.APPLICATION_M3U8 || mime == MimeTypes.APPLICATION_MPD
 
         fun metaFile(context: Context, episodeId: Long): File =
             File(File(File(context.filesDir, "anime-downloads"), "meta"), "$episodeId.json")
@@ -1201,7 +1832,7 @@ class AnimeDownloads(
         }
 
         private fun subtitleExtension(url: String?, mime: String): String {
-            val withoutQuery = url?.substringBefore('?')?.substringBefore('#').orEmpty()
+            val withoutQuery = url?.substringBefore('#')?.substringBefore('?').orEmpty()
             val pathStart = withoutQuery.indexOf("://").let { if (it >= 0) withoutQuery.indexOf('/', it + 3) else 0 }
             val lastSegment = if (pathStart >= 0) withoutQuery.substring(pathStart).substringAfterLast('/') else ""
             val raw = lastSegment.substringAfterLast('.', "").lowercase()

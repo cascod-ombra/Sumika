@@ -165,6 +165,11 @@ object AnimeNav {
     /** A tag tapped on an anime page: its source and the tag, for Explore. */
     var pendingTag by mutableStateOf<Pair<Long, String>?>(null)
 
+    fun play(engine: AnimeEngine, episodeId: Long) {
+        engine.prefetchVideos(episodeId)
+        playEpisode = episodeId
+    }
+
     fun reset() {
         openAnime = null
         playEpisode = null
@@ -220,7 +225,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                         line2 = res.getString(R.string.anime_watch_time, TimeFormat.duration(res, cont.anime.watchMillis), TimeFormat.ago(res, cont.anime.lastWatchedAt)),
                     ) {
                         val ep = cont.episodeId
-                        if (ep != null && cont.episodeSeen != true) AnimeNav.playEpisode = ep else AnimeNav.openAnime = cont.anime.id
+                        if (ep != null && cont.episodeSeen != true) AnimeNav.play(engine, ep) else AnimeNav.openAnime = cont.anime.id
                     }
                 }
             }
@@ -250,7 +255,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                             subtitle = u.episode.name,
                             badge = if (u.episode.dateUpload > 0) TimeFormat.ago(res, u.episode.dateUpload) else null,
                             badgeAccent = true,
-                        ) { AnimeNav.playEpisode = u.episode.id }
+                        ) { AnimeNav.play(engine, u.episode.id) }
                     }
                 }
             }
@@ -874,7 +879,7 @@ private fun AnimeUpdatesPage() {
                 } else {
                     stringResource(R.string.updates_release_unknown) + " · " + found
                 },
-                onClick = { AnimeNav.playEpisode = u.episode.id },
+                onClick = { AnimeNav.play(engine, u.episode.id) },
                 trailing = {
                     IconButton(onClick = { AnimeNav.openAnime = u.episode.animeId }) {
                         Icon(Icons.Outlined.Movie, stringResource(R.string.updates_open_series), tint = SumikaColors.textSecondary)
@@ -958,7 +963,8 @@ private const val SCORES_AFTER_MS = 7 * 24 * 3600 * 1000L
 private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: (Long, String) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as SumikaApplication
-    val library = engine().library
+    val animeEngine = engine()
+    val library = animeEngine.library
     val res = context.resources
     val scope = rememberCoroutineScope()
     val anime by remember(animeId) { library.anime(animeId) }.collectAsStateWithLifecycle(null)
@@ -1213,7 +1219,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                     Box(
                         Modifier.size(58.dp).clip(CircleShape)
                             .background(if (next != null) accent else SumikaColors.elevatedSurface)
-                            .clickable(enabled = next != null) { next?.let { AnimeNav.playEpisode = it.id } },
+                            .clickable(enabled = next != null) { next?.let { AnimeNav.play(animeEngine, it.id) } },
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Rounded.PlayArrow, stringResource(R.string.anime_watch), tint = onAccent, modifier = Modifier.size(32.dp)) }
                 }
@@ -1289,7 +1295,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                         ep, accent, onAccent, current = ep.id == next?.id,
                         selecting = selecting, selected = ep.id in selected,
                         onClick = {
-                            if (!selecting) AnimeNav.playEpisode = ep.id
+                            if (!selecting) AnimeNav.play(animeEngine, ep.id)
                             else if (ep.id in selected) selected.remove(ep.id) else selected.add(ep.id)
                         },
                         onLongClick = {

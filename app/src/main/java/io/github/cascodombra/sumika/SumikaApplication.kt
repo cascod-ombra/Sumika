@@ -121,6 +121,9 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            anime?.trimMemory()
+        }
         val cache = coil3.SingletonImageLoader.get(this).memoryCache ?: return
         when {
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> cache.clear()
