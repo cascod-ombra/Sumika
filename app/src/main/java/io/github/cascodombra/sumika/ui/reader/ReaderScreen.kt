@@ -480,7 +480,7 @@ private fun LoadedReader(state: Load.Ready, onBack: () -> Unit, onOpenChapter: (
     if (showOptions) {
         ModalBottomSheet(
             onDismissRequest = { showOptions = false },
-            containerColor = DarkColors.elevatedSurface,
+            containerColor = io.github.cascodombra.sumika.designsystem.components.GlassPopupDark,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             Text(
@@ -899,7 +899,7 @@ private fun ChapterListSheet(
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = DarkColors.elevatedSurface,
+        containerColor = io.github.cascodombra.sumika.designsystem.components.GlassPopupDark,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Text(

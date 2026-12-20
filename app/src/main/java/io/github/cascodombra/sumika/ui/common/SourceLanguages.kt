@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -67,7 +67,7 @@ internal fun englishName(code: String): String = when (code) {
 /** Dialog with a switch per language; every change is applied at once. */
 @Composable
 fun LanguagesDialog(available: List<String>, enabled: Set<String>, onChange: (Set<String>) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         containerColor = SumikaColors.elevatedSurface,
         title = { Text(stringResource(R.string.explore_languages), color = SumikaColors.textPrimary) },

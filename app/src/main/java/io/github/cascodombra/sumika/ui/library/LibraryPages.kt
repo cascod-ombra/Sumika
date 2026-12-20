@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.library
 
+import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -337,7 +337,7 @@ fun CategoriesPage(onBack: () -> Unit) {
 @Composable
 fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         containerColor = SumikaColors.elevatedSurface,
         title = { Text(title, color = SumikaColors.textPrimary) },

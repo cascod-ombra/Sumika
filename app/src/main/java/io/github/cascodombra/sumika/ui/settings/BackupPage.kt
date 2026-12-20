@@ -1,11 +1,11 @@
 package io.github.cascodombra.sumika.ui.settings
 
+import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,7 +84,7 @@ fun BackupSettingsPage() {
     FolderSyncSection()
 
     pending?.let { (backup, other) ->
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = { pending = null },
             containerColor = SumikaColors.elevatedSurface,
             title = { Text(stringResource(R.string.backup_restore_title), color = SumikaColors.textPrimary) },

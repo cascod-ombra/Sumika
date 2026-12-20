@@ -74,7 +74,7 @@ fun AnimeFilterSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = SumikaColors.darkSurface,
+        containerColor = io.github.cascodombra.sumika.designsystem.components.GlassPopup,
         contentColor = SumikaColors.textPrimary,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {

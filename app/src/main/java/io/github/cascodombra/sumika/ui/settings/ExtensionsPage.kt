@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.settings
 
+import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,7 +26,6 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -416,7 +416,7 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
 @Composable
 private fun AddStoreDialog(onCancel: () -> Unit, onRead: (String) -> Unit) {
     var link by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onCancel,
         containerColor = SumikaColors.elevatedSurface,
         title = { Text(stringResource(R.string.ext_repo_add), color = SumikaColors.textPrimary) },
@@ -491,7 +491,7 @@ private fun Fingerprint(hex: String) = Text(
 
 @Composable
 private fun ConfirmStoreDialog(store: Store, onCancel: () -> Unit, onAdd: () -> Unit) {
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onCancel,
         containerColor = SumikaColors.elevatedSurface,
         title = { Text(stringResource(R.string.ext_repo_confirm_title, store.name), color = SumikaColors.textPrimary) },
@@ -511,7 +511,7 @@ private fun ConfirmStoreDialog(store: Store, onCancel: () -> Unit, onAdd: () -> 
 
 @Composable
 private fun TrustDialog(info: Extension.Info, onCancel: () -> Unit, onTrust: () -> Unit) {
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onCancel,
         containerColor = SumikaColors.elevatedSurface,
         title = { Text(stringResource(R.string.ext_trust_title, info.name), color = SumikaColors.textPrimary) },

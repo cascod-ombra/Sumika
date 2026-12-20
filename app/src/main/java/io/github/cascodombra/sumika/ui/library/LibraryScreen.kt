@@ -157,7 +157,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     IconButton(onClick = { sortMenu = true }) {
                         Icon(Icons.AutoMirrored.Outlined.Sort, stringResource(R.string.library_sort), tint = SumikaColors.textPrimary)
                     }
-                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }, containerColor = SumikaColors.elevatedSurface) {
+                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
                         LibrarySort.entries.forEach { s ->
                             DropdownMenuItem(
                                 text = {
@@ -201,7 +201,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     IconButton(onClick = { moreMenu = true }) {
                         Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = SumikaColors.textPrimary)
                     }
-                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = SumikaColors.elevatedSurface) {
+                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.library_updates), color = SumikaColors.textPrimary) },
                             leadingIcon = { Icon(Icons.Outlined.NewReleases, null, tint = SumikaColors.textPrimary) },

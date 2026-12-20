@@ -462,7 +462,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         ModalBottomSheet(
             onDismissRequest = { settings = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = DarkColors.darkSurface,
+            containerColor = io.github.cascodombra.sumika.designsystem.components.GlassPopupDark,
             contentColor = Color.White,
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {

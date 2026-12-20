@@ -964,7 +964,7 @@ private fun AnimeMenu(
     var open by remember { mutableStateOf(false) }
     Box {
         CircleButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = SumikaColors.elevatedSurface) {
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
             @Composable
             fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
                 androidx.compose.material3.DropdownMenuItem(

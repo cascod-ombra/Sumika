@@ -377,7 +377,7 @@ fun WrappedRows() {
         scope.launch { app.animeEngine().library.wrapped(year)?.let { shown = it to true } ?: run { empty = true } }
     }
     if (empty) {
-        androidx.compose.material3.AlertDialog(
+        io.github.cascodombra.sumika.designsystem.components.GlassDialog(
             onDismissRequest = { empty = false },
             containerColor = io.github.cascodombra.sumika.designsystem.theme.SumikaColors.elevatedSurface,
             text = { Text(stringResource(R.string.wrapped_empty), color = io.github.cascodombra.sumika.designsystem.theme.SumikaColors.textPrimary) },

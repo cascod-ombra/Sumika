@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.outlined.CollectionsBookmark
@@ -7,7 +8,6 @@ import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.IconButton
@@ -371,7 +371,7 @@ private fun SeriesMenu(
     var open by remember { mutableStateOf(false) }
     Box {
         CircleButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = SumikaColors.elevatedSurface) {
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
             @Composable
             fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
                 androidx.compose.material3.DropdownMenuItem(
@@ -405,7 +405,7 @@ private fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
     val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
     val chosen = remember { mutableStateListOf<Long>() }
     LaunchedEffect(mangaId) { chosen.clear(); chosen.addAll(library.categoriesOf(mangaId)) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         containerColor = SumikaColors.elevatedSurface,
         title = { Text(stringResource(R.string.categories_pick), color = SumikaColors.textPrimary) },
