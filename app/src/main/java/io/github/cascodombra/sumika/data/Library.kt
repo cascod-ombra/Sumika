@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.data
 
+import io.github.cascodombra.sumika.tracking.recordCompletion
 import android.content.Context
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
@@ -172,12 +173,18 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     suspend fun setReaderMode(mangaId: Long, mode: ReaderMode?) = mangaDao.setReaderMode(mangaId, mode?.name)
     suspend fun setCoverColor(mangaId: Long, color: Int?) = mangaDao.setCoverColor(mangaId, color)
     // In chunks: Android 8-11 allow at most 999 values in one query, and long series have more chapters.
-    suspend fun setRead(ids: List<Long>, read: Boolean) = ids.chunked(500).forEach { chapterDao.setRead(it, read) }
+    suspend fun setRead(ids: List<Long>, read: Boolean) = ids.chunked(500).forEach { batch ->
+        recordCompletion(context, db, "manga", batch, read && !AppPrefs.incognito(context)) {
+            chapterDao.setRead(batch, read)
+        }
+    }
 
     suspend fun saveProgress(chapterId: Long, page: Int, count: Int) {
         if (AppPrefs.incognito(context)) return
         // Ultima pagina vista = capitolo letto.
-        chapterDao.saveProgress(chapterId, page, count, read = count > 0 && page >= count - 1, now = System.currentTimeMillis())
+        recordCompletion(context, db, "manga", listOf(chapterId), count > 0 && page >= count - 1) {
+            chapterDao.saveProgress(chapterId, page, count, read = count > 0 && page >= count - 1, now = System.currentTimeMillis())
+        }
     }
 
     /** All-time statistics; null when nothing was read yet. */

@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.anime
 
+import io.github.cascodombra.sumika.tracking.recordCompletion
 import android.content.Context
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.Hoster
@@ -30,7 +31,7 @@ data class VideoOption(val hoster: String, val video: Video) {
 }
 
 /** Anime, episodes and watch progress: the bridge between the database and anime extensions. */
-class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val extensions: ExtensionManager) {
+class AnimeLibrary(private val context: Context, private val db: SumikaDatabase, private val extensions: ExtensionManager) {
     private val animeDao = db.anime()
     private val episodeDao = db.episodes()
     private val activityDao = db.activity()
@@ -154,13 +155,19 @@ class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val
     suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
     // In chunks: Android 8-11 allow at most 999 values in one query.
-    suspend fun setSeen(ids: List<Long>, seen: Boolean) = ids.chunked(500).forEach { episodeDao.setSeen(it, seen) }
+    suspend fun setSeen(ids: List<Long>, seen: Boolean) = ids.chunked(500).forEach { batch ->
+        recordCompletion(context, db, "anime", batch, seen && !AppPrefs.incognito(context)) {
+            episodeDao.setSeen(batch, seen)
+        }
+    }
 
     /** Saves where playback is. Past the "watched" share of the length (85% by default) it counts as watched. */
     suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long) {
         if (AppPrefs.incognito(context) || durationMs <= 0) return
         val seen = positionMs >= durationMs * (PlayerSettings.seenPercent(context) / 100.0)
-        episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
+        recordCompletion(context, db, "anime", listOf(episodeId), seen) {
+            episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
+        }
     }
 
     /** All-time statistics; null when nothing was watched yet. */

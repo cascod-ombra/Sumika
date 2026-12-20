@@ -7,6 +7,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -79,6 +80,36 @@ internal class TrackingApi(private val accounts: Accounts, private val service: 
         }
         call(request, identify = true)
         return accounts.owner(service) ?: throw LoginRequired()
+    }
+
+    suspend fun sync(link: Track, highest: Int): Track {
+        val manga = link.kind == "manga"
+        val count = if (manga) "chapters" else "episodes"
+        val url = "https://api.myanimelist.net/v2/${link.kind}/${link.remoteId}"
+        val isMal = service == Service.MAL
+        val read = if (isMal) Request.Builder().url("$url?fields=my_list_status,num_$count").build()
+        else graph("{ Media(id:${link.remoteId}) { $count mediaListEntry { progress status } } }")
+        val response = call(read, link.owner)
+        val media = if (isMal) response else response.getJSONObject("Media")
+        val entry = media.optJSONObject(if (isMal) "my_list_status" else "mediaListEntry")
+        val field = if (manga) "num_chapters_read" else "num_episodes_watched"
+        val current = link.copy(
+            progress = entry?.optInt(if (isMal) field else "progress") ?: 0,
+            status = entry?.optString("status").orEmpty(),
+            total = media.optInt(if (isMal) "num_$count" else count),
+        )
+        val target = advance(current, highest) ?: return current
+        val write = if (isMal) {
+            val body = FormBody.Builder().add("status", target.status)
+                .add(if (manga) field else "num_watched_episodes", target.progress.toString()).build()
+            Request.Builder().url("$url/my_list_status").put(body).build()
+        } else {
+            graph("mutation { SaveMediaListEntry(mediaId:${link.remoteId},progress:${target.progress}," +
+                "status:${target.status}) { progress status } }")
+        }
+        val saved = call(write, link.owner)
+        val result = if (isMal) saved else saved.getJSONObject("SaveMediaListEntry")
+        return target.copy(progress = result.getInt(if (isMal) field else "progress"), status = result.getString("status"))
     }
 
     suspend fun search(id: Long, kind: String, owner: Long, title: String): List<Track> {

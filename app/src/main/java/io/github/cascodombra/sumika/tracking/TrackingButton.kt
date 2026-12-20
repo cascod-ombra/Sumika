@@ -41,7 +41,7 @@ fun TrackingButton(id: Long, kind: String, title: String) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().imePadding()) {
             Text("Tracking", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(12.dp))
-            if (connected.isEmpty()) Text("Log in under Settings > Tracking to link this series.")
+            if (connected.isEmpty()) Text("Connect an account under Settings > Tracking to link this series.")
             else {
                 var service by remember(connected) { mutableStateOf(connected.first()) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

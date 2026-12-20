@@ -41,6 +41,10 @@ import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import io.github.cascodombra.sumika.designsystem.components.GlassDialog
+import io.github.cascodombra.sumika.tracking.Service
+import io.github.cascodombra.sumika.SumikaApplication
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Switch
@@ -175,13 +179,26 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
                 SettingsPage.STORAGE -> StorageSettingsPage()
                 SettingsPage.SECURITY -> SecuritySettingsPage()
                 SettingsPage.TRACKING -> {
-                    val accounts = (LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).tracking
+                    val accounts = (LocalContext.current.applicationContext as SumikaApplication).tracking
                     val connected by accounts.connected.collectAsState()
-                    io.github.cascodombra.sumika.tracking.Service.entries.forEach { service ->
+                    Service.entries.forEach { service ->
                         val active = service in connected
-                        NavigationRow(Icons.Outlined.Sync, service.label, if (active) "Log out" else "Log in") {
-                            if (active) accounts.logout(service) else accounts.login(service)
+                        var confirm by remember(service, active) { mutableStateOf(false) }
+                        NavigationRow(Icons.Outlined.Sync, service.label, if (active) "Connected" else "Not connected") {
+                            if (active) confirm = true else accounts.login(service)
                         }
+                        if (confirm) GlassDialog(
+                            onDismissRequest = { confirm = false },
+                            title = { Text("Disconnect ${service.label}?") },
+                            text = { Text("Progress will stop syncing with this account.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirm = false
+                                    accounts.logout(service)
+                                }) { Text("Disconnect") }
+                            },
+                            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+                        )
                     }
                 }
                 SettingsPage.BACKUP -> BackupSettingsPage()
