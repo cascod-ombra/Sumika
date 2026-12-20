@@ -80,6 +80,9 @@ fun BackupSettingsPage() {
         Text(it, color = SumikaColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp))
     }
 
+    Spacer(Modifier.height(20.dp))
+    FolderSyncSection()
+
     pending?.let { (backup, other) ->
         AlertDialog(
             onDismissRequest = { pending = null },
@@ -109,4 +112,55 @@ fun BackupSettingsPage() {
             },
         )
     }
+}
+
+/** Sync through a folder the user picks: no server, every device pointing at the folder shares progress. */
+@Composable
+private fun FolderSyncSection() {
+    val context = LocalContext.current
+    val res = context.resources
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(io.github.cascodombra.sumika.backup.FolderSync.folderName(context)) }
+    var last by remember { mutableStateOf(io.github.cascodombra.sumika.backup.FolderSync.lastSync(context)) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    fun syncNow() {
+        busy = true
+        scope.launch {
+            msg = runCatching { io.github.cascodombra.sumika.backup.FolderSync.run(context) }.fold(
+                { r -> r?.let { res.getString(R.string.sync_done, it.merged, it.written) } },
+                { res.getString(R.string.backup_failed, it.message ?: it.javaClass.simpleName) },
+            )
+            last = io.github.cascodombra.sumika.backup.FolderSync.lastSync(context)
+            busy = false
+        }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching { io.github.cascodombra.sumika.backup.FolderSync.setFolder(context, uri) }
+            .onSuccess { name = io.github.cascodombra.sumika.backup.FolderSync.folderName(context); syncNow() }
+            .onFailure { msg = res.getString(R.string.backup_failed, it.message ?: it.javaClass.simpleName) }
+    }
+    io.github.cascodombra.sumika.designsystem.components.GroupTitle(stringResource(R.string.sync_title))
+    Text(stringResource(R.string.sync_intro), color = SumikaColors.textSecondary, fontSize = 14.sp)
+    Spacer(Modifier.height(8.dp))
+    ActionRow(
+        stringResource(R.string.sync_folder),
+        name ?: stringResource(R.string.sync_folder_none),
+        stringResource(if (name == null) R.string.sync_choose else R.string.sync_change),
+        enabled = !busy,
+    ) { pick.launch(null) }
+    if (name != null) {
+        ActionRow(
+            stringResource(R.string.sync_now),
+            if (last > 0) res.getString(R.string.sync_last, io.github.cascodombra.sumika.ui.format.TimeFormat.ago(res, last)) else null,
+            stringResource(R.string.sync_now_action),
+            enabled = !busy,
+        ) { syncNow() }
+        ActionRow(stringResource(R.string.sync_stop), null, stringResource(R.string.sync_stop_action), enabled = !busy) {
+            io.github.cascodombra.sumika.backup.FolderSync.setFolder(context, null)
+            name = null; last = 0; msg = null
+        }
+    }
+    msg?.let { Text(it, color = SumikaColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp)) }
 }

@@ -624,4 +624,16 @@
     <string name="backup_restored">Restored: %1$d manga, %2$d anime, %3$d chapters and episodes.</string>
     <string name="backup_failed">Something went wrong: %1$s</string>
     <string name="backup_read_failed">This file is not a backup Sumika can read.</string>
+    <string name="sync_title">Sync between devices</string>
+    <string name="sync_intro">Pick a folder that your devices share (for example with Syncthing, or a folder your cloud app keeps in sync). Sumika keeps one file there and merges the progress of every device that uses it. No server, no account. Settings stay on each device.</string>
+    <string name="sync_folder">Sync folder</string>
+    <string name="sync_folder_none">Not set</string>
+    <string name="sync_choose">Choose</string>
+    <string name="sync_change">Change</string>
+    <string name="sync_now">Sync now</string>
+    <string name="sync_now_action">Sync</string>
+    <string name="sync_last">Last sync %1$s</string>
+    <string name="sync_stop">Stop syncing</string>
+    <string name="sync_stop_action">Stop</string>
+    <string name="sync_done">Synced: %1$d series merged from the folder, %2$d saved to it.</string>
 </resources>

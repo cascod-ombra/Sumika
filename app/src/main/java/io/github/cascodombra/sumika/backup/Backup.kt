@@ -143,7 +143,7 @@ object Backups {
     internal fun isPrivateSetting(key: String): Boolean =
         listOf("token", "auth", "secret", "password", "session", "cookie").any { key.contains(it, ignoreCase = true) }
 
-    suspend fun build(context: Context, db: SumikaDatabase, now: Long = System.currentTimeMillis()): SumikaBackup {
+    suspend fun build(context: Context, db: SumikaDatabase, now: Long = System.currentTimeMillis(), withSettings: Boolean = true): SumikaBackup {
         val cats = db.categories().allOnce()
         val catName = cats.associate { it.id to it.name }
         val links = db.categories().linksOnce().groupBy({ it.mangaId }, { catName[it.categoryId] })
@@ -175,8 +175,8 @@ object Backups {
                     .mapNotNull { x -> urlOf[x.itemId]?.let { BActivity(it, x.day, x.hour, x.millis, x.at) } },
             )
         }
-        val settings = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
-            .filterKeys { !isPrivateSetting(it) }
+        val settings = if (!withSettings) emptyMap() else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
+            .filterKeys { !isPrivateSetting(it) && !it.startsWith("sync_") }
             .mapNotNull { (k, v) -> settingToJson(v)?.let { k to it } }.toMap()
         return SumikaBackup(
             createdAt = now, manga = manga, anime = anime,
@@ -184,8 +184,8 @@ object Backups {
         )
     }
 
-    suspend fun write(context: Context, db: SumikaDatabase, out: OutputStream): SumikaBackup {
-        val backup = build(context, db)
+    suspend fun write(context: Context, db: SumikaDatabase, out: OutputStream, withSettings: Boolean = true): SumikaBackup {
+        val backup = build(context, db, withSettings = withSettings)
         GZIPOutputStream(out).use { it.write(json.encodeToString(SumikaBackup.serializer(), backup).toByteArray()) }
         return backup
     }
@@ -330,7 +330,7 @@ object Backups {
         }
         if (b.settings.isNotEmpty()) {
             val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            for ((k, v) in b.settings) if (!isPrivateSetting(k)) putSetting(e, k, v)
+            for ((k, v) in b.settings) if (!isPrivateSetting(k) && !k.startsWith("sync_")) putSetting(e, k, v)
             e.apply()
         }
         return RestoreResult(b.manga.size, b.anime.size, chapters, fromOtherApp)

@@ -38,6 +38,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Folder sync (if the user set one up): pull other devices' progress on opening, push ours on leaving.
+    override fun onStart() {
+        super.onStart()
+        io.github.cascodombra.sumika.backup.FolderSync.schedule(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) io.github.cascodombra.sumika.backup.FolderSync.schedule(this)
+    }
+
     /** Dark status bar icons on the white theme, light ones on the black theme. */
     private fun applySystemBars() {
         val clear = android.graphics.Color.TRANSPARENT
