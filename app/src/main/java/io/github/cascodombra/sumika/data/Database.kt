@@ -346,12 +346,33 @@ internal val MIGRATION_2_3_SQL = listOf<String>(
     "CREATE INDEX IF NOT EXISTS `index_episode_last_watched_at` ON `episode` (`last_watched_at`)",
 )
 
+/**
+ * Version 3 -> 4: the activity log for the Wrapped. It is seeded from what the series tables
+ * already know (each chapter and episode, on the day it was last read), so the first Wrapped is
+ * not empty; from now on time is logged by day and hour.
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_3_4_SQL.forEach(db::execSQL)
+    }
+}
+
+private const val LOCAL_DAY = "CAST(julianday(%s / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)"
+private const val LOCAL_HOUR = "CAST(strftime('%%H', %s / 1000, 'unixepoch', 'localtime') AS INTEGER)"
+
+internal val MIGRATION_3_4_SQL = listOf(
+    "CREATE TABLE IF NOT EXISTS `activity` (`kind` INTEGER NOT NULL, `item_id` INTEGER NOT NULL, `series_id` INTEGER NOT NULL, `day` INTEGER NOT NULL, `hour` INTEGER NOT NULL, `millis` INTEGER NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`kind`, `item_id`, `day`, `hour`))",
+    "CREATE INDEX IF NOT EXISTS `index_activity_day` ON `activity` (`day`)",
+    "INSERT OR IGNORE INTO activity SELECT 0, id, manga_id, ${LOCAL_DAY.format("last_read_at")}, ${LOCAL_HOUR.format("last_read_at")}, read_millis, last_read_at FROM chapter WHERE read_millis > 0 AND last_read_at > 0",
+    "INSERT OR IGNORE INTO activity SELECT 1, id, anime_id, ${LOCAL_DAY.format("last_watched_at")}, ${LOCAL_HOUR.format("last_watched_at")}, watch_millis, last_watched_at FROM episode WHERE watch_millis > 0 AND last_watched_at > 0",
+)
+
 @Database(
     entities = [
         MangaEntity::class, ChapterEntity::class, CategoryEntity::class, MangaCategory::class,
-        AnimeEntity::class, EpisodeEntity::class,
+        AnimeEntity::class, EpisodeEntity::class, ActivityEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class SumikaDatabase : RoomDatabase() {
@@ -360,11 +381,12 @@ abstract class SumikaDatabase : RoomDatabase() {
     abstract fun categories(): CategoryDao
     abstract fun anime(): AnimeDao
     abstract fun episodes(): EpisodeDao
+    abstract fun activity(): ActivityDao
 
     companion object {
         fun build(context: Context): SumikaDatabase =
             Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

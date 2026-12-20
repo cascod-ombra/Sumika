@@ -18,6 +18,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,8 +112,16 @@ fun MangaHome(
         }
     }
 
+    val wrappedYear = remember { wrappedYear() }
+    val wrapped by produceState<io.github.cascodombra.sumika.data.WrappedStats?>(null, history) { value = library.wrapped(wrappedYear) }
+    var showWrapped by remember { mutableStateOf(false) }
+    if (showWrapped) wrapped?.let { w ->
+        io.github.cascodombra.sumika.ui.wrapped.WrappedScreen(w, cover = { coverRequest(context, library.source(it.source ?: 0), it.thumbnailUrl) }) { showWrapped = false }
+    }
+
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
+        wrapped?.let { w -> item(key = "wrapped") { io.github.cascodombra.sumika.ui.wrapped.WrappedCard(w) { showWrapped = true } } }
         val list = history.orEmpty()
         val cont = list.firstOrNull()
         if (cont != null) {
@@ -235,3 +245,7 @@ fun HomeHeader(switch: @Composable () -> Unit) {
         switch()
     }
 }
+
+/** The year the Wrapped shows: the current one, or last year during January. */
+fun wrappedYear(now: java.time.LocalDate = java.time.LocalDate.now()): Int =
+    if (now.monthValue == 1) now.year - 1 else now.year

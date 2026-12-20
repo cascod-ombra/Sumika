@@ -26,6 +26,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     private val mangaDao = db.manga()
     private val chapterDao = db.chapters()
     private val categoryDao = db.categories()
+    private val activityDao = db.activity()
 
     fun source(id: Long): Source? =
         if (id == io.github.cascodombra.sumika.local.LocalSource.ID) local else extensions.source(id)
@@ -156,7 +157,10 @@ class Library(private val context: Context, private val extensions: ExtensionMan
             ),
         )
         // Time is moved, not copied: counted once in stats even if the original stays or comes back later.
-        if (options.chapters) clearHistory(fromId)
+        if (options.chapters) {
+            clearHistory(fromId)
+            activityDao.moveSeries(ActivityEntity.KIND_MANGA, fromId, toId)
+        }
         if (options.categories) categoryDao.setCategories(toId, categoryDao.categoriesOf(fromId))
         if (!options.keepOriginal) mangaDao.setFavorite(fromId, false, old.dateAdded)
         toId
@@ -175,11 +179,19 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         chapterDao.saveProgress(chapterId, page, count, read = count > 0 && page >= count - 1, now = System.currentTimeMillis())
     }
 
+    /** The Wrapped for [year], or null with too little reading. */
+    suspend fun wrapped(year: Int): WrappedStats? = withContext(Dispatchers.IO) {
+        val r = yearRange(year)
+        computeWrapped(activityDao.manga(r.first, r.last), year, ActivityEntity.KIND_MANGA)
+    }
+
     suspend fun addReadTime(chapterId: Long, mangaId: Long, ms: Long) {
         if (ms <= 0 || AppPrefs.incognito(context)) return
         val now = System.currentTimeMillis()
         chapterDao.addReadTime(chapterId, ms, now)
         mangaDao.addReadTime(mangaId, ms, now)
+        val local = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+        activityDao.record(ActivityEntity.KIND_MANGA, chapterId, mangaId, local.toLocalDate().toEpochDay().toInt(), local.hour, ms, now)
     }
 
     /**

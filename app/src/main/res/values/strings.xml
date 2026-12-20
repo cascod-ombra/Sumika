@@ -549,4 +549,37 @@
         <item quantity="one">%1$d result</item>
         <item quantity="other">%1$d results</item>
     </plurals>
+    <string name="wrapped_brand_manga">Your %1$d in manga</string>
+    <string name="wrapped_brand_anime">Your %1$d in anime</string>
+    <string name="wrapped_close">Close</string>
+    <string name="wrapped_card_body">%1$s so far. Tap to see your year.</string>
+    <string name="wrapped_intro_manga">This was your year in manga. Let\'s look back.</string>
+    <string name="wrapped_intro_anime">This was your year in anime. Let\'s look back.</string>
+    <string name="wrapped_time_manga">You spent reading</string>
+    <string name="wrapped_time_anime">You spent watching</string>
+    <string name="wrapped_top_title">Your series of the year</string>
+    <string name="wrapped_ranking_title">Your top 5</string>
+    <string name="wrapped_genres_title">The genre you came back to</string>
+    <string name="wrapped_rhythm_title">You are</string>
+    <string name="wrapped_rhythm_early">An early bird</string>
+    <string name="wrapped_rhythm_day">A daytime fan</string>
+    <string name="wrapped_rhythm_evening">An evening regular</string>
+    <string name="wrapped_rhythm_night">A night owl</string>
+    <string name="wrapped_peak_hour">Your favourite hour: %1$s</string>
+    <string name="wrapped_streak_title">Your longest streak</string>
+    <string name="wrapped_busiest_day">Your biggest day</string>
+    <string name="wrapped_months_title">Your busiest month</string>
+    <string name="wrapped_sum_time">Time</string>
+    <string name="wrapped_sum_items">Opened</string>
+    <string name="wrapped_sum_streak">Streak</string>
+    <string name="wrapped_sum_top">Top series</string>
+    <string name="wrapped_sum_genre">Genre</string>
+    <string name="wrapped_sum_rhythm">Rhythm</string>
+    <string name="wrapped_footer">Sumika · counted on this phone only</string>
+    <plurals name="wrapped_chapters"><item quantity="one">%1$d chapter</item><item quantity="other">%1$d chapters</item></plurals>
+    <plurals name="wrapped_episodes"><item quantity="one">%1$d episode</item><item quantity="other">%1$d episodes</item></plurals>
+    <plurals name="wrapped_series"><item quantity="one">%1$d series</item><item quantity="other">%1$d series</item></plurals>
+    <plurals name="wrapped_sources"><item quantity="one">%1$d source</item><item quantity="other">%1$d sources</item></plurals>
+    <plurals name="wrapped_days"><item quantity="one">%1$d day</item><item quantity="other">%1$d days</item></plurals>
+    <plurals name="wrapped_active_days"><item quantity="one">%1$d active day</item><item quantity="other">%1$d active days</item></plurals>
 </resources>

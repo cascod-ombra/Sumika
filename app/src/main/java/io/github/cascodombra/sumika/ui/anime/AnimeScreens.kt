@@ -184,6 +184,12 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
             value = it
         }
     }
+    val wrappedYear = remember { io.github.cascodombra.sumika.ui.home.wrappedYear() }
+    val wrapped by produceState<io.github.cascodombra.sumika.data.WrappedStats?>(null, history) { value = library.wrapped(wrappedYear) }
+    var showWrapped by remember { mutableStateOf(false) }
+    if (showWrapped) wrapped?.let { w ->
+        io.github.cascodombra.sumika.ui.wrapped.WrappedScreen(w, cover = { animeCoverRequest(context, library.source(it.source ?: 0), it.thumbnailUrl) }) { showWrapped = false }
+    }
     val seeds = remember(history) { history.orEmpty().mapNotNull { it.anime.anilistId }.distinct().take(6) }
     val recs by produceState(AnimeHomeCache.recs.takeIf { AnimeHomeCache.recSeeds == seeds }.orEmpty(), seeds, rows) {
         if (seeds.isEmpty() || (AnimeHomeCache.recSeeds == seeds && AnimeHomeCache.recs.isNotEmpty())) return@produceState
@@ -197,6 +203,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
+        wrapped?.let { w -> item(key = "wrapped") { io.github.cascodombra.sumika.ui.wrapped.WrappedCard(w) { showWrapped = true } } }
         val list = history.orEmpty()
         val cont = list.firstOrNull()
         if (cont != null) {

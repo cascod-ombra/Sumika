@@ -33,6 +33,7 @@ data class VideoOption(val hoster: String, val video: Video) {
 class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val extensions: ExtensionManager) {
     private val animeDao = db.anime()
     private val episodeDao = db.episodes()
+    private val activityDao = db.activity()
 
     fun source(id: Long): AnimeSource? = extensions.animeSource(id)
 
@@ -142,7 +143,10 @@ class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val
                 lastWatchedAt = maxOf(fresh.lastWatchedAt, if (options.chapters) old.lastWatchedAt else 0),
             ),
         )
-        if (options.chapters) clearHistory(fromId)
+        if (options.chapters) {
+            clearHistory(fromId)
+            activityDao.moveSeries(io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME, fromId, toId)
+        }
         if (!options.keepOriginal) animeDao.setFavorite(fromId, false, old.dateAdded)
         toId
     }
@@ -158,11 +162,19 @@ class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val
         episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
     }
 
+    /** The Wrapped for [year], or null with too little watching. */
+    suspend fun wrapped(year: Int): io.github.cascodombra.sumika.data.WrappedStats? = withContext(Dispatchers.IO) {
+        val r = io.github.cascodombra.sumika.data.yearRange(year)
+        io.github.cascodombra.sumika.data.computeWrapped(activityDao.anime(r.first, r.last), year, io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME)
+    }
+
     suspend fun addWatchTime(episodeId: Long, animeId: Long, ms: Long) {
         if (ms <= 0 || AppPrefs.incognito(context)) return
         val now = System.currentTimeMillis()
         episodeDao.addWatchTime(episodeId, ms, now)
         animeDao.addWatchTime(animeId, ms, now)
+        val local = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+        activityDao.record(io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME, episodeId, animeId, local.toLocalDate().toEpochDay().toInt(), local.hour, ms, now)
     }
 
     suspend fun saveScores(animeId: Long, scores: Scores?, weekMs: Long, retryAfterMs: Long) {
