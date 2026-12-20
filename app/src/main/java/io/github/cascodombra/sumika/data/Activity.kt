@@ -62,6 +62,9 @@ interface ActivityDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(row: ActivityEntity)
 
+    @Query("SELECT * FROM activity")
+    suspend fun allOnce(): List<ActivityEntity>
+
     /** SQLite on Android 8 has no upsert: update the hour's row, or create it. */
     @Transaction
     suspend fun record(kind: Int, item: Long, series: Long, day: Int, hour: Int, ms: Long, now: Long) {

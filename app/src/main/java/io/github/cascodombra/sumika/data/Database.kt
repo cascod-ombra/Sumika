@@ -126,6 +126,10 @@ interface MangaDao {
     @Query("SELECT * FROM manga WHERE favorite = 1")
     suspend fun favoritesOnce(): List<MangaEntity>
 
+    /** Series worth keeping in a backup: in the library, or read at least once. */
+    @Query("SELECT * FROM manga WHERE favorite = 1 OR last_read_at > 0 OR read_millis > 0")
+    suspend fun keptOnce(): List<MangaEntity>
+
     /** Library rows with chapter counts, for the grid, its filters and sorting. */
     @Query(
         """SELECT manga.*,
@@ -299,6 +303,12 @@ interface CategoryDao {
 
     @Query("SELECT * FROM manga_category")
     fun links(): Flow<List<MangaCategory>>
+
+    @Query("SELECT * FROM manga_category")
+    suspend fun linksOnce(): List<MangaCategory>
+
+    @Query("SELECT * FROM category ORDER BY sort")
+    suspend fun allOnce(): List<CategoryEntity>
 
     @Query("SELECT category_id FROM manga_category WHERE manga_id = :mangaId")
     suspend fun categoriesOf(mangaId: Long): List<Long>

@@ -135,6 +135,9 @@ interface AnimeDao {
     @Query("SELECT * FROM anime WHERE favorite = 1")
     suspend fun favoritesOnce(): List<AnimeEntity>
 
+    @Query("SELECT * FROM anime WHERE favorite = 1 OR last_watched_at > 0 OR watch_millis > 0")
+    suspend fun keptOnce(): List<AnimeEntity>
+
     @Query(
         """SELECT anime.*,
             (SELECT COUNT(*) FROM episode e WHERE e.anime_id = anime.id) AS total,

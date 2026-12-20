@@ -610,4 +610,18 @@
     <string name="manga_volume_read">%1$d of %2$d read</string>
     <string name="manga_view_volumes">Group by volume</string>
     <string name="manga_view_chapters">Show as one list</string>
+    <string name="backup_intro">One file with your library, reading and watching progress, read time, categories and settings. Extensions are not included: they come back from their repositories. Keep the file somewhere safe, for example on Google Drive.</string>
+    <string name="backup_create">Create a backup</string>
+    <string name="backup_create_sub">Choose where to save it</string>
+    <string name="backup_create_action">Create</string>
+    <string name="backup_restore">Restore a backup</string>
+    <string name="backup_restore_sub">A Sumika backup, or a .tachibk from another manga app</string>
+    <string name="backup_restore_action">Restore</string>
+    <string name="backup_restore_title">Restore this backup?</string>
+    <string name="backup_restore_body">%1$d manga and %2$d anime. Nothing on this phone is deleted: progress is merged, and settings are replaced by the ones in the backup.</string>
+    <string name="backup_restore_other">Backup from another manga app: %1$d manga. Library, categories, chapter progress and history are imported; nothing on this phone is deleted.</string>
+    <string name="backup_done">Backup saved: %1$d manga, %2$d anime.</string>
+    <string name="backup_restored">Restored: %1$d manga, %2$d anime, %3$d chapters and episodes.</string>
+    <string name="backup_failed">Something went wrong: %1$s</string>
+    <string name="backup_read_failed">This file is not a backup Sumika can read.</string>
 </resources>
