@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.designsystem.components
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -42,7 +43,7 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
         modifier
             .height(38.dp)
             .clip(RoundedCornerShape(50))
-            .background(SumikaColors.cardSurface)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(3.dp),
     ) {
         val segment = maxWidth / options.size
@@ -53,11 +54,11 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
                 .width(segment)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(50))
-                .background(SumikaColors.accent),
+                .background(MaterialTheme.colorScheme.primary),
         )
         Row {
             options.forEachIndexed { i, label ->
-                val color by animateColorAsState(if (i == selected) SumikaColors.onAccent else SumikaColors.textPrimary, label = "segText")
+                val color by animateColorAsState(if (i == selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, label = "segText")
                 Box(
                     Modifier
                         .width(segment)

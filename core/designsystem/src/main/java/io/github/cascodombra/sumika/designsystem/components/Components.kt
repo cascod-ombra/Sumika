@@ -1,7 +1,9 @@
 package io.github.cascodombra.sumika.designsystem.components
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,11 +109,14 @@ fun GroupTitle(text: String, hint: String? = null, modifier: Modifier = Modifier
 /** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. */
 @Composable
 fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) SumikaColors.accent else SumikaColors.textPrimary.copy(alpha = 0.10f), label = "pill")
+    val c = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (selected) c.primary else c.onSurface.copy(alpha = 0.12f), label = "pill")
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
+            // Unselected choices keep a thin edge so they read as buttons on any background.
+            .then(if (selected) Modifier else Modifier.border(1.dp, c.onSurface.copy(alpha = 0.22f), RoundedCornerShape(50)))
             .clickable(role = Role.Tab, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
@@ -119,7 +124,7 @@ fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
             label,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) SumikaColors.onAccent else SumikaColors.textPrimary,
+            color = if (selected) c.onPrimary else c.onSurface,
         )
     }
 }

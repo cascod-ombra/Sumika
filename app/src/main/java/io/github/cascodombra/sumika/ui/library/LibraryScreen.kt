@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -27,6 +28,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
@@ -136,6 +140,9 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     var sort by rememberSaveable { mutableStateOf(runCatching { LibrarySort.valueOf(AppPrefs.librarySort(context)) }.getOrDefault(LibrarySort.LAST_READ)) }
     var ascending by rememberSaveable { mutableStateOf(AppPrefs.librarySortAsc(context)) }
     var category by rememberSaveable { mutableStateOf<Long?>(null) }
+    var filterMenu by remember { mutableStateOf(false) }
+    var newCategory by remember { mutableStateOf(false) }
+    var categoriesFor by remember { mutableStateOf<Long?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     val links = remember(linkList) { linkList.groupBy({ it.mangaId }, { it.categoryId }).mapValues { it.value.toSet() } }
@@ -153,6 +160,25 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             ScreenHeader(stringResource(R.string.tab_library), modifier = Modifier.bleed(16.dp)) {
+                // Filters live behind one icon, so the page keeps a single row of chips (the categories).
+                Box {
+                    IconButton(onClick = { filterMenu = true }) {
+                        androidx.compose.material3.BadgedBox(badge = {
+                            if (filter != LibraryFilter.ALL) androidx.compose.material3.Badge(containerColor = SumikaColors.accent)
+                        }) {
+                            Icon(Icons.Outlined.FilterList, stringResource(R.string.library_filter), tint = SumikaColors.textPrimary)
+                        }
+                    }
+                    DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
+                        LibraryFilter.entries.forEach { f ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(f.label), color = if (f == filter) SumikaColors.accent else SumikaColors.textPrimary) },
+                                trailingIcon = { if (f == filter) Icon(Icons.Outlined.Check, null, tint = SumikaColors.accent) },
+                                onClick = { filter = f; filterMenu = false },
+                            )
+                        }
+                    }
+                }
                 Box {
                     IconButton(onClick = { sortMenu = true }) {
                         Icon(Icons.AutoMirrored.Outlined.Sort, stringResource(R.string.library_sort), tint = SumikaColors.textPrimary)
@@ -221,16 +247,18 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                 }
             }
         }
+        // One row: all, the user's categories, and + to make a new one.
         item(span = { GridItemSpan(maxLineSpan) }) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 4.dp)) {
-                items(LibraryFilter.entries) { f -> PillChip(stringResource(f.label), filter == f) { filter = f } }
-            }
-        }
-        if (categories.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { PillChip(stringResource(R.string.categories_all), category == null) { category = null } }
-                    items(categories, key = { it.id }) { c -> PillChip(c.name, category == c.id) { category = if (category == c.id) null else c.id } }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.bleed(16.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
+                item { PillChip(stringResource(R.string.categories_all), category == null) { category = null } }
+                items(categories, key = { it.id }) { c -> PillChip(c.name, category == c.id) { category = if (category == c.id) null else c.id } }
+                item {
+                    Box(
+                        Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                            .border(1.dp, SumikaColors.textPrimary.copy(alpha = 0.22f), androidx.compose.foundation.shape.CircleShape)
+                            .clickable { newCategory = true },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary, modifier = Modifier.size(20.dp)) }
                 }
             }
         }
@@ -263,9 +291,18 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     else -> null
                 },
                 badgeAccent = r.fresh > 0,
+                // Long press: choose the categories of this series.
+                onLongClick = { categoriesFor = r.manga.id },
             ) { onOpenManga(r.manga.id) }
         }
     }
+    if (newCategory) {
+        io.github.cascodombra.sumika.ui.library.NameDialog(stringResource(R.string.categories_add), "", onDismiss = { newCategory = false }) { name ->
+            newCategory = false
+            if (name.isNotBlank()) scope.launch { library.addCategory(name) }
+        }
+    }
+    categoriesFor?.let { id -> io.github.cascodombra.sumika.ui.manga.CategoryDialog(id) { categoriesFor = null } }
 }
 
 /** Lets a full-width item ignore the grid's side padding, so headers line up with the other tabs. */

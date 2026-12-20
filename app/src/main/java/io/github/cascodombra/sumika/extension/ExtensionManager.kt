@@ -50,6 +50,13 @@ class ExtensionManager(
     private val _available = MutableStateFlow<List<Available>>(emptyList())
     val available: StateFlow<List<Available>> = _available
 
+    /**
+     * Installed extensions with a newer version in a repository. Nothing is installed by itself:
+     * the app only shows that an update is there (Settings and the Extensions page).
+     */
+    val updates: kotlinx.coroutines.flow.Flow<List<Available>> =
+        kotlinx.coroutines.flow.combine(_extensions, _available) { installed, available -> pendingUpdates(installed, available) }
+
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing
 
@@ -245,3 +252,9 @@ class ExtensionManager(
         private const val KEY_STORES = "stores"
     }
 }
+
+/** Newest repository version of each installed extension that is behind it. */
+internal fun pendingUpdates(installed: List<Extension>, available: List<Available>): List<Available> =
+    installed.mapNotNull { ext ->
+        available.filter { it.pkg == ext.info.pkg && it.versionCode > ext.info.versionCode }.maxByOrNull { it.versionCode }
+    }

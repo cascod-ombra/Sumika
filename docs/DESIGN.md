@@ -1,41 +1,41 @@
-# Sumika – linguaggio grafico
+# Sumika – visual language
 
-Sumika riprende il linguaggio grafico di Hybris Android (struttura Material 3 Expressive, carattere
-a metà tra Spotify e Apple Music). Il codice è riscritto: Hybris è GPL-3.0, Sumika Apache-2.0.
+Sumika adopts the visual language of Hybris Android (Material 3 Expressive structure, a character
+halfway between Spotify and Apple Music). The code is rewritten: Hybris is GPL-3.0, Sumika Apache-2.0.
 
-## Struttura
+## Structure
 
-- **Quattro schede** in una barra a vetro flottante (pillola, sfocatura dietro, bordo chiaro
-  sottile). Icona a contorno, piena quando la scheda è aperta; pillola scura dietro quella aperta;
-  piccolo rimpicciolimento al tocco.
-  - **Home** – continua a leggere, ultimi aggiornamenti della libreria, scorciatoie.
-  - **Esplora** – sorgenti, ricerca globale, estensioni.
-  - **Libreria** – le tue serie, filtri a pillola, categorie, download, cronologia.
-  - **Impostazioni** – elenco a hub.
-- **Intestazione delle schede**: titolo grande a sinistra (26 sp, ExtraBold, spaziatura -0,5),
-  azioni e logo in alto a destra. In Home il logo sta a sinistra e al centro ci sono i filtri.
-- **Impostazioni a hub**: scheda dell'app in cima (logo, nome, versione, tema), poi gruppi con
-  titolo in grassetto; ogni riga ha icona a contorno bianca, titolo, sottotitolo grigio e freccia, e
-  apre la sua pagina. Una categoria può contenere altre pagine. Indietro torna alla categoria.
-- **Pagine interne**: freccia indietro e titolo; sezioni con titolo e spiegazione breve in grigio.
-- **Finestre e pannelli a vetro**: fondo scuro semitrasparente, sfocatura del sistema dietro
-  (Android 12+), quasi pieno dove la sfocatura non c'è.
-- **Splash**: il logo per circa un secondo all'apertura (ingrandimento leggero, poi dissolvenza),
-  solo a un vero avvio.
+- **Four tabs** in a floating glass bar (pill, blur behind, thin light
+  border). Outline icon, filled when the tab is open; dark pill behind the open one;
+  slight shrink on touch.
+  - **Home** – continue reading, latest library updates, shortcuts.
+  - **Explore** – sources, global search, extensions.
+  - **Library** – your series, pill filters, categories, downloads, history.
+  - **Settings** – hub-style list.
+- **Tab header**: large title on the left (26 sp, ExtraBold, spacing -0.5),
+  actions and logo at the top right. In Home the logo is on the left and the filters are in the center.
+- **Hub-style settings**: app card at the top (logo, name, version, theme), then groups with
+  a bold title; each row has a white outline icon, title, gray subtitle and arrow, and
+  opens its page. A category can contain other pages. Back returns to the category.
+- **Inner pages**: back arrow and title; sections with a title and a short gray explanation.
+- **Glass windows and panels**: dark semi-transparent background, system blur behind
+  (Android 12+), almost opaque where blur isn't available.
+- **Splash**: the logo for about a second on opening (slight zoom, then fade),
+  only on a real start.
 
-## Colori
+## Colors
 
-- Fondo nero pieno `#000000` (OLED); superfici `#0D0D0D`, `#161616`, `#242424` con un filo del
-  colore del tema (2–5 %); testo secondario `#B3B3B3`; bordi `#3E3E3E`.
-- Ogni tema nasce da un solo colore: accento pieno solo su elementi piccoli (pulsanti, icone
-  attive, barre), versione chiara e scura derivate.
-- Tema **Adattivo** (predefinito): l'accento segue la copertina della serie che stai leggendo, con
-  un passaggio morbido (1,2 s). Senza copertina: Cremisi `#EE2A4A`.
-- Altri temi: Verde `#1DB954`, Smeraldo `#10B981`, Indaco `#6366F1`, Ciano `#06B6D4`,
-  Ambra `#F59E0B`, Corallo `#FF7A59`, Lavanda `#A78BFA`, Cremisi `#EE2A4A`.
+- Solid black background `#000000` (OLED); surfaces `#0D0D0D`, `#161616`, `#242424` with a hint of
+  the theme color (2–5 %); secondary text `#B3B3B3`; borders `#3E3E3E`.
+- Each theme comes from a single color: solid accent only on small elements (buttons, active
+  icons, bars), light and dark versions derived.
+- **Adaptive** theme (default): the accent follows the cover of the series you're reading, with
+  a smooth transition (1.2 s). Without a cover: Crimson `#EE2A4A`.
+- Other themes: Green `#1DB954`, Emerald `#10B981`, Indigo `#6366F1`, Cyan `#06B6D4`,
+  Amber `#F59E0B`, Coral `#FF7A59`, Lavender `#A78BFA`, Crimson `#EE2A4A`.
 
-## Forme e testo
+## Shapes and text
 
-- Angoli: 12, 14, 18, 24, 28 dp (dal più piccolo al più grande); copertine 12 dp; pillole 50 %.
-- Titolo di sezione 22 sp ExtraBold; righe 16 sp Medium con sottotitolo 13 sp; filtri 13 sp SemiBold.
-- Font Roboto di sistema.
+- Corners: 12, 14, 18, 24, 28 dp (smallest to largest); covers 12 dp; pills 50 %.
+- Section title 22 sp ExtraBold; rows 16 sp Medium with 13 sp subtitle; filters 13 sp SemiBold.
+- System Roboto font.

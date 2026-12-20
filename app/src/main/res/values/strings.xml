@@ -20,6 +20,7 @@
     <string name="explore_empty_body">Sumika ships without sources. Add an extension repository you trust in Settings › Extensions.</string>
     <string name="explore_open_extensions">Open Extensions</string>
 
+    <string name="library_filter">Filter</string>
     <string name="library_filter_all">All</string>
     <string name="library_filter_reading">Reading</string>
     <string name="library_filter_downloaded">Downloaded</string>
@@ -79,7 +80,7 @@
     <string name="theme_crimson">Crimson</string>
 
 
-    <string name="about_tagline">Open source manga reader. No account, no servers, no ads.</string>
+    <string name="about_tagline">Open-source manga and anime reader. No account, no servers, no ads.</string>
     <string name="about_license">Licence</string>
     <string name="about_license_body">Sumika is free software under the Apache License 2.0. Sources come from extensions you add yourself: Sumika does not host or provide any content.</string>
 
@@ -150,6 +151,8 @@
     <string name="ext_lang_multi">Multi</string>
     <string name="ext_show_nsfw">Show 18+</string>
     <string name="ext_install">Install</string>
+    <string name="ext_update_all">Update all (%1$d)</string>
+    <plurals name="ext_updates_available"><item quantity="one">%1$d extension update available</item><item quantity="other">%1$d extension updates available</item></plurals>
     <string name="ext_update_to">Update %1$s</string>
     <string name="ext_unsupported">Not supported</string>
     <string name="ext_store_moved_anime">This is an anime repository: it was added to the anime extensions. Switch to Anime in Home to install them.</string>
@@ -158,7 +161,7 @@
     <string name="ext_err_offline">No connection to the repository. Check Wi-Fi or mobile data (and any VPN or private DNS), then try again.</string>
     <string name="ext_repo_trust_warning">Add only repositories you trust. Extensions run code inside Sumika and can see what you browse on their sites. Sumika does not check or host them.</string>
     <string name="ext_repo_where">Where do I find a repository?</string>
-    <string name="language_english_only">Sumika is in English for now. Translations (Italian, French and more) will come in a later update.</string>
+    <string name="language_english_only">Sumika is in English for now. Translations into other languages will come in a later update.</string>
     <string name="appearance_cover_colors">Cover colours</string>
     <string name="appearance_cover_colors_hint">The series page takes its colour from the cover. The rest of the app keeps the colour above.</string>
     <string name="time_less_than_minute">&lt; 1 min</string>
@@ -327,7 +330,7 @@
     <string name="categories_rename">Rename category</string>
     <string name="categories_delete">Delete category</string>
     <string name="categories_empty_title">No categories</string>
-    <string name="categories_empty_body">Create one with +, then pick it from a series page when you add it to the library.</string>
+    <string name="categories_empty_body">Create one with +, then long-press a series in the Library (or use its page) to put it there.</string>
     <string name="updates_checking">Checking %1$d of %2$d…</string>
     <plurals name="updates_result">
         <item quantity="one">%1$d new chapter found %2$s</item>
@@ -550,54 +553,21 @@
         <item quantity="one">%1$d result</item>
         <item quantity="other">%1$d results</item>
     </plurals>
-    <string name="wrapped_brand_manga">Your %1$d in manga</string>
-    <string name="wrapped_brand_anime">Your %1$d in anime</string>
-    <string name="wrapped_close">Close</string>
-    <string name="wrapped_card_body">%1$s so far. Tap to see your year.</string>
-    <string name="wrapped_intro_manga">This was your year in manga. Let\'s look back.</string>
-    <string name="wrapped_intro_anime">This was your year in anime. Let\'s look back.</string>
-    <string name="wrapped_time_manga">You spent reading</string>
-    <string name="wrapped_time_anime">You spent watching</string>
-    <string name="wrapped_top_title">Your series of the year</string>
-    <string name="wrapped_ranking_title">Your top 5</string>
-    <string name="wrapped_genres_title">The genre you came back to</string>
-    <string name="wrapped_rhythm_title">You are</string>
-    <string name="wrapped_rhythm_early">An early bird</string>
-    <string name="wrapped_rhythm_day">A daytime fan</string>
-    <string name="wrapped_rhythm_evening">An evening regular</string>
-    <string name="wrapped_rhythm_night">A night owl</string>
-    <string name="wrapped_peak_hour">Your favourite hour: %1$s</string>
-    <string name="wrapped_streak_title">Your longest streak</string>
-    <string name="wrapped_busiest_day">Your biggest day</string>
-    <string name="wrapped_months_title">Your busiest month</string>
-    <string name="wrapped_sum_time">Time</string>
-    <string name="wrapped_sum_items">Opened</string>
-    <string name="wrapped_sum_streak">Streak</string>
-    <string name="wrapped_sum_top">Top series</string>
-    <string name="wrapped_sum_genre">Genre</string>
-    <string name="wrapped_sum_rhythm">Rhythm</string>
-    <string name="wrapped_footer">Sumika · counted on this phone only</string>
-    <plurals name="wrapped_chapters"><item quantity="one">%1$d chapter</item><item quantity="other">%1$d chapters</item></plurals>
-    <plurals name="wrapped_episodes"><item quantity="one">%1$d episode</item><item quantity="other">%1$d episodes</item></plurals>
-    <plurals name="wrapped_series"><item quantity="one">%1$d series</item><item quantity="other">%1$d series</item></plurals>
-    <plurals name="wrapped_sources"><item quantity="one">%1$d source</item><item quantity="other">%1$d sources</item></plurals>
-    <plurals name="wrapped_days"><item quantity="one">%1$d day</item><item quantity="other">%1$d days</item></plurals>
-    <plurals name="wrapped_active_days"><item quantity="one">%1$d active day</item><item quantity="other">%1$d active days</item></plurals>
+    <string name="analytics_footer">Sumika · counted on this device only</string>
+    <plurals name="analytics_chapters"><item quantity="one">%1$d chapter</item><item quantity="other">%1$d chapters</item></plurals>
+    <plurals name="analytics_episodes"><item quantity="one">%1$d episode</item><item quantity="other">%1$d episodes</item></plurals>
+    <plurals name="analytics_days"><item quantity="one">%1$d day</item><item quantity="other">%1$d days</item></plurals>
     <string name="appearance_mode">Theme</string>
     <string name="appearance_mode_light">White</string>
     <string name="appearance_mode_dark">Black</string>
     <string name="explore_languages_search">Search languages</string>
     <string name="ext_repo_recommended">Recommended</string>
     <string name="ext_repo_kind_manga">Manga · the most used community repository</string>
-    <string name="ext_repo_kind_anime">Anime · many sources, Italian ones too</string>
+    <string name="ext_repo_kind_anime">Anime · many sources in many languages</string>
     <string name="ext_repo_use">Use</string>
     <string name="ext_repo_picked">Selected</string>
     <string name="home_sort_popular">Popular</string>
     <string name="home_sort_latest">Latest</string>
-    <string name="wrapped_group">Your %1$d</string>
-    <string name="wrapped_row_sub_manga">Time, top series, genres and reading habits</string>
-    <string name="wrapped_row_sub_anime">Time, top series, genres and watching habits</string>
-    <string name="wrapped_empty">Nothing to show yet: read or watch for at least a minute this year.</string>
     <string name="home_because_read">Because you read %1$s</string>
     <string name="home_because_watched">Because you watched %1$s</string>
     <string name="home_trending_manga">Trending manga</string>
@@ -636,4 +606,47 @@
     <string name="sync_stop">Stop syncing</string>
     <string name="sync_stop_action">Stop</string>
     <string name="sync_done">Synced: %1$d series merged from the folder, %2$d saved to it.</string>
+    <string name="analytics_stats">Analytics</string>
+    <string name="analytics_stats_sub">Time, streaks, habits and top series</string>
+    <string name="analytics_stats_manga">Manga</string>
+    <string name="analytics_stats_anime">Anime</string>
+    <string name="analytics_title_manga">Manga analytics</string>
+    <string name="analytics_title_anime">Anime analytics</string>
+    <string name="analytics_empty_stats">Nothing to show yet: statistics start counting from your first chapter or episode.</string>
+    <string name="analytics_since">Counted since %1$s</string>
+    <string name="analytics_time_read">Time spent reading</string>
+    <string name="analytics_time_watched">Time spent watching</string>
+    <string name="analytics_chapters">Chapters</string>
+    <string name="analytics_episodes">Episodes</string>
+    <string name="analytics_series">Series</string>
+    <string name="analytics_last7">Last 7 days</string>
+    <string name="analytics_last30">Last 30 days</string>
+    <string name="analytics_streak">Current streak</string>
+    <string name="analytics_best_streak">Best streak</string>
+    <string name="analytics_active_days">Active days</string>
+    <string name="analytics_per_day">Per active day</string>
+    <string name="analytics_last30_chart">Last 30 days</string>
+    <string name="analytics_months">Last 12 months</string>
+    <string name="analytics_weekdays">By weekday</string>
+    <string name="analytics_hours">By hour</string>
+    <string name="analytics_top">Top series</string>
+    <string name="analytics_genres">Top genres</string>
+    <!-- Chapter and episode rows: ⋮ menu and multiple selection -->
+    <plurals name="selection_count">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <string name="series_global_search">Global search</string>
+    <string name="selection_all">Select all</string>
+    <string name="selection_none">Deselect all</string>
+    <string name="chapter_mark_read">Mark as read</string>
+    <string name="chapter_mark_unread">Mark as unread</string>
+    <string name="chapter_mark_previous_read">Mark previous as read</string>
+    <string name="anime_mark_previous_seen">Mark previous as watched</string>
+    <string name="download_delete">Delete download</string>
+    <string name="download_cancel">Cancel download</string>
+    <string name="selection_read">Mark read</string>
+    <string name="selection_unread">Mark unread</string>
+    <string name="selection_watched">Mark watched</string>
+    <string name="selection_unwatched">Mark not watched</string>
 </resources>

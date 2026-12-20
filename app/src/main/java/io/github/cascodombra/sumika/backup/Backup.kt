@@ -26,7 +26,7 @@ import java.util.zip.GZIPOutputStream
 
 /*
  * Backups. Sumika writes its own file: gzip-compressed JSON with the library, reading and watching progress,
- * read time, the Wrapped activity, categories and settings. Extensions are not included (they come back from
+ * read time, the Analytics activity, categories and settings. Extensions are not included (they come back from
  * their repositories), nor any sign-in token.
  *
  * Restore merges: nothing already on the phone is deleted. A chapter counts as read if it is read on either

@@ -262,15 +262,3 @@ private fun TextRow(label: String, value: String, onChange: (String) -> Unit) {
     }
 }
 
-/** How many filters differ from a fresh list: shown on the Filters pill. */
-fun activeFilterCount(filters: FilterList, fresh: FilterList): Int {
-    var n = 0
-    fun walk(a: List<Any?>, b: List<Any?>) {
-        a.zip(b).forEach { (x, y) ->
-            if (x is Filter.Group<*> && y is Filter.Group<*>) walk(x.state, y.state)
-            else if (x is Filter<*> && y is Filter<*> && x !is Filter.Header && x !is Filter.Separator && x.state != y.state) n++
-        }
-    }
-    walk(filters.list, fresh.list)
-    return n
-}

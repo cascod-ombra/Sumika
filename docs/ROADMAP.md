@@ -1,57 +1,57 @@
-# Sumika – piano di sviluppo
+# Sumika – development plan
 
-Sumika (住みか, "rifugio, casa") è un lettore di manga open source solo per Android.
-Le funzioni di riferimento sono quelle di Mihon (elenco in `MIHON-FEATURES.md`), lo stile
-grafico è quello di Hybris Android (`DESIGN.md`), il codice è scritto da zero.
+Sumika (住みか, "shelter, home") is an open-source, Android-only manga reader.
+The reference features are those of Mihon (list in `MIHON-FEATURES.md`), the visual style
+is that of Hybris Android (`DESIGN.md`), and the code is written from scratch.
 
-## Vincoli fissati
+## Fixed constraints
 
-| Vincolo | Decisione |
+| Constraint | Decision |
 |---|---|
-| Licenza | Apache-2.0 |
-| Server | Nessun server nostro: tutto in locale; sincronizzazione solo verso spazi dell'utente (una cartella scelta da lui, sincronizzata dal suo cloud, WebDAV suo) |
-| Distribuzione | Solo GitHub (Releases). Niente Play Store |
-| Estensioni | Piena compatibilità con le estensioni Tachiyomi/Mihon (lib 1.6), installate come **estensioni private** (APK copiato nella cartella interna dell'app e caricato con un class loader, senza installarlo nel sistema) |
-| Codice | Interfaccia, architettura e modello dati nostri. Unica eccezione: il contratto verso le estensioni (`eu.kanade.tachiyomi.source.*`, `eu.kanade.tachiyomi.network.*`, Injekt, OkHttp, jsoup, RxJava 1) deve avere gli stessi nomi e le stesse firme che le estensioni si aspettano, altrimenti non si caricano |
-| Telemetria | Nessuna (niente Firebase, niente analytics) |
+| License | Apache-2.0 |
+| Servers | None of our own: everything is local; sync only to the user's own spaces (a folder they choose, synced by their own cloud, their own WebDAV) |
+| Distribution | GitHub only (Releases). No Play Store |
+| Extensions | Full compatibility with Tachiyomi/Mihon extensions (lib 1.6), installed as **private extensions** (APK copied into the app's internal folder and loaded with a class loader, without installing it in the system) |
+| Code | Our own UI, architecture and data model. Only exception: the contract with the extensions (`eu.kanade.tachiyomi.source.*`, `eu.kanade.tachiyomi.network.*`, Injekt, OkHttp, jsoup, RxJava 1) must have the same names and signatures the extensions expect, otherwise they won't load |
+| Telemetry | None (no Firebase, no analytics) |
 
 ## Stack
 
-Kotlin, Jetpack Compose Material 3, Haze per il vetro, Coil 3, OkHttp 5, kotlinx.serialization,
-Room, WorkManager. Il runtime Kotlin dell'app deve essere almeno quello con cui sono compilate le
-estensioni (oggi Kotlin 2.4 e OkHttp 5.4 in keiyoushi/extensions-source).
+Kotlin, Jetpack Compose Material 3, Haze for the glass effect, Coil 3, OkHttp 5, kotlinx.serialization,
+Room, WorkManager. The app's Kotlin runtime must be at least the one the
+extensions are compiled with (currently Kotlin 2.4 and OkHttp 5.4 in keiyoushi/extensions-source).
 
-## Fasi
+## Phases
 
-| Fase | Contenuto | Fatto quando |
+| Phase | Content | Done when |
 |---|---|---|
-| **0. Fondazioni** | Progetto Gradle multi-modulo, design system stile Hybris, guscio con 4 schede (Home, Esplora, Libreria, Impostazioni), impostazioni a hub, splash col logo | Build debug verde, l'app si apre sull'emulatore e le 4 schede e le impostazioni funzionano |
-| **1. Lettore locale** | CBZ/ZIP/EPUB/cartelle; modalità pagina (sinistra→destra, destra→sinistra, verticale), doppia pagina, long strip; zone di tocco; filtri colore; preload | Capitolo da 200 MB senza errori di memoria, scorrimento fluido su un dispositivo modesto |
-| **2. Estensioni e sorgenti** | Contratto delle estensioni, caricamento come estensioni private, repository aggiunti dall'utente (nessuno preimpostato), fiducia per firma, WebView per Cloudflare, ricerca globale, filtri | Le estensioni più usate di keiyoushi si installano e restituiscono catalogo, dettagli, capitoli e pagine |
-| **3. Libreria, aggiornamenti, download** | Categorie (anche annidate), filtri e ordinamenti, aggiornamenti periodici, coda download con priorità degli scanlator, cronologia | Aggiornamento di 300 serie senza blocchi, download ripresi dopo il riavvio |
-| **4. Tracking e backup** | AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori, Bangumi, Komga, Kavita, Suwayomi; tracking in due direzioni; backup e importazione di backup Mihon (`.tachibk`) | Import di un backup Mihon reale senza perdite |
-| **5. Oltre Mihon** | Le richieste più votate di Mihon: volumi, più sorgenti per la stessa serie, sincronizzazione tra dispositivi via cartella dell'utente, navigazione nel long strip, modifica metadati, upscaling | Ogni funzione con i suoi test |
+| **0. Foundations** | Multi-module Gradle project, Hybris-style design system, shell with 4 tabs (Home, Explore, Library, Settings), hub-style settings, splash with the logo | Debug build is green, the app opens on the emulator and the 4 tabs and the settings work |
+| **1. Local reader** | CBZ/ZIP/EPUB/folders; page mode (left→right, right→left, vertical), double page, long strip; tap zones; color filters; preload | A 200 MB chapter with no memory errors, smooth scrolling on a modest device |
+| **2. Extensions and sources** | Extension contract, loading as private extensions, repositories added by the user (none preset), trust by signature, WebView for Cloudflare, global search, filters | The most used keiyoushi extensions install and return catalog, details, chapters and pages |
+| **3. Library, updates, downloads** | Categories (also nested), filters and sorting, periodic updates, download queue with scanlator priority, history | Updating 300 series without freezes, downloads resumed after a restart |
+| **4. Tracking and backup** | AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori, Bangumi, Komga, Kavita, Suwayomi; two-way tracking; backup and import of Mihon backups (`.tachibk`) | Import of a real Mihon backup with no losses |
+| **5. Beyond Mihon** | Mihon's most voted requests: volumes, multiple sources for the same series, sync between devices via the user's folder, long-strip navigation, metadata editing, upscaling | Each feature with its tests |
 
-## Cosa ci distingue da Mihon (richieste più votate su GitHub, dicembre 2026)
+## What sets us apart from Mihon (most voted requests on GitHub, December 2026)
 
-1. Sincronizzazione tra dispositivi (78 voti) — senza server: file di sincronizzazione in una cartella dell'utente.
-2. Volumi (24) — nel modello dati dall'inizio.
-3. Più sorgenti per la stessa serie (15) e priorità tra scanlator (14).
-4. Tracking in due direzioni (15 + 13).
-5. Navigazione nel long strip come in una pagina web (12).
-6. Sottocategorie (12) e categorie di sorgenti (11).
-7. Modifica dei metadati (17).
+1. Sync between devices (78 votes) — without a server: sync file in a user's folder.
+2. Volumes (24) — in the data model from the start.
+3. Multiple sources for the same series (15) and scanlator priority (14).
+4. Two-way tracking (15 + 13).
+5. Long-strip navigation like a web page (12).
+6. Subcategories (12) and source categories (11).
+7. Metadata editing (17).
 
-## Richieste del progetto (dicembre 2026)
+## Project requests (December 2026)
 
-| Richiesta | Come | Fase |
+| Request | How | Phase |
 |---|---|---|
-| Aggiornamento dall'app | Legge le GitHub Releases pubbliche (tag `vX.YY-alpha`), verifica misura e SHA-256 dell'APK, installa con PackageInstaller. Fatto in fase 0 | 0 |
-| Ko-fi nelle Impostazioni | Riga in fondo all'hub, come in Hybris. Fatto in fase 0 | 0 |
-| Cronologia in Home | Fila orizzontale di copertine come gli "ascoltati di recente" di Hybris; un tasto apre l'elenco verticale completo | 3 (dati dal lettore della fase 1) |
-| Tempo di lettura | Per ogni serie e capitolo: tempo totale letto e ultima lettura ("letto 2 h 14 min · ieri"); il lettore misura solo il tempo con la pagina in primo piano | 1 (misura) e 3 (visualizzazione) |
-| Novità della libreria | Tasto in alto a destra in Libreria: controlla le serie seguite e mostra quali capitoli sono usciti e quando (data della sorgente, se c'è, e data in cui Sumika li ha trovati) | 3 |
-| Consigliati in Home | Senza server nostri, tutto sul telefono: (a) generi e tag delle serie lette, pesati con il tempo di lettura, confrontati con le liste "Popolari" e "Recenti" delle sorgenti installate; (b) se c'è un tracker collegato, le sue raccomandazioni pubbliche (per esempio AniList). Nessun dato lascia il telefono oltre alle normali richieste alle sorgenti | 3 (a), 4 (b) |
-| Traduzioni | L'app nasce solo in inglese; italiano, francese e altre lingue in un passo dedicato (le stringhe italiane già scritte sono nella cronologia git) | dopo la fase 2 |
-| Colori dalle copertine | Non su tutta l'app: l'accento globale resta il colore scelto (Cremisi predefinito). Il colore della copertina vale solo nella pagina della serie e nella card "Continua a leggere" in Home; colore vivace (non dominante), corretto per il nero, sfumato, salvato per serie. "Adattivo" diventa l'interruttore "Colori dalle copertine", acceso di base | con la pagina della serie |
-| "Popolari" in Home | L'utente sceglie la sua estensione preferita (cambiabile in qualsiasi momento); la Home mostra file scorrevoli con le opere "Popolari" e "Recenti" di quella sorgente, come "Tendenze in Italia" in Hybris. Usa le funzioni che ogni estensione già offre (`getPopularManga`, `getLatestUpdates` se `supportsLatest`). "Popolare" è l'ordine deciso dal sito, non un conteggio nostro. Senza estensioni la Home invita ad aggiungerne una | 2 |
+| Update from within the app | Reads the public GitHub Releases (tag `vX.YY-alpha`), checks the APK's size and SHA-256, installs with PackageInstaller. Done in phase 0 | 0 |
+| Ko-fi in Settings | Row at the bottom of the hub, as in Hybris. Done in phase 0 | 0 |
+| History in Home | Horizontal row of covers like Hybris's "recently listened"; a button opens the full vertical list | 3 (data from the phase 1 reader) |
+| Reading time | For each series and chapter: total time read and last read ("read 2 h 14 min · yesterday"); the reader only measures time while the page is in the foreground | 1 (measuring) and 3 (display) |
+| Library news | Button at the top right of the Library: checks the followed series and shows which chapters came out and when (the source's date, if there is one, and the date Sumika found them) | 3 |
+| Recommended in Home | No servers of our own, everything on the phone: (a) genres and tags of the series read, weighted by reading time, compared with the "Popular" and "Latest" lists of the installed sources; (b) if a tracker is connected, its public recommendations (for example AniList). No data leaves the phone beyond the normal requests to the sources | 3 (a), 4 (b) |
+| Translations | The app starts out in English only; other languages in a dedicated step (the translated strings already written are in the git history) | after phase 2 |
+| Colors from covers | Not on the whole app: the global accent stays the chosen color (Crimson by default). The cover color applies only on the series page and on the "Continue reading" card in Home; vivid color (not dominant), corrected for black, gradient, saved per series. "Adaptive" becomes the "Colors from covers" switch, on by default | with the series page |
+| "Popular" in Home | The user picks their favorite extension (changeable at any time); Home shows scrollable rows with the "Popular" and "Latest" works of that source, like the "Trending" rows in Hybris. Uses the functions every extension already offers (`getPopularManga`, `getLatestUpdates` if `supportsLatest`). "Popular" is the order decided by the site, not a count of ours. Without extensions, Home invites the user to add one | 2 |

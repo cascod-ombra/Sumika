@@ -262,7 +262,3 @@ fun HomeHeader(switch: @Composable () -> Unit) {
         switch()
     }
 }
-
-/** The year the Wrapped shows: the current one, or last year during January. */
-fun wrappedYear(now: java.time.LocalDate = java.time.LocalDate.now()): Int =
-    if (now.monthValue == 1) now.year - 1 else now.year

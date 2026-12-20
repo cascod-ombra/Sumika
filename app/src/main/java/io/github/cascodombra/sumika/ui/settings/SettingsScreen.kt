@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
@@ -122,16 +123,18 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
             item { ScreenHeader(stringResource(R.string.tab_settings)) }
             item { AppCard() }
             item(key = "update") { UpdateRow() }
-            item(key = "wrapped") { io.github.cascodombra.sumika.ui.wrapped.WrappedRows() }
             SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
                 item(key = "g-$group") {
                     GroupTitle(stringResource(group), modifier = Modifier.padding(horizontal = 16.dp))
                 }
                 pages.forEach { p ->
                     item(key = p.name) {
-                        NavigationRow(p.icon, stringResource(p.title), stringResource(p.subtitle)) { onPage(p) }
+                        val sub = if (p == SettingsPage.EXTENSIONS) extensionUpdatesLabel() else null
+                        NavigationRow(p.icon, stringResource(p.title), sub ?: stringResource(p.subtitle)) { onPage(p) }
                     }
                 }
+                // Analytics right under Downloads.
+                if (SettingsPage.DOWNLOADS in pages) item(key = "analytics") { io.github.cascodombra.sumika.ui.stats.AnalyticsRows() }
             }
             item(key = "kofi") { KofiRow() }
         }
@@ -467,7 +470,22 @@ private fun LanguagePage() {
 @Composable
 private fun AboutPage() {
     GroupTitle("Sumika ${BuildConfig.VERSION_NAME}", stringResource(R.string.about_tagline))
-    GroupTitle(stringResource(R.string.about_license), stringResource(R.string.about_license_body))
-    Spacer(Modifier.height(12.dp))
+    // Updates right under the version they compare with.
     CheckUpdatesButton()
+    Spacer(Modifier.height(12.dp))
+    GroupTitle(stringResource(R.string.about_license), stringResource(R.string.about_license_body))
+}
+
+/** "2 extension updates available" when the current mode has some, else null. */
+@Composable
+private fun extensionUpdatesLabel(): String? {
+    val context = LocalContext.current
+    val app = context.applicationContext as io.github.cascodombra.sumika.SumikaApplication
+    val mode by remember { io.github.cascodombra.sumika.mode.ModeStore.flow(context) }.collectAsStateWithLifecycle(null)
+    val anime = mode == io.github.cascodombra.sumika.ContentMode.ANIME
+    val manager = remember(anime) { if (anime) app.animeEngine().extensions else app.extensions }
+    val updates by manager.updates.collectAsStateWithLifecycle(emptyList<io.github.cascodombra.sumika.extension.repo.Available>())
+    val n = updates.count()
+    return if (n == 0) null
+    else androidx.compose.ui.res.pluralStringResource(R.plurals.ext_updates_available, n, n)
 }

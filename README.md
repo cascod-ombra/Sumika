@@ -1,31 +1,32 @@
 # Sumika
 
-Lettore di manga open source per Android. Nessun account, nessun server, nessuna pubblicità.
+Open-source manga and anime reader for Android. No account, no servers, no ads.
 
-> Stato: **alpha in sviluppo** (fase 0 del piano): estensioni e catalogo funzionano, il lettore non ancora.
+> Status: **alpha, in development**.
 
-- Compatibile con le estensioni Tachiyomi/Mihon (lib 1.6), caricate come estensioni private.
-- Nessuna sorgente inclusa: aggiungi tu i repository di estensioni di cui ti fidi.
-- Tutto resta sul telefono; la sincronizzazione userà solo spazi tuoi (una cartella, il tuo cloud).
-- Distribuito solo da GitHub Releases.
+- Works with Tachiyomi/Mihon-compatible extensions (lib 1.6) for manga and Aniyomi-compatible extensions (lib 14–16) for anime, loaded as private extensions.
+- No sources included: you add the extension repositories you trust.
+- Everything stays on the device; sync only uses places you own (a folder, your own cloud).
+- Distributed only through GitHub Releases.
 
-## Documenti
+## Documents
 
-- [Estensioni e repository](docs/EXTENSIONS.md)
-- [Piano di sviluppo](docs/ROADMAP.md)
-- [Linguaggio grafico](docs/DESIGN.md)
-- [Funzioni di riferimento (da Mihon)](docs/MIHON-FEATURES.md)
+- [Extensions and repositories](docs/EXTENSIONS.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Work plan](docs/WORKPLAN.md)
+- [Design language](docs/DESIGN.md)
+- [Reference features](docs/MIHON-FEATURES.md)
 
-## Compilare
+## Building
 
-Serve il JDK 17 e l'Android SDK.
+You need JDK 17 and the Android SDK.
 
 ```
 ./gradlew assembleDebug
 ./gradlew testDebugUnitTest
 ```
 
-## Licenza
+## License
 
-Apache License 2.0, vedi [LICENSE](LICENSE). Sumika non ospita né fornisce contenuti: le sorgenti
-arrivano dalle estensioni scelte da chi la usa.
+Apache License 2.0, see [LICENSE](LICENSE). Sumika does not host or provide any content: sources
+come from the extensions chosen by the people who use it.

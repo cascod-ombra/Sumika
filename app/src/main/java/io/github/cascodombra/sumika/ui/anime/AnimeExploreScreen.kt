@@ -100,6 +100,7 @@ fun AnimeExploreScreen(
     val extensions by manager.extensions.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
     var openQuery by rememberSaveable { mutableStateOf("") }
+    var openTag by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var globalQuery by rememberSaveable { mutableStateOf("") }
     val device = LocalConfiguration.current.locales[0].language
@@ -129,7 +130,8 @@ fun AnimeExploreScreen(
     LaunchedEffect(pending) {
         when (pending) {
             is ExploreRequest.Search -> { query = pending.query; globalQuery = pending.query; openId = null }
-            is ExploreRequest.Browse -> { openQuery = ""; openId = pending.sourceId }
+            is ExploreRequest.Browse -> { openQuery = ""; openTag = null; openId = pending.sourceId }
+            is ExploreRequest.Tag -> { openQuery = ""; openTag = pending.tag; openId = pending.sourceId }
             null -> return@LaunchedEffect
         }
         onPendingConsumed()
@@ -137,8 +139,8 @@ fun AnimeExploreScreen(
 
     val open = openId?.let { id -> sources.firstOrNull { it.id == id } }
     if (open != null) {
-        BackHandler { openId = null }
-        AnimeSourceBrowser(open, openQuery, onBack = { openId = null }, onOpen = { onOpenAnime(open, it) })
+        BackHandler { openId = null; openTag = null }
+        AnimeSourceBrowser(open, openQuery, openTag, onBack = { openId = null; openTag = null }, onOpen = { onOpenAnime(open, it) })
         return
     }
     if (globalQuery.isNotBlank()) BackHandler { globalQuery = ""; query = "" }
@@ -191,7 +193,7 @@ fun AnimeExploreScreen(
             }
         } else {
             items(sources, key = { it.id }) { source ->
-                NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) }, title = source.name, subtitle = io.github.cascodombra.sumika.ui.common.englishName(source.lang())) { openQuery = ""; openId = source.id }
+                NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).animeEngine().extensions.iconOf(source.id)) }, title = source.name, subtitle = io.github.cascodombra.sumika.ui.common.englishName(source.lang())) { openQuery = ""; openId = source.id }
             }
         }
     }
@@ -211,16 +213,31 @@ private enum class Listing(val label: Int) {
  * such as tags and sort), as a grid that loads the next pages while scrolling.
  */
 @Composable
-private fun AnimeSourceBrowser(source: AnimeSource, initialQuery: String, onBack: () -> Unit, onOpen: (SAnime) -> Unit) {
+private fun AnimeSourceBrowser(source: AnimeSource, initialQuery: String, initialTag: String?, onBack: () -> Unit, onOpen: (SAnime) -> Unit) {
     val catalogue = source as? AnimeCatalogueSource
     var listing by rememberSaveable(source.id) { mutableStateOf(if (initialQuery.isNotBlank()) Listing.SEARCH else Listing.POPULAR) }
     var query by rememberSaveable(source.id) { mutableStateOf(initialQuery) }
     var searchKey by rememberSaveable(source.id) { mutableIntStateOf(0) }
-    var filters by remember(source.id) { mutableStateOf(catalogue?.safeFilters() ?: AnimeFilterList()) }
+    var filters by remember(source.id) { mutableStateOf((catalogue?.safeFilters() ?: AnimeFilterList()).also { io.github.cascodombra.sumika.ui.common.rememberAnimeDefaults(source.id, it) }) }
     var appliedFilters by remember(source.id) { mutableStateOf(0) }
     var version by remember { mutableIntStateOf(0) }
     var showFilters by remember { mutableStateOf(false) }
     val search = SearchRequest(query.trim(), filters)
+    // Opened from a tag: the source's genre filter if it has one, else the tag as text.
+    LaunchedEffect(source.id, initialTag) {
+        val tag = initialTag?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val fresh = catalogue?.safeFilters() ?: AnimeFilterList()
+        io.github.cascodombra.sumika.ui.common.resetAnimeFilters(source.id, fresh)
+        if (catalogue != null && io.github.cascodombra.sumika.ui.common.selectAnimeTag(fresh, tag)) {
+            filters = fresh
+            query = ""
+            appliedFilters = maxOf(1, io.github.cascodombra.sumika.ui.common.changedAnimeFilters(source.id, fresh))
+        } else {
+            query = tag
+        }
+        listing = Listing.SEARCH
+        searchKey++
+    }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
@@ -270,13 +287,13 @@ private fun AnimeSourceBrowser(source: AnimeSource, initialQuery: String, onBack
             version = version,
             onChanged = { version++ },
             onApply = {
-                appliedFilters = activeAnimeFilterCount(filters, catalogue.safeFilters())
+                appliedFilters = io.github.cascodombra.sumika.ui.common.changedAnimeFilters(source.id, filters)
                 listing = Listing.SEARCH
                 searchKey++
                 showFilters = false
             },
             onReset = {
-                filters = catalogue.safeFilters()
+                filters = catalogue.safeFilters().also { io.github.cascodombra.sumika.ui.common.resetAnimeFilters(source.id, it) }
                 appliedFilters = 0
                 version++
             },
@@ -441,7 +458,7 @@ private fun GlobalSearchRow(source: AnimeSource, query: String, onOpenSource: ()
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         NavigationRow(
-            leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) },
+            leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).animeEngine().extensions.iconOf(source.id)) },
             title = source.name,
             subtitle = when {
                 result == null -> stringResource(R.string.global_searching)

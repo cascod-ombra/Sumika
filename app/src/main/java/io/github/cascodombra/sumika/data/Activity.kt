@@ -10,7 +10,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 
 /**
- * Time spent reading or watching, per item, day and hour. It is what the yearly Wrapped is built
+ * Time spent reading or watching, per item, day and hour. It is what Analytics is built
  * from: the series tables only keep running totals. One row per item and hour, so a long session
  * does not add thousands of rows.
  */
@@ -40,7 +40,7 @@ data class ActivityEntity(
     }
 }
 
-/** A row joined with its series, for the Wrapped. */
+/** A row joined with its series, for Analytics. */
 data class ActivityRow(
     val kind: Int,
     @ColumnInfo(name = "item_id") val itemId: Long,

@@ -171,7 +171,8 @@ class Library(private val context: Context, private val extensions: ExtensionMan
 
     suspend fun setReaderMode(mangaId: Long, mode: ReaderMode?) = mangaDao.setReaderMode(mangaId, mode?.name)
     suspend fun setCoverColor(mangaId: Long, color: Int?) = mangaDao.setCoverColor(mangaId, color)
-    suspend fun setRead(ids: List<Long>, read: Boolean) = chapterDao.setRead(ids, read)
+    // In chunks: Android 8-11 allow at most 999 values in one query, and long series have more chapters.
+    suspend fun setRead(ids: List<Long>, read: Boolean) = ids.chunked(500).forEach { chapterDao.setRead(it, read) }
 
     suspend fun saveProgress(chapterId: Long, page: Int, count: Int) {
         if (AppPrefs.incognito(context)) return
@@ -179,10 +180,9 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         chapterDao.saveProgress(chapterId, page, count, read = count > 0 && page >= count - 1, now = System.currentTimeMillis())
     }
 
-    /** The Wrapped for [year], or null with too little reading. */
-    suspend fun wrapped(year: Int): WrappedStats? = withContext(Dispatchers.IO) {
-        val r = yearRange(year)
-        computeWrapped(activityDao.manga(r.first, r.last), year, ActivityEntity.KIND_MANGA)
+    /** All-time statistics; null when nothing was read yet. */
+    suspend fun stats(): io.github.cascodombra.sumika.data.Stats? = withContext(Dispatchers.IO) {
+        io.github.cascodombra.sumika.data.computeStats(activityDao.manga(Int.MIN_VALUE, Int.MAX_VALUE), ActivityEntity.KIND_MANGA)
     }
 
     suspend fun addReadTime(chapterId: Long, mangaId: Long, ms: Long) {

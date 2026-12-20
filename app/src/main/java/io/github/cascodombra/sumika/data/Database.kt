@@ -212,10 +212,11 @@ interface ChapterDao {
     @Transaction
     suspend fun sync(mangaId: Long, fresh: List<ChapterEntity>) {
         val old = list(mangaId)
-        // First fetch of a series: its chapters are not news, only later additions are.
-        val first = old.isEmpty()
         val byUrl = old.associateBy { it.url }
         val freshUrls = fresh.mapTo(HashSet()) { it.url }
+        // Only real releases are news: see isNewRelease.
+        val known = fresh.count { it.url in byUrl }
+        val maxKnown = old.maxOfOrNull { it.number } ?: -1f
         val gone = old.filter { it.url !in freshUrls }
         val goneByNumber = gone.filter { it.number >= 0 }.associateBy { it.number }
         val updates = ArrayList<ChapterEntity>()
@@ -230,13 +231,14 @@ interface ChapterDao {
             } else {
                 val moved = goneByNumber[c.number]?.takeIf { c.number >= 0 }
                 inserts += if (moved != null) {
-                    c.copy(read = moved.read, bookmark = moved.bookmark, lastPage = moved.lastPage, pageCount = moved.pageCount, lastReadAt = moved.lastReadAt, readMillis = moved.readMillis)
+                    c.copy(dateFetch = moved.dateFetch, read = moved.read, bookmark = moved.bookmark, lastPage = moved.lastPage, pageCount = moved.pageCount, lastReadAt = moved.lastReadAt, readMillis = moved.readMillis)
                 } else {
-                    if (first) c.copy(dateFetch = 0) else c
+                    if (isNewRelease(known, c.number, maxKnown)) c else c.copy(dateFetch = 0)
                 }
             }
         }
-        if (gone.isNotEmpty()) delete(gone.map { it.id })
+        // In chunks: Android 8-11 allow at most 999 values in one query.
+        gone.map { it.id }.chunked(500).forEach { delete(it) }
         if (updates.isNotEmpty()) update(updates)
         if (inserts.isNotEmpty()) insert(inserts)
     }
@@ -357,9 +359,9 @@ internal val MIGRATION_2_3_SQL = listOf<String>(
 )
 
 /**
- * Version 3 -> 4: the activity log for the Wrapped. It is seeded from what the series tables
- * already know (each chapter and episode, on the day it was last read), so the first Wrapped is
- * not empty; from now on time is logged by day and hour.
+ * Version 3 -> 4: the activity log for Analytics. It is seeded from what the series tables
+ * already know (each chapter and episode, on the day it was last read), so Analytics is not
+ * empty at first; from now on time is logged by day and hour.
  */
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -377,12 +379,24 @@ internal val MIGRATION_3_4_SQL = listOf(
     "INSERT OR IGNORE INTO activity SELECT 1, id, anime_id, ${LOCAL_DAY.format("last_watched_at")}, ${LOCAL_HOUR.format("last_watched_at")}, watch_millis, last_watched_at FROM episode WHERE watch_millis > 0 AND last_watched_at > 0",
 )
 
+/**
+ * Version 4 -> 5: older builds counted whole lists as new (a source that changed every link, a
+ * series that came from another device). Those cannot be told apart from real releases, so the
+ * new marks are cleared once; from here isNewRelease decides.
+ */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("UPDATE chapter SET date_fetch = 0")
+        db.execSQL("UPDATE episode SET date_fetch = 0")
+    }
+}
+
 @Database(
     entities = [
         MangaEntity::class, ChapterEntity::class, CategoryEntity::class, MangaCategory::class,
         AnimeEntity::class, EpisodeEntity::class, ActivityEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class SumikaDatabase : RoomDatabase() {
@@ -396,7 +410,7 @@ abstract class SumikaDatabase : RoomDatabase() {
     companion object {
         fun build(context: Context): SumikaDatabase =
             Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

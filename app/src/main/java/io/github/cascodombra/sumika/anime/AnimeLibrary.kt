@@ -153,7 +153,8 @@ class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val
 
     suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
-    suspend fun setSeen(ids: List<Long>, seen: Boolean) = episodeDao.setSeen(ids, seen)
+    // In chunks: Android 8-11 allow at most 999 values in one query.
+    suspend fun setSeen(ids: List<Long>, seen: Boolean) = ids.chunked(500).forEach { episodeDao.setSeen(it, seen) }
 
     /** Saves where playback is. Past the "watched" share of the length (85% by default) it counts as watched. */
     suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long) {
@@ -162,10 +163,9 @@ class AnimeLibrary(private val context: Context, db: SumikaDatabase, private val
         episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
     }
 
-    /** The Wrapped for [year], or null with too little watching. */
-    suspend fun wrapped(year: Int): io.github.cascodombra.sumika.data.WrappedStats? = withContext(Dispatchers.IO) {
-        val r = io.github.cascodombra.sumika.data.yearRange(year)
-        io.github.cascodombra.sumika.data.computeWrapped(activityDao.anime(r.first, r.last), year, io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME)
+    /** All-time statistics; null when nothing was watched yet. */
+    suspend fun stats(): io.github.cascodombra.sumika.data.Stats? = withContext(Dispatchers.IO) {
+        io.github.cascodombra.sumika.data.computeStats(activityDao.anime(Int.MIN_VALUE, Int.MAX_VALUE), io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME)
     }
 
     suspend fun addWatchTime(episodeId: Long, animeId: Long, ms: Long) {

@@ -113,7 +113,7 @@ fun GlassDialog(
 }
 
 /** Dark glass for the reader and player sheets, which stay dark in both themes. */
-val GlassPopupDark: Color = Color(0xE01A1A1D)
+val GlassPopupDark: Color = Color(0xF51A1A1D)
 
 /** Menus are popups and cannot blur what is under them: a denser pane keeps them readable. */
 val GlassMenu: Color

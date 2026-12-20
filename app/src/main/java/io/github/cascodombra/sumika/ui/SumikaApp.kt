@@ -225,13 +225,20 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         }
         if (mode == ContentMode.ANIME && AnimeNav.openAnime != null) {
             CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
-                Box(Modifier.fillMaxSize().hazeSource(hazeState)) { AnimeDetailOverlay() }
+                Box(Modifier.fillMaxSize().hazeSource(hazeState)) { AnimeDetailOverlay(
+                    onGlobalSearch = { AnimeNav.openAnime = null; AnimeNav.pendingSearch = it; tab = Tab.EXPLORE },
+                    onTag = { source, tag -> AnimeNav.openAnime = null; AnimeNav.pendingTag = source to tag; tab = Tab.EXPLORE },
+                ) }
             }
         }
         openManga?.let { id ->
             CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-                    MangaScreen(mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it }, onOpenManga = { openManga = it })
+                    MangaScreen(
+                        mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it }, onOpenManga = { openManga = it },
+                        onGlobalSearch = { openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
+                        onTag = { source, tag -> openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Tag(source, tag) },
+                    )
                 }
             }
         }

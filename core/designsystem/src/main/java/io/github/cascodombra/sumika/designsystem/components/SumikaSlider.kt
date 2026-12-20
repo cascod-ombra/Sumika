@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.designsystem.components
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -40,12 +41,12 @@ fun SumikaSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     onValueChangeFinished: () -> Unit = {},
     /** Track colour; overlays on dark pages pass a light one. */
-    track: Color = SumikaColors.textPrimary.copy(alpha = 0.18f),
+    track: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var held by remember { mutableStateOf(false) }
     val thumb by animateDpAsState(if (held) 16.dp else 12.dp, label = "thumb")
-    val accent = SumikaColors.accent
+    val accent = MaterialTheme.colorScheme.primary
     val change by rememberUpdatedState(onValueChange)
     val finished by rememberUpdatedState(onValueChangeFinished)
     val range by rememberUpdatedState(valueRange)

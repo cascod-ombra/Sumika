@@ -58,4 +58,4 @@ Rules while working alone:
 | E1 | Volumes view for chapters | Grouped list on a series with volume numbers |
 | E2 | Same series from more sources (merge, pick per chapter) | Merge MangaDex + Mangaworld copies |
 | E3 | Sync through a folder the user picks (no server) | Two installs share progress via the folder |
-| E4 | Translations: Italian, then French and others | App in it-IT shows Italian everywhere |
+| E4 | Translations into other languages | App in another language shows that language everywhere |

@@ -196,7 +196,17 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
 
         // Installate
         if (installed.isNotEmpty()) {
-            item { SectionHeader(stringResource(R.string.ext_installed, installed.size)) }
+            item {
+                SectionHeader(stringResource(R.string.ext_installed, installed.size)) {
+                    // Updates are never installed by themselves: they wait here for a tap.
+                    val pending by manager.updates.collectAsStateWithLifecycle(emptyList())
+                    if (pending.size > 1) {
+                        TextButton(onClick = { pending.forEach { u -> run(u.pkg) { manager.installAvailable(u) } } }) {
+                            Text(stringResource(R.string.ext_update_all, pending.size), color = SumikaColors.accent, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
             items(installed, key = { "i-" + it.info.pkg }) { ext ->
                 val update = available.firstOrNull { it.pkg == ext.info.pkg && it.versionCode > ext.info.versionCode }
                 InstalledRow(

@@ -216,9 +216,11 @@ interface EpisodeDao {
     @Transaction
     suspend fun sync(animeId: Long, fresh: List<EpisodeEntity>) {
         val old = list(animeId)
-        val first = old.isEmpty()
         val byUrl = old.associateBy { it.url }
         val freshUrls = fresh.mapTo(HashSet()) { it.url }
+        // Only real releases are news: see isNewRelease.
+        val known = fresh.count { it.url in byUrl }
+        val maxKnown = old.maxOfOrNull { it.number } ?: -1f
         val gone = old.filter { it.url !in freshUrls }
         val goneByNumber = gone.filter { it.number >= 0 }.associateBy { it.number }
         val updates = ArrayList<EpisodeEntity>()
@@ -234,15 +236,16 @@ interface EpisodeDao {
                 val moved = goneByNumber[e.number]?.takeIf { e.number >= 0 }
                 inserts += if (moved != null) {
                     e.copy(
-                        seen = moved.seen, bookmark = moved.bookmark, positionMs = moved.positionMs,
+                        dateFetch = moved.dateFetch, seen = moved.seen, bookmark = moved.bookmark, positionMs = moved.positionMs,
                         durationMs = moved.durationMs, lastWatchedAt = moved.lastWatchedAt, watchMillis = moved.watchMillis,
                     )
                 } else {
-                    if (first) e.copy(dateFetch = 0) else e
+                    if (isNewRelease(known, e.number, maxKnown)) e else e.copy(dateFetch = 0)
                 }
             }
         }
-        if (gone.isNotEmpty()) delete(gone.map { it.id })
+        // In chunks: Android 8-11 allow at most 999 values in one query.
+        gone.map { it.id }.chunked(500).forEach { delete(it) }
         if (updates.isNotEmpty()) update(updates)
         if (inserts.isNotEmpty()) insert(inserts)
     }
