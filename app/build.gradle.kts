@@ -57,6 +57,8 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.telephoto.coil3)
+    implementation(libs.androidx.work)
+    implementation(libs.androidx.datastore)
     implementation(libs.androidx.palette)
     implementation(libs.androidx.core)
     implementation(libs.androidx.core.splashscreen)

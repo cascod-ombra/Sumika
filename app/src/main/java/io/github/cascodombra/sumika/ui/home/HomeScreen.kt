@@ -1,0 +1,238 @@
+package io.github.cascodombra.sumika.ui.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.SManga
+import io.github.cascodombra.sumika.AppPrefs
+import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.data.HistoryRow
+import io.github.cascodombra.sumika.data.Recommendation
+import io.github.cascodombra.sumika.data.normalizeTitle
+import io.github.cascodombra.sumika.data.recommendations
+import io.github.cascodombra.sumika.designsystem.components.EmptyState
+import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
+import io.github.cascodombra.sumika.designsystem.components.SumikaLogo
+import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import io.github.cascodombra.sumika.designsystem.theme.ThemeState
+import io.github.cascodombra.sumika.image.coverRequest
+import io.github.cascodombra.sumika.ui.common.ContinueCard
+import io.github.cascodombra.sumika.ui.common.CoverCard
+import io.github.cascodombra.sumika.ui.common.CoverRow
+import io.github.cascodombra.sumika.ui.common.SectionHeader
+import io.github.cascodombra.sumika.ui.format.TimeFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Home rows that come from the network, kept for the process so switching tabs does not refetch. */
+private object HomeCache {
+    var popularSource = 0L
+    var popular: List<SManga> = emptyList()
+    var popularAt = 0L
+    var recSeeds: List<Int> = emptyList()
+    var recs: List<Recommendation> = emptyList()
+    const val TTL = 30 * 60 * 1000L
+}
+
+/**
+ * Manga Home: logo and the Manga | Anime switch on top, then "Continue", recently read (with read time
+ * and last read), new chapters, Popular on the favourite source, and AniList recommendations.
+ */
+@Composable
+fun MangaHome(
+    header: @Composable () -> Unit,
+    onOpenManga: (Long) -> Unit,
+    onRead: (Long) -> Unit,
+    onSeeHistory: () -> Unit,
+    onSeeUpdates: () -> Unit,
+    onOpenCatalogManga: (Source, SManga) -> Unit,
+    onBrowseSource: (Long) -> Unit,
+    onSearch: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as SumikaApplication
+    val library = app.library
+    val res = context.resources
+    val history by remember { library.history(30) }.collectAsStateWithLifecycle(null)
+    val updates by remember { library.updates(20) }.collectAsStateWithLifecycle(emptyList())
+    val rows by remember { library.library() }.collectAsStateWithLifecycle(emptyList())
+    val favoriteId = remember { AppPrefs.favoriteSource(context) }
+    val favorite = favoriteId.takeIf { it != 0L }?.let { library.source(it) }
+
+    val popular by produceState(HomeCache.popular.takeIf { HomeCache.popularSource == favoriteId }.orEmpty(), favorite) {
+        val src = favorite as? CatalogueSource ?: return@produceState
+        if (HomeCache.popularSource == favoriteId && System.currentTimeMillis() - HomeCache.popularAt < HomeCache.TTL) return@produceState
+        runCatching { withContext(Dispatchers.IO) { src.getPopularManga(1).mangas } }.onSuccess {
+            HomeCache.popularSource = favoriteId
+            HomeCache.popular = it
+            HomeCache.popularAt = System.currentTimeMillis()
+            value = it
+        }
+    }
+
+    val seeds = remember(history) { history.orEmpty().mapNotNull { it.manga.anilistId }.distinct().take(6) }
+    val recs by produceState(HomeCache.recs.takeIf { HomeCache.recSeeds == seeds }.orEmpty(), seeds, rows) {
+        if (seeds.isEmpty() || (HomeCache.recSeeds == seeds && HomeCache.recs.isNotEmpty())) return@produceState
+        val exclude = (rows.map { it.manga.title } + history.orEmpty().map { it.manga.title }).map(::normalizeTitle).toSet()
+        runCatching { app.scores.recommendations(seeds, exclude, app.http) }.onSuccess {
+            HomeCache.recSeeds = seeds
+            HomeCache.recs = it
+            value = it
+        }
+    }
+
+    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
+        item { header() }
+        val list = history.orEmpty()
+        val cont = list.firstOrNull()
+        if (cont != null) {
+            item(key = "continue") {
+                val source = library.source(cont.manga.source)
+                val color = cont.manga.coverColor?.takeIf { ThemeState.coverColors }?.let { Color(it) } ?: SumikaColors.accent
+                Column {
+                    SectionHeader(stringResource(R.string.home_continue))
+                    ContinueCard(
+                        cover = coverRequest(context, source, cont.manga.thumbnailUrl),
+                        color = color,
+                        title = cont.manga.title,
+                        line1 = continueLine(cont),
+                        line2 = res.getString(R.string.history_time, TimeFormat.duration(res, cont.manga.readMillis), TimeFormat.ago(res, cont.manga.lastReadAt)),
+                    ) { cont.chapterId?.let(onRead) ?: onOpenManga(cont.manga.id) }
+                }
+            }
+        }
+        if (list.size > 1) {
+            item(key = "history") {
+                Column {
+                    SectionHeader(stringResource(R.string.home_recent), stringResource(R.string.home_see_all), onSeeHistory)
+                    CoverRow(list.drop(1), key = { it.manga.id }) { h ->
+                        CoverCard(
+                            title = h.manga.title,
+                            cover = coverRequest(context, library.source(h.manga.source), h.manga.thumbnailUrl),
+                            subtitle = TimeFormat.duration(res, h.manga.readMillis) + " · " + TimeFormat.ago(res, h.manga.lastReadAt),
+                        ) { onOpenManga(h.manga.id) }
+                    }
+                }
+            }
+        }
+        if (updates.isNotEmpty()) {
+            item(key = "updates") {
+                Column {
+                    SectionHeader(stringResource(R.string.home_new_chapters), stringResource(R.string.home_see_all), onSeeUpdates)
+                    CoverRow(updates, key = { it.chapter.id }) { u ->
+                        CoverCard(
+                            title = u.mangaTitle,
+                            cover = coverRequest(context, library.source(u.mangaSource), u.mangaCover),
+                            subtitle = u.chapter.name,
+                            badge = if (u.chapter.dateUpload > 0) TimeFormat.ago(res, u.chapter.dateUpload) else null,
+                            badgeAccent = true,
+                        ) { onRead(u.chapter.id) }
+                    }
+                }
+            }
+        }
+        if (favorite != null) {
+            item(key = "popular") {
+                Column {
+                    SectionHeader(stringResource(R.string.home_popular_on, favorite.name), stringResource(R.string.home_see_all)) { onBrowseSource(favorite.id) }
+                    if (popular.isEmpty()) {
+                        Text(stringResource(R.string.home_loading), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                    } else {
+                        CoverRow(popular.take(20), key = { it.url }) { m ->
+                            CoverCard(title = m.title, cover = coverRequest(context, favorite, m.thumbnail_url)) { onOpenCatalogManga(favorite, m) }
+                        }
+                    }
+                }
+            }
+        } else {
+            item(key = "popular-hint") {
+                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
+            }
+        }
+        if (recs.isNotEmpty()) {
+            item(key = "recs") {
+                Column {
+                    SectionHeader(stringResource(R.string.home_recommended))
+                    CoverRow(recs, key = { it.anilistId }) { r ->
+                        CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) { onSearch(r.title) }
+                    }
+                }
+            }
+        }
+        if (history?.isEmpty() == true && updates.isEmpty() && rows.isEmpty()) {
+            item {
+                EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = Icons.Outlined.AutoStories)
+            }
+        }
+    }
+}
+
+@Composable
+private fun continueLine(h: HistoryRow): String {
+    val res = LocalContext.current.resources
+    val name = h.chapterName ?: return stringResource(R.string.home_continue_open)
+    return if (h.chapterRead == false && (h.chapterPages ?: 0) > 0) {
+        "$name · " + res.getString(R.string.manga_page_of, (h.chapterPage ?: 0) + 1, h.chapterPages)
+    } else {
+        name
+    }
+}
+
+@Composable
+fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 18.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(SumikaColors.cardSurface)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(16.dp),
+    ) {
+        Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(body, color = SumikaColors.textSecondary, fontSize = 13.sp)
+    }
+}
+
+/** Logo on the left, Manga | Anime switch beside it, as in the Hybris Home header. */
+@Composable
+fun HomeHeader(switch: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SumikaLogo(56.dp)
+        Spacer(Modifier.width(14.dp))
+        switch()
+    }
+}

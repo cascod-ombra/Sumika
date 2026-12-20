@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Embedded
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -119,6 +122,33 @@ interface MangaDao {
 
     @Query("SELECT * FROM manga WHERE favorite = 1 ORDER BY title COLLATE NOCASE")
     fun favorites(): Flow<List<MangaEntity>>
+
+    @Query("SELECT * FROM manga WHERE favorite = 1")
+    suspend fun favoritesOnce(): List<MangaEntity>
+
+    /** Library rows with chapter counts, for the grid, its filters and sorting. */
+    @Query(
+        """SELECT manga.*,
+            (SELECT COUNT(*) FROM chapter c WHERE c.manga_id = manga.id) AS total,
+            (SELECT COUNT(*) FROM chapter c WHERE c.manga_id = manga.id AND c.read = 0) AS unread,
+            (SELECT COUNT(*) FROM chapter c WHERE c.manga_id = manga.id AND c.read = 0 AND c.date_fetch > manga.date_added) AS fresh,
+            (SELECT MAX(c.date_upload) FROM chapter c WHERE c.manga_id = manga.id) AS latest_upload
+        FROM manga WHERE favorite = 1""",
+    )
+    fun library(): Flow<List<LibraryRow>>
+
+    /** Series read at least once, newest first, with the chapter read last. */
+    @Query(
+        """SELECT manga.*, c.id AS chapter_id, c.name AS chapter_name, c.last_page AS chapter_page,
+            c.page_count AS chapter_pages, c.read AS chapter_read
+        FROM manga LEFT JOIN chapter c ON c.id = (
+            SELECT id FROM chapter WHERE manga_id = manga.id AND last_read_at > 0 ORDER BY last_read_at DESC LIMIT 1)
+        WHERE manga.last_read_at > 0 ORDER BY manga.last_read_at DESC LIMIT :limit""",
+    )
+    fun history(limit: Int): Flow<List<HistoryRow>>
+
+    @Query("UPDATE manga SET last_read_at = 0, read_millis = 0 WHERE id = :id")
+    suspend fun clearHistory(id: Long)
 }
 
 @Dao
@@ -150,6 +180,27 @@ interface ChapterDao {
     @Query("UPDATE chapter SET read_millis = read_millis + :ms, last_read_at = :now WHERE id = :id")
     suspend fun addReadTime(id: Long, ms: Long, now: Long)
 
+    /** New chapters of library series: found by a refresh after the series was added. */
+    @Query(
+        """SELECT c.*, m.title AS manga_title, m.thumbnail_url AS manga_cover, m.source AS manga_source
+        FROM chapter c JOIN manga m ON m.id = c.manga_id
+        WHERE m.favorite = 1 AND c.date_fetch > 0 AND c.date_fetch > m.date_added
+        ORDER BY c.date_fetch DESC, c.date_upload DESC LIMIT :limit""",
+    )
+    fun updates(limit: Int): Flow<List<UpdateRow>>
+
+    /** Chapters found since [since] in library series (for the update summary and notification). */
+    @Query(
+        """SELECT c.*, m.title AS manga_title, m.thumbnail_url AS manga_cover, m.source AS manga_source
+        FROM chapter c JOIN manga m ON m.id = c.manga_id
+        WHERE m.favorite = 1 AND c.date_fetch >= :since AND c.date_fetch > m.date_added
+        ORDER BY c.date_upload DESC""",
+    )
+    suspend fun foundSince(since: Long): List<UpdateRow>
+
+    @Query("UPDATE chapter SET last_read_at = 0, read_millis = 0 WHERE manga_id = :mangaId")
+    suspend fun clearHistory(mangaId: Long)
+
     /**
      * Sostituisce l'elenco dei capitoli conservando lo stato di lettura. Un capitolo sparito dalla
      * sorgente ma con lo stesso numero di uno nuovo (ricaricato dal gruppo) passa lo stato al nuovo.
@@ -157,6 +208,8 @@ interface ChapterDao {
     @Transaction
     suspend fun sync(mangaId: Long, fresh: List<ChapterEntity>) {
         val old = list(mangaId)
+        // First fetch of a series: its chapters are not news, only later additions are.
+        val first = old.isEmpty()
         val byUrl = old.associateBy { it.url }
         val freshUrls = fresh.mapTo(HashSet()) { it.url }
         val gone = old.filter { it.url !in freshUrls }
@@ -175,7 +228,7 @@ interface ChapterDao {
                 inserts += if (moved != null) {
                     c.copy(read = moved.read, bookmark = moved.bookmark, lastPage = moved.lastPage, pageCount = moved.pageCount, lastReadAt = moved.lastReadAt, readMillis = moved.readMillis)
                 } else {
-                    c
+                    if (first) c.copy(dateFetch = 0) else c
                 }
             }
         }
@@ -185,13 +238,112 @@ interface ChapterDao {
     }
 }
 
-@Database(entities = [MangaEntity::class, ChapterEntity::class], version = 1, exportSchema = true)
+data class LibraryRow(
+    @Embedded val manga: MangaEntity,
+    val total: Int,
+    val unread: Int,
+    val fresh: Int,
+    @ColumnInfo(name = "latest_upload") val latestUpload: Long?,
+)
+
+data class HistoryRow(
+    @Embedded val manga: MangaEntity,
+    @ColumnInfo(name = "chapter_id") val chapterId: Long?,
+    @ColumnInfo(name = "chapter_name") val chapterName: String?,
+    @ColumnInfo(name = "chapter_page") val chapterPage: Int?,
+    @ColumnInfo(name = "chapter_pages") val chapterPages: Int?,
+    @ColumnInfo(name = "chapter_read") val chapterRead: Boolean?,
+)
+
+data class UpdateRow(
+    @Embedded val chapter: ChapterEntity,
+    @ColumnInfo(name = "manga_title") val mangaTitle: String,
+    @ColumnInfo(name = "manga_cover") val mangaCover: String?,
+    @ColumnInfo(name = "manga_source") val mangaSource: Long,
+)
+
+@Entity(tableName = "category")
+data class CategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(name = "sort") val order: Int = 0,
+)
+
+@Entity(
+    tableName = "manga_category",
+    primaryKeys = ["manga_id", "category_id"],
+    foreignKeys = [
+        ForeignKey(MangaEntity::class, ["id"], ["manga_id"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(CategoryEntity::class, ["id"], ["category_id"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("category_id")],
+)
+data class MangaCategory(
+    @ColumnInfo(name = "manga_id") val mangaId: Long,
+    @ColumnInfo(name = "category_id") val categoryId: Long,
+)
+
+@Dao
+interface CategoryDao {
+    @Query("SELECT * FROM category ORDER BY sort, name COLLATE NOCASE")
+    fun all(): Flow<List<CategoryEntity>>
+
+    @Insert
+    suspend fun insert(category: CategoryEntity): Long
+
+    @Query("UPDATE category SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM category WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM manga_category")
+    fun links(): Flow<List<MangaCategory>>
+
+    @Query("SELECT category_id FROM manga_category WHERE manga_id = :mangaId")
+    suspend fun categoriesOf(mangaId: Long): List<Long>
+
+    @Query("DELETE FROM manga_category WHERE manga_id = :mangaId")
+    suspend fun clear(mangaId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun link(links: List<MangaCategory>)
+
+    @Transaction
+    suspend fun setCategories(mangaId: Long, ids: List<Long>) {
+        clear(mangaId)
+        link(ids.map { MangaCategory(mangaId, it) })
+    }
+}
+
+/** Version 1 -> 2: categories. Existing series and progress are untouched. */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `category` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `sort` INTEGER NOT NULL)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `manga_category` (`manga_id` INTEGER NOT NULL, `category_id` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`manga_id`, `category_id`), " +
+                "FOREIGN KEY(`manga_id`) REFERENCES `manga`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                "FOREIGN KEY(`category_id`) REFERENCES `category`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_manga_category_category_id` ON `manga_category` (`category_id`)")
+    }
+}
+
+@Database(
+    entities = [MangaEntity::class, ChapterEntity::class, CategoryEntity::class, MangaCategory::class],
+    version = 2,
+    exportSchema = true,
+)
 abstract class SumikaDatabase : RoomDatabase() {
     abstract fun manga(): MangaDao
     abstract fun chapters(): ChapterDao
+    abstract fun categories(): CategoryDao
 
     companion object {
         fun build(context: Context): SumikaDatabase =
-            Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db").build()
+            Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

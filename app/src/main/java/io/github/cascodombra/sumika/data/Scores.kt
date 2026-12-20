@@ -41,21 +41,21 @@ class ScoreClient(private val http: OkHttpClient) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun find(title: String): Scores? = withContext(Dispatchers.IO) {
-        val media = searchAniList(title) ?: return@withContext null
+    suspend fun find(title: String, type: String = "MANGA"): Scores? = withContext(Dispatchers.IO) {
+        val media = searchAniList(title, type) ?: return@withContext null
         val anilistId = media["id"]?.jsonPrimitive?.intOrNull ?: return@withContext null
         val malId = media["idMal"]?.jsonPrimitive?.intOrNull
         val anilistScore = media["averageScore"]?.jsonPrimitive?.intOrNull ?: media["meanScore"]?.jsonPrimitive?.intOrNull
-        val mal = malId?.let { runCatching { jikanScore(it) } }
+        val mal = malId?.let { runCatching { jikanScore(it, type) } }
         Scores(anilistId, malId, anilistScore, mal?.getOrNull(), malFailed = mal?.isFailure == true)
     }
 
-    private fun searchAniList(title: String): JsonObject? {
-        val query = "query(\$s:String){Page(perPage:8){media(search:\$s,type:MANGA){id idMal averageScore meanScore " +
+    private fun searchAniList(title: String, type: String): JsonObject? {
+        val query = "query(\$s:String,\$t:MediaType){Page(perPage:8){media(search:\$s,type:\$t){id idMal averageScore meanScore " +
             "title{romaji english native} synonyms}}}"
         val body = buildJsonObject {
             put("query", query)
-            put("variables", buildJsonObject { put("s", title) })
+            put("variables", buildJsonObject { put("s", title); put("t", type) })
         }.toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder().url("https://graphql.anilist.co").post(body)
             .header("Accept", "application/json").build()
@@ -80,8 +80,9 @@ class ScoreClient(private val http: OkHttpClient) {
         return names + synonyms
     }
 
-    private fun jikanScore(malId: Int): Double? {
-        val request = Request.Builder().url("https://api.jikan.moe/v4/manga/$malId").build()
+    private fun jikanScore(malId: Int, type: String): Double? {
+        val kind = if (type == "ANIME") "anime" else "manga"
+        val request = Request.Builder().url("https://api.jikan.moe/v4/$kind/$malId").build()
         val text = http.newCall(request).execute().use { r ->
             if (!r.isSuccessful) error("Jikan HTTP ${r.code}")
             r.body.string()
@@ -89,6 +90,51 @@ class ScoreClient(private val http: OkHttpClient) {
         return json.parseToJsonElement(text).jsonObject["data"]?.jsonObject?.get("score")?.jsonPrimitive?.doubleOrNull
     }
 }
+
+/** A recommended title: shown in Home, tapping it searches every installed source for it. */
+data class Recommendation(val anilistId: Int, val title: String, val cover: String?, val votes: Int)
+
+/**
+ * Recommendations from AniList: for each seed series (recently read, with a known AniList id) the
+ * community's "if you liked this" list; titles suggested by several seeds come first. Only AniList ids
+ * leave the phone. Titles already in [exclude] (normalised) are skipped.
+ */
+suspend fun ScoreClient.recommendations(seeds: List<Int>, exclude: Set<String>, http: OkHttpClient): List<Recommendation> =
+    withContext(Dispatchers.IO) {
+        if (seeds.isEmpty()) return@withContext emptyList()
+        val parts = seeds.take(6).mapIndexed { i, id ->
+            "m$i:Media(id:$id){recommendations(sort:RATING_DESC,perPage:12){nodes{rating mediaRecommendation{id title{romaji english} coverImage{large}}}}}"
+        }
+        val body = buildJsonObject { put("query", "query{" + parts.joinToString(" ") + "}") }.toString()
+            .toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url("https://graphql.anilist.co").post(body).header("Accept", "application/json").build()
+        val text = http.newCall(request).execute().use { r ->
+            if (!r.isSuccessful) error("AniList HTTP ${r.code}")
+            r.body.string()
+        }
+        val data = Json.parseToJsonElement(text).jsonObject["data"]?.jsonObject ?: return@withContext emptyList()
+        val votes = HashMap<Int, Int>()
+        val info = HashMap<Int, Pair<String, String?>>()
+        for ((_, media) in data) {
+            val nodes = media.jsonObjectOrNull()?.get("recommendations")?.jsonObject?.get("nodes")?.jsonArray ?: continue
+            for (n in nodes) {
+                val rec = n.jsonObject["mediaRecommendation"].jsonObjectOrNull() ?: continue
+                val id = rec["id"]?.jsonPrimitive?.intOrNull ?: continue
+                if (id in seeds) continue
+                val t = rec["title"]?.jsonObject
+                val title = t?.get("english")?.jsonPrimitive?.contentOrNull ?: t?.get("romaji")?.jsonPrimitive?.contentOrNull ?: continue
+                if (normalizeTitle(title) in exclude) continue
+                val rating = n.jsonObject["rating"]?.jsonPrimitive?.intOrNull ?: 0
+                votes[id] = (votes[id] ?: 0) + 1000 + rating
+                info[id] = title to rec["coverImage"]?.jsonObject?.get("large")?.jsonPrimitive?.contentOrNull
+            }
+        }
+        votes.entries.sortedByDescending { it.value }.take(20).map { (id, v) ->
+            Recommendation(id, info[id]!!.first, info[id]!!.second, v / 1000)
+        }
+    }
+
+private fun kotlinx.serialization.json.JsonElement?.jsonObjectOrNull(): JsonObject? = this as? JsonObject
 
 /** Titolo confrontabile: minuscolo, senza accenti, solo lettere e cifre. */
 internal fun normalizeTitle(s: String): String =

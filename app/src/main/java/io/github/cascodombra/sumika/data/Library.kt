@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.extension.ExtensionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -15,17 +16,37 @@ import kotlinx.coroutines.withContext
 enum class ReaderMode { RIGHT_TO_LEFT, LEFT_TO_RIGHT, VERTICAL, LONG_STRIP }
 
 /** Serie, capitoli e avanzamento: il ponte tra il database e le sorgenti delle estensioni. */
-class Library(context: Context, private val extensions: ExtensionManager) {
+class Library(private val context: Context, private val extensions: ExtensionManager) {
 
     private val db = SumikaDatabase.build(context)
     private val mangaDao = db.manga()
     private val chapterDao = db.chapters()
+    private val categoryDao = db.categories()
 
     fun source(id: Long): Source? = extensions.source(id)
 
     fun manga(id: Long): Flow<MangaEntity?> = mangaDao.observe(id)
     fun chapters(mangaId: Long): Flow<List<ChapterEntity>> = chapterDao.observe(mangaId)
     fun favorites(): Flow<List<MangaEntity>> = mangaDao.favorites()
+    fun library(): Flow<List<LibraryRow>> = mangaDao.library()
+    fun history(limit: Int = 200): Flow<List<HistoryRow>> = mangaDao.history(limit)
+    fun updates(limit: Int = 300): Flow<List<UpdateRow>> = chapterDao.updates(limit)
+    fun categories(): Flow<List<CategoryEntity>> = categoryDao.all()
+    fun categoryLinks(): Flow<List<MangaCategory>> = categoryDao.links()
+    suspend fun favoritesOnce(): List<MangaEntity> = mangaDao.favoritesOnce()
+    suspend fun foundSince(since: Long): List<UpdateRow> = chapterDao.foundSince(since)
+
+    suspend fun addCategory(name: String) = categoryDao.insert(CategoryEntity(name = name.trim()))
+    suspend fun renameCategory(id: Long, name: String) = categoryDao.rename(id, name.trim())
+    suspend fun deleteCategory(id: Long) = categoryDao.delete(id)
+    suspend fun categoriesOf(mangaId: Long): List<Long> = categoryDao.categoriesOf(mangaId)
+    suspend fun setCategories(mangaId: Long, ids: List<Long>) = categoryDao.setCategories(mangaId, ids)
+
+    /** Removes a series from the history: its read time and last-read dates go back to zero. */
+    suspend fun clearHistory(mangaId: Long) {
+        mangaDao.clearHistory(mangaId)
+        chapterDao.clearHistory(mangaId)
+    }
 
     suspend fun mangaOnce(id: Long): MangaEntity? = mangaDao.get(id)
     suspend fun chapter(id: Long): ChapterEntity? = chapterDao.get(id)
@@ -104,12 +125,13 @@ class Library(context: Context, private val extensions: ExtensionManager) {
     suspend fun setRead(ids: List<Long>, read: Boolean) = chapterDao.setRead(ids, read)
 
     suspend fun saveProgress(chapterId: Long, page: Int, count: Int) {
+        if (AppPrefs.incognito(context)) return
         // Ultima pagina vista = capitolo letto.
         chapterDao.saveProgress(chapterId, page, count, read = count > 0 && page >= count - 1, now = System.currentTimeMillis())
     }
 
     suspend fun addReadTime(chapterId: Long, mangaId: Long, ms: Long) {
-        if (ms <= 0) return
+        if (ms <= 0 || AppPrefs.incognito(context)) return
         val now = System.currentTimeMillis()
         chapterDao.addReadTime(chapterId, ms, now)
         mangaDao.addReadTime(mangaId, ms, now)

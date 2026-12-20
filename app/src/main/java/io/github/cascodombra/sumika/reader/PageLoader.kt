@@ -29,7 +29,7 @@ sealed interface PageState {
  * Si scaricano la pagina corrente, una indietro e [AHEAD] avanti, al massimo 3 alla volta.
  */
 class PageLoader(
-    private val source: Source,
+    private val source: Source?,
     val pages: List<Page>,
     private val dir: File,
     private val scope: CoroutineScope,

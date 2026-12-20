@@ -123,6 +123,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
+import eu.kanade.tachiyomi.source.model.Page
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.ChapterEntity
@@ -214,11 +215,18 @@ private fun ChapterReader(chapterId: Long, onBack: () -> Unit, onOpenChapter: (L
         value = try {
             val chapter = library.chapter(chapterId) ?: error("Chapter not found")
             val manga = library.mangaOnce(chapter.mangaId) ?: error("Series not found")
-            val source = library.source(manga.source) ?: error(missingSource)
-            val pages = library.pages(chapter, manga)
+            val source = library.source(manga.source)
+            val downloads = (context.applicationContext as SumikaApplication).downloads
+            val offline = downloads.pageCount(manga.id, chapter.id)
+            // Downloaded chapter: pages come from the app's folder, no network and no extension needed.
+            val (pages, dir) = if (offline != null && offline > 0) {
+                List(offline) { Page(it) } to downloads.chapterDir(manga.id, chapter.id)
+            } else {
+                if (source == null) error(missingSource)
+                library.pages(chapter, manga) to PageLoader.chapterDir(context.cacheDir, chapterId)
+            }
             if (pages.isEmpty()) error(noPages)
             val (next, previous) = library.neighbours(chapter)
-            val dir = PageLoader.chapterDir(context.cacheDir, chapterId)
             Load.Ready(manga, chapter, PageLoader(source, pages, dir, scope), next, previous)
         } catch (e: CancellationException) {
             throw e

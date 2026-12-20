@@ -1,5 +1,11 @@
 package io.github.cascodombra.sumika.ui.explore
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.filled.Star
+import io.github.cascodombra.sumika.AppPrefs
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,7 +89,12 @@ import androidx.compose.foundation.layout.width
 
 /** Esplora: le sorgenti delle estensioni caricate; toccandone una si sfoglia il suo catalogo. */
 @Composable
-fun ExploreScreen(onOpenExtensions: () -> Unit, onOpenManga: (Source, SManga) -> Unit) {
+fun ExploreScreen(
+    onOpenExtensions: () -> Unit,
+    onOpenManga: (Source, SManga) -> Unit,
+    pending: ExploreRequest? = null,
+    onPendingConsumed: () -> Unit = {},
+) {
     val manager = (LocalContext.current.applicationContext as SumikaApplication).extensions
     val extensions by manager.extensions.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -98,6 +109,16 @@ fun ExploreScreen(onOpenExtensions: () -> Unit, onOpenManga: (Source, SManga) ->
             val langs = ext.sources.map { it.lang() }.toSet()
             if (langs.size <= 1) ext.sources else ext.sources.filter { it.lang() == device || it.lang() == "all" }
         }.sortedWith(compareBy({ it.name.lowercase() }, { it.lang() }))
+    }
+
+    // Opened from Home: a title to search everywhere, or a source to browse.
+    LaunchedEffect(pending) {
+        when (pending) {
+            is ExploreRequest.Search -> { query = pending.query; globalQuery = pending.query; openId = null }
+            is ExploreRequest.Browse -> { openQuery = ""; openId = pending.sourceId }
+            null -> return@LaunchedEffect
+        }
+        onPendingConsumed()
     }
 
     val open = openId?.let { id -> sources.firstOrNull { it.id == id } }
@@ -189,7 +210,22 @@ private fun SourceBrowser(source: Source, initialQuery: String, onBack: () -> Un
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
-        PageHeader(source.name, stringResource(R.string.back), onBack)
+        val context = LocalContext.current
+        var favorite by remember(source.id) { mutableStateOf(AppPrefs.favoriteSource(context) == source.id) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { PageHeader(source.name, stringResource(R.string.back), onBack) }
+            // Favourite source: its Popular list is shown in Home.
+            IconButton(onClick = {
+                favorite = !favorite
+                AppPrefs.setFavoriteSource(context, if (favorite) source.id else 0L)
+            }) {
+                Icon(
+                    if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    stringResource(if (favorite) R.string.source_unfavorite else R.string.source_favorite),
+                    tint = if (favorite) SumikaColors.accent else Color.White,
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
         SearchField(
             value = query,
@@ -233,6 +269,12 @@ private fun SourceBrowser(source: Source, initialQuery: String, onBack: () -> Un
             onDismiss = { showFilters = false },
         )
     }
+}
+
+/** What Home asks Explore to show. */
+sealed interface ExploreRequest {
+    data class Search(val query: String) : ExploreRequest
+    data class Browse(val sourceId: Long) : ExploreRequest
 }
 
 /** What a search asks the source: the text and the filters as they were when it started. */

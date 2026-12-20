@@ -1,0 +1,177 @@
+package io.github.cascodombra.sumika.ui.common
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+
+/**
+ * Cover card shared by manga and anime: 2:3 cover, optional badge in the corner, title and an optional
+ * second line. Used by the library grid, the Home rows and search results.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CoverCard(
+    title: String,
+    cover: Any?,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    badge: String? = null,
+    badgeAccent: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    Column(modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+        Box {
+            AsyncImage(
+                model = cover,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(SumikaColors.cardSurface),
+            )
+            if (badge != null) {
+                Text(
+                    badge,
+                    color = if (badgeAccent) SumikaColors.onAccent else Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (badgeAccent) SumikaColors.accent else Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
+        if (subtitle != null) {
+            Text(subtitle, color = SumikaColors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Section title with an optional "See all" arrow, as in the Hybris Home. */
+@Composable
+fun SectionHeader(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onAction != null) Modifier.clickable(onClick = onAction) else Modifier)
+            .padding(start = 16.dp, end = 8.dp, top = 22.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (action != null) Text(action, color = SumikaColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        if (onAction != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = SumikaColors.textSecondary)
+    }
+}
+
+/** Horizontal row of cover cards. */
+@Composable
+fun <T> CoverRow(items: List<T>, key: (T) -> Any, width: Dp = 116.dp, card: @Composable (T) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
+        items(items.size, key = { key(items[it]) }) { i -> Box(Modifier.width(width)) { card(items[i]) } }
+    }
+}
+
+/**
+ * List row with a small cover: used by History, Updates and Downloads. [trailing] is an optional
+ * action at the end (remove, download...).
+ */
+@Composable
+fun MediaListRow(
+    cover: Any?,
+    title: String,
+    line1: String?,
+    line2: String?,
+    onClick: () -> Unit,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = cover,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(width = 54.dp, height = 78.dp).clip(RoundedCornerShape(6.dp)).background(SumikaColors.cardSurface),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line1 != null) Text(line1, color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line2 != null) Text(line2, color = SumikaColors.textSecondary.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (trailing != null) trailing()
+    }
+}
+
+/**
+ * Wide "Continue" card: the cover on a gradient in the cover's colour (if "Cover colours" is on),
+ * title, where you are, and the time read.
+ */
+@Composable
+fun ContinueCard(cover: Any?, color: Color, title: String, line1: String, line2: String?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.horizontalGradient(listOf(color.copy(alpha = 0.55f), SumikaColors.cardSurface)))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = cover,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(width = 76.dp, height = 110.dp).clip(RoundedCornerShape(8.dp)).background(SumikaColors.darkSurface),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text(line1, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line2 != null) Text(line2, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 2)
+        }
+    }
+}

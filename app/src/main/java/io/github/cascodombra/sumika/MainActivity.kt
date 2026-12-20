@@ -1,27 +1,46 @@
 package io.github.cascodombra.sumika
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import io.github.cascodombra.sumika.designsystem.theme.SumikaTheme
+import androidx.compose.runtime.mutableStateOf
 import io.github.cascodombra.sumika.designsystem.components.LogoState
+import io.github.cascodombra.sumika.designsystem.theme.SumikaTheme
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.ui.SumikaApp
 
 class MainActivity : ComponentActivity() {
+    /** Set when the "new chapters" notification is tapped: the app opens the Updates page. */
+    private val openUpdates = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         ThemeState.choice = AppPrefs.theme(this)
         ThemeState.coverColors = AppPrefs.coverColors(this)
         LogoState.color = AppPrefs.logo(this)
+        openUpdates.value = intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) == true
         // Il logo all'avvio solo a un vero avvio, non dopo una rotazione o un cambio di lingua.
         val showSplash = savedInstanceState == null
         setContent {
             SumikaTheme {
-                SumikaApp(showSplash = showSplash)
+                SumikaApp(
+                    showSplash = showSplash,
+                    openUpdates = openUpdates.value,
+                    onUpdatesOpened = { openUpdates.value = false },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_UPDATES, false)) openUpdates.value = true
+    }
+
+    companion object {
+        const val EXTRA_OPEN_UPDATES = "open_updates"
     }
 }

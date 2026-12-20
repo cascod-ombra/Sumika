@@ -1,5 +1,15 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.foundation.clickable
+import io.github.cascodombra.sumika.download.DownloadItem
 import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -170,6 +180,15 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
     val onAccent = onColorFor(accent)
     val ordered = if (newestFirst) chapters else chapters.asReversed()
     val continueWith = remember(chapters) { continueChapter(chapters) }
+    val downloads = app.downloads
+    val downloaded by downloads.downloaded.collectAsStateWithLifecycle()
+    val queue by downloads.queue.collectAsStateWithLifecycle()
+    val queued = remember(queue) { queue.associateBy { it.chapterId } }
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    var pickCategories by remember { mutableStateOf(false) }
+    fun download(list: List<ChapterEntity>) = downloads.enqueue(
+        list.map { DownloadItem(it.id, m.id, m.title, it.name) },
+    )
 
     LazyColumn(
         Modifier.fillMaxSize().background(SumikaColors.background),
@@ -183,7 +202,13 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
                 accent = accent,
                 onAccent = onAccent,
                 continueWith = continueWith,
-                onFavorite = { scope.launch { library.setFavorite(m.id, !m.favorite) } },
+                onFavorite = {
+                    scope.launch {
+                        library.setFavorite(m.id, !m.favorite)
+                        // Adding to the library with categories defined: ask which ones.
+                        if (!m.favorite && categories.isNotEmpty()) pickCategories = true
+                    }
+                },
                 onRead = { continueWith?.let { onRead(it.id) } },
             )
         }
@@ -191,7 +216,12 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
         if (!m.description.isNullOrBlank()) item { Description(m.description) }
         if (m.genreList.isNotEmpty()) item { Genres(m.genreList) }
         item {
-            ChaptersHeader(chapters.size, newestFirst) { newestFirst = !newestFirst }
+            ChaptersHeader(
+                count = chapters.size,
+                newestFirst = newestFirst,
+                onSort = { newestFirst = !newestFirst },
+                onDownloadUnread = { download(chapters.filter { !it.read }.asReversed()) },
+            )
         }
         when {
             chapters.isEmpty() && refreshing -> item {
@@ -225,11 +255,68 @@ fun MangaScreen(mangaId: Long, onBack: () -> Unit, onRead: (Long) -> Unit) {
                         current = chapter.id == continueWith?.id,
                         onClick = { onRead(chapter.id) },
                         onToggleRead = { scope.launch { library.setRead(listOf(chapter.id), !chapter.read) } },
+                        download = when {
+                            chapter.id in downloaded -> ChapterDownload.Done
+                            queued[chapter.id] != null -> queued[chapter.id]!!.let { ChapterDownload.Queued(it.done, it.total, it.error) }
+                            else -> ChapterDownload.None
+                        },
+                        onDownload = {
+                            when {
+                                chapter.id in downloaded -> downloads.delete(m.id, chapter.id)
+                                queued[chapter.id] != null -> downloads.cancel(chapter.id)
+                                else -> download(listOf(chapter))
+                            }
+                        },
                     )
                 }
             }
         }
     }
+    if (pickCategories) CategoryDialog(m.id) { pickCategories = false }
+}
+
+@Composable
+private fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
+    val library = (LocalContext.current.applicationContext as SumikaApplication).library
+    val scope = rememberCoroutineScope()
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val chosen = remember { mutableStateListOf<Long>() }
+    LaunchedEffect(mangaId) { chosen.clear(); chosen.addAll(library.categoriesOf(mangaId)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SumikaColors.elevatedSurface,
+        title = { Text(stringResource(R.string.categories_pick), color = Color.White) },
+        text = {
+            Column {
+                categories.forEach { c ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { if (c.id in chosen) chosen.remove(c.id) else chosen.add(c.id) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = c.id in chosen,
+                            onCheckedChange = { if (it) chosen.add(c.id) else chosen.remove(c.id) },
+                            colors = CheckboxDefaults.colors(checkedColor = SumikaColors.accent, checkmarkColor = SumikaColors.onAccent),
+                        )
+                        Text(c.name, color = Color.White)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { scope.launch { library.setCategories(mangaId, chosen.toList()); onDismiss() } }) {
+                Text(stringResource(R.string.ok), color = SumikaColors.accent)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = Color.White) } },
+    )
+}
+
+/** Download state of one chapter, for the icon at the end of its row. */
+sealed interface ChapterDownload {
+    data object None : ChapterDownload
+    data class Queued(val done: Int, val total: Int, val error: String?) : ChapterDownload
+    data object Done : ChapterDownload
 }
 
 /**
@@ -474,7 +561,7 @@ private fun Genres(genres: List<String>) {
 }
 
 @Composable
-private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit) {
+private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit, onDownloadUnread: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 18.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -486,6 +573,9 @@ private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit)
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
         )
+        IconButton(onClick = onDownloadUnread) {
+            Icon(Icons.Rounded.Download, stringResource(R.string.manga_download_unread), tint = SumikaColors.textSecondary)
+        }
         TextButton(onClick = onSort) {
             Icon(Icons.Outlined.SwapVert, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
@@ -500,7 +590,15 @@ private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChapterRow(chapter: ChapterEntity, accent: Color, current: Boolean, onClick: () -> Unit, onToggleRead: () -> Unit) {
+private fun ChapterRow(
+    chapter: ChapterEntity,
+    accent: Color,
+    current: Boolean,
+    onClick: () -> Unit,
+    onToggleRead: () -> Unit,
+    download: ChapterDownload,
+    onDownload: () -> Unit,
+) {
     val res = LocalContext.current.resources
     val haptic = LocalHapticFeedback.current
     val details = buildList {
@@ -553,6 +651,28 @@ private fun ChapterRow(chapter: ChapterEntity, accent: Color, current: Boolean, 
         if (chapter.read) {
             Spacer(Modifier.width(8.dp))
             Icon(Icons.Outlined.CheckCircle, stringResource(R.string.manga_read_mark), tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
+        }
+        DownloadButton(download, accent, onDownload)
+    }
+}
+
+/** Arrow to download; a ring while queued (filling with progress); a filled tick once downloaded. */
+@Composable
+private fun DownloadButton(state: ChapterDownload, accent: Color, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        when (state) {
+            ChapterDownload.None -> Icon(Icons.Rounded.Download, stringResource(R.string.manga_download), tint = SumikaColors.textSecondary, modifier = Modifier.size(22.dp))
+            ChapterDownload.Done -> Icon(Icons.Rounded.DownloadDone, stringResource(R.string.manga_downloaded), tint = accent, modifier = Modifier.size(22.dp))
+            is ChapterDownload.Queued -> if (state.error != null) {
+                Icon(Icons.Outlined.ErrorOutline, state.error, tint = Color(0xFFFF6B7A), modifier = Modifier.size(22.dp))
+            } else if (state.total > 0) {
+                CircularProgressIndicator(
+                    progress = { state.done / state.total.toFloat() },
+                    color = accent, trackColor = SumikaColors.outline, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp),
+                )
+            } else {
+                CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }

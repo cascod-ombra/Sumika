@@ -7,6 +7,9 @@ import coil3.SingletonImageLoader
 import io.github.cascodombra.sumika.image.SourceCallFactory
 import io.github.cascodombra.sumika.image.buildImageLoader
 import io.github.cascodombra.sumika.data.Library
+import io.github.cascodombra.sumika.data.LibraryUpdater
+import io.github.cascodombra.sumika.download.Downloads
+import io.github.cascodombra.sumika.work.UpdateScheduler
 import io.github.cascodombra.sumika.data.ScoreClient
 import io.github.cascodombra.sumika.extension.ExtensionManager
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
@@ -41,6 +44,14 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
 
     val scores: ScoreClient by lazy { ScoreClient(http) }
 
+    val libraryUpdater: LibraryUpdater by lazy { LibraryUpdater(library) }
+
+    val downloads: Downloads by lazy { Downloads(this) }
+
+    /** Anime engine: stays null in manga mode. Stub until the anime block lands. */
+    fun animeEngine(): Any = Unit
+    fun releaseAnimeEngine() = Unit
+
     override fun newImageLoader(context: Context): ImageLoader =
         buildImageLoader(this, SourceCallFactory({ SourceRuntime.network.client }, { extensions.source(it) }))
 
@@ -50,5 +61,7 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         SourceRuntime.init(this, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) { DEFAULT_USER_AGENT }
         updater.start()
         extensions.start()
+        UpdateScheduler.apply(this)
+        downloads.start()
     }
 }

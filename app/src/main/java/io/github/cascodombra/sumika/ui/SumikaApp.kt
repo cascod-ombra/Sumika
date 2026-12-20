@@ -1,6 +1,25 @@
 package io.github.cascodombra.sumika.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.cascodombra.sumika.ContentMode
+import io.github.cascodombra.sumika.designsystem.components.SegmentedSwitch
+import io.github.cascodombra.sumika.mode.ModeStore
+import io.github.cascodombra.sumika.ui.anime.AnimeExplore
+import io.github.cascodombra.sumika.ui.anime.AnimeHome
+import io.github.cascodombra.sumika.ui.anime.AnimeLibrary
+import io.github.cascodombra.sumika.ui.anime.AnimeOverlays
+import io.github.cascodombra.sumika.ui.explore.ExploreRequest
+import io.github.cascodombra.sumika.ui.home.HomeHeader
+import io.github.cascodombra.sumika.ui.home.MangaHome
+import io.github.cascodombra.sumika.ui.library.CategoriesPage
+import io.github.cascodombra.sumika.ui.library.DownloadsPage
+import io.github.cascodombra.sumika.ui.library.HistoryPage
+import io.github.cascodombra.sumika.ui.library.LibraryPage
+import io.github.cascodombra.sumika.ui.library.LibraryScreen
+import io.github.cascodombra.sumika.ui.library.UpdatesPage
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -82,24 +101,64 @@ private val TabBarHeight = 60.dp
 private val TabBarMargin = 12.dp
 
 @Composable
-fun SumikaApp(showSplash: Boolean) {
+fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened: () -> Unit = {}) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var splash by rememberSaveable { mutableStateOf(showSplash) }
-    // Pagine aperte sopra le schede: la serie (con la barra in basso) e il lettore (a schermo intero).
+    // Pages opened over the tabs: a library page, the series (with the tab bar) and the reader (full screen).
+    var libraryPage by rememberSaveable { mutableStateOf<LibraryPage?>(null) }
     var openManga by rememberSaveable { mutableStateOf<Long?>(null) }
     var openChapter by rememberSaveable { mutableStateOf<Long?>(null) }
+    var exploreRequest by remember { mutableStateOf<ExploreRequest?>(null) }
     val hazeState = rememberHazeState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val library = (context.applicationContext as SumikaApplication).library
+    val app = context.applicationContext as SumikaApplication
+    val library = app.library
+    val mode by remember { ModeStore.flow(context) }.collectAsStateWithLifecycle(null)
     val showManga: (Source, SManga) -> Unit = { source, manga ->
         scope.launch { openManga = library.open(source, manga) }
     }
 
-    // Indietro da una scheda qualsiasi torna alla Home prima di chiudere l'app.
-    BackHandler(enabled = tab != Tab.HOME && settingsPage == null && openManga == null) { tab = Tab.HOME }
+    // The anime engine sleeps in manga mode: created on the first switch to Anime, released on the way back.
+    LaunchedEffect(mode) {
+        when (mode) {
+            ContentMode.ANIME -> app.animeEngine()
+            ContentMode.MANGA -> app.releaseAnimeEngine()
+            null -> Unit
+        }
+    }
+
+    // Tapping the "new chapters" notification opens the Updates page.
+    LaunchedEffect(openUpdates) {
+        if (openUpdates) {
+            tab = Tab.LIBRARY
+            libraryPage = LibraryPage.UPDATES
+            openManga = null
+            openChapter = null
+            onUpdatesOpened()
+        }
+    }
+
+    BackHandler(enabled = tab != Tab.HOME && settingsPage == null && openManga == null && libraryPage == null) { tab = Tab.HOME }
+    BackHandler(enabled = libraryPage != null && openManga == null && openChapter == null) { libraryPage = null }
     BackHandler(enabled = openManga != null && openChapter == null) { openManga = null }
+
+    val modeSwitch: @Composable () -> Unit = {
+        SegmentedSwitch(
+            options = listOf(stringResource(R.string.mode_manga), stringResource(R.string.mode_anime)),
+            selected = if (mode == ContentMode.ANIME) 1 else 0,
+            onSelect = { i ->
+                val next = if (i == 1) ContentMode.ANIME else ContentMode.MANGA
+                if (next != mode) {
+                    libraryPage = null
+                    openManga = null
+                    scope.launch { ModeStore.set(context, next) }
+                }
+            },
+            modifier = Modifier.width(196.dp),
+        )
+    }
 
     Box(Modifier.fillMaxSize().background(SumikaColors.background)) {
         CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
@@ -110,14 +169,51 @@ fun SumikaApp(showSplash: Boolean) {
                     .background(SumikaColors.background)
                     .statusBarsPadding(),
             ) {
+                val anime = mode == ContentMode.ANIME
                 when (tab) {
-                    Tab.HOME -> HomeScreen()
-                    Tab.EXPLORE -> ExploreScreen(onOpenExtensions = {
-                        settingsPage = SettingsPage.EXTENSIONS
-                        tab = Tab.SETTINGS
-                    }, onOpenManga = showManga)
-                    Tab.LIBRARY -> LibraryScreen()
+                    Tab.HOME -> if (anime) {
+                        AnimeHome(header = { HomeHeader(modeSwitch) })
+                    } else if (mode != null) {
+                        MangaHome(
+                            header = { HomeHeader(modeSwitch) },
+                            onOpenManga = { openManga = it },
+                            onRead = { openChapter = it },
+                            onSeeHistory = { tab = Tab.LIBRARY; libraryPage = LibraryPage.HISTORY },
+                            onSeeUpdates = { tab = Tab.LIBRARY; libraryPage = LibraryPage.UPDATES },
+                            onOpenCatalogManga = showManga,
+                            onBrowseSource = { tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Browse(it) },
+                            onSearch = { tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
+                        )
+                    }
+                    Tab.EXPLORE -> if (anime) {
+                        AnimeExplore(onOpenExtensions = { settingsPage = SettingsPage.EXTENSIONS; tab = Tab.SETTINGS })
+                    } else {
+                        ExploreScreen(
+                            onOpenExtensions = { settingsPage = SettingsPage.EXTENSIONS; tab = Tab.SETTINGS },
+                            onOpenManga = showManga,
+                            pending = exploreRequest,
+                            onPendingConsumed = { exploreRequest = null },
+                        )
+                    }
+                    Tab.LIBRARY -> if (anime) {
+                        AnimeLibrary()
+                    } else {
+                        LibraryScreen(onOpenManga = { openManga = it }, onPage = { libraryPage = it })
+                    }
                     Tab.SETTINGS -> SettingsScreen(page = settingsPage, onPage = { settingsPage = it })
+                }
+            }
+            if (tab == Tab.LIBRARY && mode == ContentMode.MANGA) {
+                libraryPage?.let { page ->
+                    Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
+                        val back = { libraryPage = null }
+                        when (page) {
+                            LibraryPage.UPDATES -> UpdatesPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
+                            LibraryPage.HISTORY -> HistoryPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
+                            LibraryPage.DOWNLOADS -> DownloadsPage(back)
+                            LibraryPage.CATEGORIES -> CategoriesPage(back)
+                        }
+                    }
                 }
             }
         }
@@ -132,6 +228,7 @@ fun SumikaApp(showSplash: Boolean) {
             selected = tab,
             onSelect = { t ->
                 openManga = null
+                libraryPage = null
                 // Un secondo tocco su Impostazioni torna all'elenco delle categorie.
                 if (t == Tab.SETTINGS && tab == Tab.SETTINGS) settingsPage = null
                 tab = t
@@ -143,6 +240,7 @@ fun SumikaApp(showSplash: Boolean) {
                 .sumikaGlass(hazeState),
         )
         openChapter?.let { id -> ReaderScreen(startChapterId = id, onBack = { openChapter = null }) }
+        AnimeOverlays()
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })
     }

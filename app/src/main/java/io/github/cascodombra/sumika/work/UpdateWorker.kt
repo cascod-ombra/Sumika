@@ -1,0 +1,111 @@
+package io.github.cascodombra.sumika.work
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import io.github.cascodombra.sumika.AppPrefs
+import io.github.cascodombra.sumika.ContentMode
+import io.github.cascodombra.sumika.MainActivity
+import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.mode.ModeStore
+import io.github.cascodombra.sumika.SumikaApplication
+import java.util.concurrent.TimeUnit
+
+/**
+ * Periodic check for new chapters (and, in anime mode, new episodes). It only checks the mode in use,
+ * unless "Check both" is on in Settings > Library.
+ */
+class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as SumikaApplication
+        val modes = UpdateScheduler.modesToCheck(applicationContext)
+        var newItems = 0
+        val titles = LinkedHashSet<String>()
+        if (ContentMode.MANGA in modes) {
+            val result = app.libraryUpdater.run(skipCompleted = AppPrefs.skipCompleted(applicationContext))
+            newItems += result.found.size
+            result.found.mapTo(titles) { it.mangaTitle }
+        }
+        // ANIME_UPDATES
+        if (newItems > 0) notifyNew(newItems, titles.toList())
+        return Result.success()
+    }
+
+    private fun notifyNew(count: Int, titles: List<String>) {
+        val ctx = applicationContext
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        ensureChannel(ctx)
+        val open = PendingIntent.getActivity(
+            ctx, 0,
+            Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_UPDATES, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(ctx.resources.getQuantityString(R.plurals.notify_new_items, count, count))
+            .setContentText(titles.take(4).joinToString(", "))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(titles.take(8).joinToString("\n")))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(ctx).notify(NOTIFICATION_ID, n)
+    }
+
+    companion object {
+        const val CHANNEL = "updates"
+        private const val NOTIFICATION_ID = 1001
+
+        fun ensureChannel(ctx: Context) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(CHANNEL) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL, ctx.getString(R.string.notify_channel_updates), NotificationManager.IMPORTANCE_DEFAULT),
+                )
+            }
+        }
+    }
+}
+
+/** Schedules or cancels the periodic update check from the user's settings. */
+object UpdateScheduler {
+    private const val WORK = "library-updates"
+
+    suspend fun modesToCheck(context: Context): Set<ContentMode> =
+        if (AppPrefs.checkBothModes(context)) ContentMode.entries.toSet() else setOf(ModeStore.get(context))
+
+    fun apply(context: Context) {
+        val hours = AppPrefs.updateHours(context)
+        val wm = WorkManager.getInstance(context)
+        if (hours <= 0) {
+            wm.cancelUniqueWork(WORK)
+            return
+        }
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (AppPrefs.updateWifiOnly(context)) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+        val request = PeriodicWorkRequestBuilder<UpdateWorker>(hours.toLong(), TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .setInitialDelay(hours.toLong(), TimeUnit.HOURS)
+            .build()
+        wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, request)
+    }
+}
