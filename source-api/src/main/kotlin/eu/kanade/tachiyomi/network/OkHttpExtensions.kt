@@ -66,8 +66,9 @@ fun Call.asObservableSuccess(): Observable<Response> {
     @Suppress("DEPRECATION")
     return asObservable().doOnNext { response ->
         if (!response.isSuccessful) {
+            val retryAfter = response.header("Retry-After")
             response.close()
-            throw HttpException(response.code)
+            throw HttpException(response.code, retryAfter)
         }
     }
 }
@@ -112,8 +113,9 @@ suspend fun Call.awaitSuccess(): Response {
     val callStack = Exception().stackTrace.run { copyOfRange(1, size) }
     val response = await(callStack)
     if (!response.isSuccessful) {
+        val retryAfter = response.header("Retry-After")
         response.close()
-        throw HttpException(response.code).apply { stackTrace = callStack }
+        throw HttpException(response.code, retryAfter).apply { stackTrace = callStack }
     }
     return response
 }

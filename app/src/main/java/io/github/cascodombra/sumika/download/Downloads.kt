@@ -2,8 +2,10 @@ package io.github.cascodombra.sumika.download
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -15,6 +17,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import eu.kanade.tachiyomi.source.online.HttpSource
 import io.github.cascodombra.sumika.AppPrefs
+import io.github.cascodombra.sumika.BuildConfig
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.work.UpdateWorker
@@ -30,10 +33,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val MAX_CHAPTERS_PER_SOURCE = 2
 
@@ -160,26 +166,34 @@ class Downloads(private val context: Context) {
         File(chapterDir(mangaId, chapterId), DONE).takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull()
 
     fun enqueue(items: List<DownloadItem>) {
-        val have = _queue.value.mapTo(HashSet()) { it.chapterId } + _downloaded.value
-        val add = items.filter { it.chapterId !in have }
-        if (add.isEmpty()) return
-        _queue.update { it + add }
-        saveQueue()
+        val added = synchronized(queueLock) {
+            val have = _queue.value.mapTo(HashSet()) { it.chapterId } + _downloaded.value
+            val add = items.distinctBy { it.chapterId }.filter { it.chapterId !in have }
+            if (add.isEmpty()) return@synchronized false
+            _queue.update { it + add }
+            saveQueue()
+            true
+        }
+        if (!added) return
         queueChanged.trySend(Unit)
         start()
     }
 
     fun cancel(chapterId: Long) {
-        _queue.update { q -> q.filter { it.chapterId != chapterId } }
-        saveQueue()
-        synchronized(queueLock) { activeJobs[chapterId]?.cancel(CancellationException(CANCELLED)) }
+        synchronized(queueLock) {
+            _queue.update { q -> q.filter { it.chapterId != chapterId } }
+            saveQueue()
+            activeJobs[chapterId]?.cancel(CancellationException(CANCELLED))
+        }
         queueChanged.trySend(Unit)
     }
 
     fun clearQueue() {
-        _queue.value = emptyList()
-        saveQueue()
-        val jobs = synchronized(queueLock) { activeJobs.values.toList() }
+        val jobs = synchronized(queueLock) {
+            _queue.value = emptyList()
+            saveQueue()
+            activeJobs.values.toList()
+        }
         jobs.forEach { it.cancel(CancellationException(CANCELLED)) }
         queueChanged.trySend(Unit)
         WorkManager.getInstance(context).cancelUniqueWork(WORK)
@@ -217,8 +231,9 @@ class Downloads(private val context: Context) {
     }
 
     /**
-     * Drains all pending chapters respecting [parallelLimit] and [MAX_CHAPTERS_PER_SOURCE].
-     * Pages within a single chapter still download strictly in order.
+     * Drains all pending chapters respecting [parallelLimit], [MAX_CHAPTERS_PER_SOURCE], and
+     * a global concurrent page cap ([MAX_GLOBAL_PAGE_DOWNLOADS]). Failed chapters get one
+     * automatic retry later in the same run before being marked with their error.
      */
     internal suspend fun drainQueue(
         parallelLimit: () -> Int,
@@ -228,6 +243,9 @@ class Downloads(private val context: Context) {
             val app = context.applicationContext as SumikaApplication
             val sourceCache = HashMap<Long, Long>()
             val activeSources = LinkedHashMap<Long, Long>()
+            val retriedChapters = HashSet<Long>()
+            val retryNotBefore = HashMap<Long, Long>()
+            val globalPageLimiter = Semaphore(MAX_GLOBAL_PAGE_DOWNLOADS)
             val progressTrigger = Channel<Unit>(Channel.CONFLATED)
 
             fun currentSummary(): DownloadProgressSummary? {
@@ -257,7 +275,10 @@ class Downloads(private val context: Context) {
 
             try {
                 while (true) {
-                    val pending = _queue.value.filter { it.error == null }
+                    val now = SystemClock.elapsedRealtime()
+                    val pending = synchronized(queueLock) {
+                        _queue.value.filter { it.error == null && (retryNotBefore[it.chapterId] ?: 0L) <= now }
+                    }
                     val resolvedQueue = pending.map { item ->
                         if (item.sourceId != 0L) {
                             sourceCache[item.mangaId] = item.sourceId
@@ -281,6 +302,7 @@ class Downloads(private val context: Context) {
                         ).also { picked ->
                             for (item in picked) {
                                 activeSources[item.chapterId] = item.sourceId
+                                retryNotBefore.remove(item.chapterId)
                             }
                         }
                     }
@@ -288,7 +310,24 @@ class Downloads(private val context: Context) {
                     for (item in toStart) {
                         val job = launch {
                             try {
-                                downloadChapter(item) { progressTrigger.trySend(Unit) }
+                                downloadChapter(
+                                    item = item,
+                                    globalPageLimiter = globalPageLimiter,
+                                    canAutoRetry = { synchronized(queueLock) { item.chapterId !in retriedChapters } },
+                                    onAutoRetryScheduled = {
+                                        synchronized(queueLock) {
+                                            retriedChapters.add(item.chapterId)
+                                            retryNotBefore[item.chapterId] =
+                                                SystemClock.elapsedRealtime() + CHAPTER_RETRY_DELAY_MS
+                                        }
+                                    },
+                                    onCompleted = {
+                                        synchronized(queueLock) {
+                                            retriedChapters.remove(item.chapterId)
+                                            retryNotBefore.remove(item.chapterId)
+                                        }
+                                    },
+                                ) { progressTrigger.trySend(Unit) }
                             } finally {
                                 synchronized(queueLock) {
                                     activeSources.remove(item.chapterId)
@@ -311,7 +350,20 @@ class Downloads(private val context: Context) {
 
                     val activeCount = synchronized(queueLock) { activeSources.size }
                     val hasMorePending = _queue.value.any { it.error == null }
-                    if (activeCount == 0 && (!hasMorePending || toStart.isEmpty())) break
+                    if (activeCount == 0 && toStart.isEmpty()) {
+                        if (!hasMorePending) break
+                        val nextRetryAt = synchronized(queueLock) {
+                            _queue.value
+                                .filter { it.error == null }
+                                .mapNotNull { retryNotBefore[it.chapterId] }
+                                .minOrNull()
+                        } ?: break
+                        val waitMs = nextRetryAt - SystemClock.elapsedRealtime()
+                        if (waitMs > 0L) {
+                            withTimeoutOrNull(waitMs) { queueChanged.receive() }
+                        }
+                        continue
+                    }
                     queueChanged.receive()
                 }
             } finally {
@@ -321,57 +373,127 @@ class Downloads(private val context: Context) {
         }
     }
 
-    /** Downloads all pages of a single chapter sequentially. */
-    private suspend fun downloadChapter(item: DownloadItem, onProgressTick: () -> Unit) {
+    /** Downloads all missing/invalid pages of a single chapter in parallel with validation and retries. */
+    private suspend fun downloadChapter(
+        item: DownloadItem,
+        globalPageLimiter: Semaphore,
+        canAutoRetry: () -> Boolean,
+        onAutoRetryScheduled: () -> Unit,
+        onCompleted: () -> Unit,
+        onProgressTick: () -> Unit,
+    ) {
         val app = context.applicationContext as SumikaApplication
+        val startedAt = SystemClock.elapsedRealtime()
         try {
-            val chapter = app.library.chapter(item.chapterId) ?: error("Chapter not found")
-            val manga = app.library.mangaOnce(item.mangaId) ?: error("Series not found")
+            val chapter = app.library.chapter(item.chapterId) ?: throw PermanentChapterError("Chapter not found")
+            val manga = app.library.mangaOnce(item.mangaId) ?: throw PermanentChapterError("Series not found")
             val any = app.library.source(manga.source)
-            if (any is io.github.cascodombra.sumika.local.LocalSource) error("Local files are already on the device")
-            val source = any as? HttpSource ?: error("The extension for this series is not installed")
-            val pages = app.library.pages(chapter, manga)
-            if (pages.isEmpty()) error("No pages")
-            val dir = chapterDir(item.mangaId, item.chapterId).apply { mkdirs() }
-            pages.forEachIndexed { i, page ->
-                if (_queue.value.none { it.chapterId == item.chapterId }) throw CancellationException(CANCELLED)
-                val file = File(dir, i.toString())
-                if (file.length() == 0L) {
-                    if (page.imageUrl.isNullOrEmpty()) page.imageUrl = source.getImageUrl(page)
-                    val tmp = File(dir, "$i.part")
-                    source.getImage(page).use { r -> tmp.outputStream().use { r.body.byteStream().copyTo(it) } }
-                    if (tmp.length() == 0L || !tmp.renameTo(file)) error("Could not save page ${i + 1}")
-                }
-                _queue.update { q ->
-                    q.map { if (it.chapterId == item.chapterId) it.copy(done = i + 1, total = pages.size) else it }
-                }
-                onProgressTick()
+            if (any is io.github.cascodombra.sumika.local.LocalSource) {
+                throw PermanentChapterError("Local files are already on the device")
             }
+            val source = any as? HttpSource
+                ?: throw PermanentChapterError("The extension for this series is not installed")
+            val pages = app.library.pages(chapter, manga)
+            if (pages.isEmpty()) throw PermanentChapterError("No pages")
+            val dir = chapterDir(item.mangaId, item.chapterId).apply { mkdirs() }
+            val initialProgress = AtomicBoolean(true)
+            val stats = downloadChapterPages(
+                dir = dir,
+                pageCount = pages.size,
+                initialImageUrl = { i -> pages[i].imageUrl },
+                resolveImageUrl = { i -> source.getImageUrl(pages[i]).also { pages[i].imageUrl = it } },
+                fetchImage = { i, url, onStream ->
+                    pages[i].imageUrl = url
+                    source.getImage(pages[i], existingSize = 0L).use { response ->
+                        onStream(response.body.byteStream())
+                    }
+                },
+                validator = { file -> validateImageFile(file, ::decodeImageBoundsValid) },
+                globalLimiter = globalPageLimiter,
+                maxPagesPerChapter = MAX_PAGES_PER_CHAPTER,
+                isCancelled = { _queue.value.none { it.chapterId == item.chapterId } },
+                onProgress = { done, total ->
+                    val reset = initialProgress.compareAndSet(true, false)
+                    _queue.update { q ->
+                        q.map {
+                            if (it.chapterId == item.chapterId) {
+                                val nextDone = if (reset) done else maxOf(it.done, done)
+                                it.copy(done = nextDone, total = total)
+                            } else {
+                                it
+                            }
+                        }
+                    }
+                    onProgressTick()
+                },
+            )
             if (_queue.value.none { it.chapterId == item.chapterId }) throw CancellationException(CANCELLED)
             File(dir, DONE).writeText(pages.size.toString())
-            _downloaded.update { it + item.chapterId }
-            _queue.update { q -> q.filter { it.chapterId != item.chapterId } }
+            if (BuildConfig.DEBUG) {
+                val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+                Log.d(
+                    TAG,
+                    "Chapter ${item.chapterId} (${item.chapterName}): pages=${stats.totalPages} " +
+                        "(fetched=${stats.fetchedPages}, reused=${stats.reusedPages}), " +
+                        "bytes=${stats.bytesDownloaded}, elapsedMs=$elapsedMs",
+                )
+            }
+            synchronized(queueLock) {
+                _downloaded.update { it + item.chapterId }
+                _queue.update { q -> q.filter { it.chapterId != item.chapterId } }
+                onCompleted()
+                saveQueue()
+            }
         } catch (e: CancellationException) {
             // Only remove partial files if the user cancelled this chapter; preserve them on worker stop/pause.
             if (_queue.value.none { it.chapterId == item.chapterId }) {
                 chapterDir(item.mangaId, item.chapterId).deleteRecursively()
+                synchronized(queueLock) { saveQueue() }
             } else {
                 throw e
             }
         } catch (e: Throwable) {
             if (_queue.value.none { it.chapterId == item.chapterId }) {
                 chapterDir(item.mangaId, item.chapterId).deleteRecursively()
+                synchronized(queueLock) { saveQueue() }
                 return
             }
-            // A failed chapter moves to the end with its error, so the rest of the queue goes on.
-            val errorMsg = generateSequence(e) { it.cause }.last().message ?: e.javaClass.simpleName
-            _queue.update { q ->
-                val current = q.firstOrNull { it.chapterId == item.chapterId } ?: return@update q
-                q.filter { it.chapterId != item.chapterId } + current.copy(error = errorMsg)
+            val errorMsg = when (e) {
+                is PermanentChapterError -> e.message ?: "Download failed"
+                is ChapterDownloadException -> e.message ?: "Download failed"
+                else -> generateSequence(e) { it.cause }.last().message?.takeIf { it.isNotBlank() }
+                    ?: e.javaClass.simpleName
+            }
+            if (e !is PermanentChapterError && canAutoRetry()) {
+                // Retry once later in the same run, keeping valid pages already on disk.
+                synchronized(queueLock) {
+                    val current = _queue.value.firstOrNull { it.chapterId == item.chapterId } ?: return@synchronized
+                    onAutoRetryScheduled()
+                    _queue.update { q ->
+                        q.filter { it.chapterId != item.chapterId } + current.copy(error = null)
+                    }
+                    saveQueue()
+                }
+            } else {
+                // A failed chapter moves to the end with its error, so the rest of the queue goes on.
+                synchronized(queueLock) {
+                    val current = _queue.value.firstOrNull { it.chapterId == item.chapterId } ?: return@synchronized
+                    _queue.update { q ->
+                        q.filter { it.chapterId != item.chapterId } + current.copy(error = errorMsg)
+                    }
+                    saveQueue()
+                }
             }
         }
-        saveQueue()
     }
+
+    private fun decodeImageBoundsValid(file: File): Boolean = runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        file.inputStream().buffered().use { BitmapFactory.decodeStream(it, null, opts) }
+        opts.outWidth > 0 && opts.outHeight > 0
+    }.getOrDefault(false)
+
+    private class PermanentChapterError(message: String) : Exception(message)
 
     private fun scan(): Set<Long> =
         root.listFiles()?.flatMap { m -> m.listFiles()?.filter { File(it, DONE).exists() }?.mapNotNull { it.name.toLongOrNull() }.orEmpty() }
@@ -379,12 +501,14 @@ class Downloads(private val context: Context) {
 
     private fun loadQueue(): List<DownloadItem> =
         prefs.getString(KEY, null)?.let { runCatching { json.decodeFromString<List<DownloadItem>>(it) }.getOrNull() }
+            ?.distinctBy { it.chapterId }
             ?.map { it.copy(error = null) }.orEmpty()
 
     private fun saveQueue() = prefs.edit().putString(KEY, json.encodeToString(_queue.value)).apply()
 
     companion object {
         const val WORK = "downloads"
+        private const val TAG = "Downloads"
         private const val KEY = "queue"
         private const val DONE = ".done"
         private const val CANCELLED = "cancelled"
@@ -418,7 +542,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 setForeground(info(rendered))
             }
         }
-        return Result.success()
+        return if (downloads.queue.value.any { it.error == null }) Result.retry() else Result.success()
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = info(render(null))
