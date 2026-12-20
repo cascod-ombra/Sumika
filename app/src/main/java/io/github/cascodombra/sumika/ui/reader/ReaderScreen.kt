@@ -157,6 +157,14 @@ fun ReaderScreen(startChapterId: Long, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val settings by remember { ReaderPrefs.flow(context) }.collectAsState()
+    // Full-size pages can otherwise occupy the shared image cache back on Home.
+    // Keep a small working set, and leave the cache alone between chapters.
+    DisposableEffect(context) {
+        onDispose {
+            val cache = coil3.SingletonImageLoader.get(context).memoryCache
+            if (cache != null && cache.size > 8L * 1024 * 1024) cache.trimToSize(8L * 1024 * 1024)
+        }
+    }
     Immersive(settings.fullscreen)
     KeepScreenOn(settings.keepScreenOn)
     Box(Modifier.fillMaxSize().background(backgroundColor(settings.background))) {
