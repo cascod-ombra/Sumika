@@ -29,6 +29,28 @@ internal data class Suggestions(
     val source: String? = null,
 )
 
+internal fun mergeInterests(entries: List<Interest>): List<Interest> {
+    val anilistByMal = entries.filter { it.anilistId != null && it.malId != null }
+        .associate { it.malId to it.anilistId }
+    return entries.groupBy {
+        val id = it.anilistId ?: anilistByMal[it.malId]
+        when {
+            id != null -> "ani:$id"
+            it.malId != null -> "mal:${it.malId}"
+            else -> "name:${normalizeTitle(it.title)}"
+        }
+    }.values.map { group ->
+        group.first().copy(
+            anilistId = group.firstNotNullOfOrNull { it.anilistId },
+            malId = group.firstNotNullOfOrNull { it.malId },
+            genres = group.flatMap { it.genres.orEmpty().lines() }.filter { it.isNotBlank() }.distinct().joinToString("\n"),
+            finished = group.any { it.finished },
+            recent = group.maxOf { it.recent },
+            score = group.map { it.score }.filter { it > 0 }.average().takeIf { it.isFinite() }?.toInt() ?: 0,
+        )
+    }
+}
+
 internal fun seedsFor(profile: List<Interest>): List<Interest> {
     val identified = profile.filter { it.anilistId != null || it.malId != null }
     val recent = identified.filter { it.recent > 0 }.sortedByDescending { it.recent }

@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.tracking
 
+import io.github.cascodombra.sumika.data.Interest
+import io.github.cascodombra.sumika.data.TOPICS
 import io.github.cascodombra.sumika.data.Track
 import java.io.IOException
 import java.time.ZonedDateTime
@@ -80,6 +82,33 @@ internal class TrackingApi(private val accounts: Accounts, private val service: 
         }
         call(request, identify = true)
         return accounts.owner(service) ?: throw LoginRequired()
+    }
+
+    /** Fetch private lists read-only, scoped to the session that started pagination. */
+    suspend fun interests(type: String, account: Long): List<Interest> {
+        val entries = mutableListOf<Interest>()
+        var page = 1
+        var more: Boolean
+        do {
+            val result = if (service == Service.ANILIST) {
+                val query = "{ Page(page:$page,perPage:50) { pageInfo { hasNextPage } " +
+                    "mediaList(userId:$account,type:$type,sort:UPDATED_TIME_DESC) { status progress " +
+                    "score(format:POINT_100) media { id idMal title { userPreferred } $TOPICS } } } }"
+                call(graph(query), account)
+            } else {
+                val path = "${type.lowercase()}list"
+                val url = "https://api.myanimelist.net/v2/users/@me/$path".toHttpUrl().newBuilder()
+                    .addQueryParameter("limit", "500").addQueryParameter("offset", ((page - 1) * 500).toString())
+                    .addQueryParameter("sort", "list_updated_at").addQueryParameter("fields", "list_status,genres")
+                    .build()
+                call(Request.Builder().url(url).build(), account)
+            }
+            val batch = parseListPage(service, result.toString())
+            entries.addAll(batch.first)
+            more = batch.second && batch.first.isNotEmpty()
+            page++
+        } while (more)
+        return entries
     }
 
     suspend fun sync(link: Track, highest: Int): Track {

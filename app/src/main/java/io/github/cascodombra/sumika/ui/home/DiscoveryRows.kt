@@ -5,7 +5,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.*
+import io.github.cascodombra.sumika.tracking.TrackingApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -31,7 +34,27 @@ internal fun rememberSuggestions(type: String): Suggestions {
         val db = app.library.db
         if (type == "MANGA") db.manga().interests() else db.anime().interests()
     }.collectAsStateWithLifecycle(null)
-    val profile = local ?: return Suggestions()
+    val localProfile = local ?: return Suggestions()
+    val connected by app.tracking.connected.collectAsStateWithLifecycle()
+    val remote by key(type, connected) {
+        produceState(emptyList<Interest>(), type, connected) {
+            supervisorScope {
+                connected.map { service ->
+                    async(Dispatchers.IO) {
+                        try {
+                            val api = TrackingApi(app.tracking, service)
+                            api.interests(type, api.owner())
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                }.forEach { value = value + it.await() }
+            }
+        }
+    }
+    val profile = remember(localProfile, remote) { mergeInterests(localProfile + remote) }
     val api = remember { Discovery(app.http) }
     val catalogue by produceState(catalogues[type]?.data, type) {
         if (catalogues[type]?.fresh() == true) return@produceState

@@ -13,6 +13,28 @@ class SuggestionsTest {
         Interest(id, id + 100, "Series $id", "Action", done, 1, 0)
     private val pool = Catalogue(listOf(title(3)), listOf(title(1), title(2)))
 
+    @Test fun mergeTrackingListsByMappedId() {
+        val local = interest(1)
+        val remote = local.copy(anilistId = null, title = "Alias", finished = true, score = 75)
+        assertEquals(listOf(local.copy(finished = true, score = 75)), mergeInterests(listOf(local, remote)))
+    }
+
+    @Test fun personalListPaginationAndStatuses() {
+        val mal = """{"data":[{"node":{"id":15,"title":"Example","genres":[{"name":"Drama"}]},
+            "list_status":{"status":"dropped","score":4,"num_episodes_watched":2}}],
+            "paging":{"next":"next"}}"""
+        val (entries, more) = parseListPage(Service.MAL, mal)
+        assertTrue(more)
+        assertEquals(40, entries.single().score)
+        assertFalse(entries.single().finished)
+        val ani = """{"Page":{"pageInfo":{"hasNextPage":false},"mediaList":[{"status":"COMPLETED","score":92,
+            "media":{"id":1,"idMal":2,"title":{"userPreferred":"Example"}}}]}}"""
+        val (seen, again) = parseListPage(Service.ANILIST, ani)
+        assertFalse(again)
+        assertEquals(92, seen.single().score)
+        assertTrue(seen.single().finished)
+    }
+
     @Test fun noHistoryOrAccount() {
         assertEquals(3, suggest(emptyList(), emptyList(), emptyList(), pool).recommended.size)
     }
