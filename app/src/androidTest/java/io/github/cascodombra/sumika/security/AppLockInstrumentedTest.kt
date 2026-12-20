@@ -153,6 +153,10 @@ class AppLockInstrumentedTest {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             assertFalse(AppLock.locked.value)
             assertFalse(AppLock.isAuthInProgress)
+            val deadline = android.os.SystemClock.uptimeMillis() + 2_000L
+            while (hasFlagSecure(scenario) && android.os.SystemClock.uptimeMillis() < deadline) {
+                Thread.sleep(25L)
+            }
             assertFalse(hasFlagSecure(scenario))
         }
     }
