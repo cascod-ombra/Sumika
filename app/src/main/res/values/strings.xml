@@ -401,6 +401,8 @@
     <string name="anime_favorite_hint_body">Open an anime source in Explore and tap the star: its most watched series will show up here.</string>
     <string name="anime_library_empty_body">Anime you add from Explore will show up here.</string>
     <string name="anime_filter_unwatched">Unwatched</string>
+    <string name="anime_filter_watching">Watching</string>
+    <string name="library_search_hint">Search your library</string>
     <string name="anime_sort_last_watched">Last watched</string>
     <string name="anime_sort_unwatched">Unwatched episodes</string>
     <string name="anime_sort_latest">Latest episode</string>

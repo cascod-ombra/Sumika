@@ -3,6 +3,8 @@ package io.github.cascodombra.sumika.backup
 import android.content.Context
 import androidx.room.withTransaction
 import io.github.cascodombra.sumika.data.ActivityEntity
+import io.github.cascodombra.sumika.data.AnimeCategoryEntity
+import io.github.cascodombra.sumika.data.AnimeCategoryLink
 import io.github.cascodombra.sumika.data.AnimeEntity
 import io.github.cascodombra.sumika.data.CategoryEntity
 import io.github.cascodombra.sumika.data.ChapterEntity
@@ -45,6 +47,7 @@ data class SumikaBackup(
     val manga: List<BManga> = emptyList(),
     val anime: List<BAnime> = emptyList(),
     val categories: List<BCategory> = emptyList(),
+    val animeCategories: List<BCategory> = emptyList(),
     val settings: Map<String, JsonElement> = emptyMap(),
 ) {
     companion object {
@@ -115,6 +118,7 @@ data class BAnime(
     val malId: Int? = null,
     val episodes: List<BEpisode> = emptyList(),
     val activity: List<BActivity> = emptyList(),
+    val categories: List<String> = emptyList(),
 )
 
 @Serializable
@@ -162,6 +166,9 @@ object Backups {
                     .mapNotNull { a -> urlOf[a.itemId]?.let { BActivity(it, a.day, a.hour, a.millis, a.at) } },
             )
         }
+        val animeCats = db.animeCategories().allOnce()
+        val animeCatName = animeCats.associate { it.id to it.name }
+        val animeLinks = db.animeCategories().linksOnce().groupBy({ it.animeId }, { animeCatName[it.categoryId] })
         val anime = db.anime().keptOnce().map { a ->
             val episodes = db.episodes().list(a.id)
             val urlOf = episodes.associate { it.id to it.url }
@@ -173,6 +180,7 @@ object Backups {
                 },
                 activity.filter { it.kind == ActivityEntity.KIND_ANIME && it.seriesId == a.id }
                     .mapNotNull { x -> urlOf[x.itemId]?.let { BActivity(it, x.day, x.hour, x.millis, x.at) } },
+                categories = animeLinks[a.id].orEmpty().filterNotNull(),
             )
         }
         val settings = if (!withSettings) emptyMap() else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
@@ -180,7 +188,8 @@ object Backups {
             .mapNotNull { (k, v) -> settingToJson(v)?.let { k to it } }.toMap()
         return SumikaBackup(
             createdAt = now, manga = manga, anime = anime,
-            categories = cats.map { BCategory(it.name, it.order) }, settings = settings,
+            categories = cats.map { BCategory(it.name, it.order) },
+            animeCategories = animeCats.map { BCategory(it.name, it.order) }, settings = settings,
         )
     }
 
@@ -276,6 +285,11 @@ object Backups {
                     for (a in m.activity) ids[a.item]?.let { db.activity().insert(ActivityEntity(ActivityEntity.KIND_MANGA, it, id, a.day, a.hour, a.millis, a.at)) }
                 }
             }
+            val animeExisting = db.animeCategories().allOnce().associateBy { it.name }.toMutableMap()
+            for (c in b.animeCategories) if (c.name !in animeExisting) {
+                val id = db.animeCategories().insert(AnimeCategoryEntity(name = c.name, order = c.order))
+                animeExisting[c.name] = AnimeCategoryEntity(id, c.name, c.order)
+            }
             for (a in b.anime) {
                 val found = db.anime().find(a.source, a.url)
                 val id = if (found == null) {
@@ -321,6 +335,8 @@ object Backups {
                 }
                 if (add.isNotEmpty()) db.episodes().insert(add)
                 if (change.isNotEmpty()) db.episodes().update(change)
+                val animeCatIds = a.categories.mapNotNull { animeExisting[it]?.id }
+                if (animeCatIds.isNotEmpty()) db.animeCategories().link(animeCatIds.map { AnimeCategoryLink(id, it) })
                 chapters += a.episodes.size
                 if (a.activity.isNotEmpty()) {
                     val ids = db.episodes().list(id).associate { it.url to it.id }

@@ -336,6 +336,81 @@ interface CategoryDao {
     }
 }
 
+/** Anime categories: kept apart from the manga ones, so each mode has its own list. */
+@Entity(tableName = "anime_category")
+data class AnimeCategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(name = "sort") val order: Int = 0,
+)
+
+@Entity(
+    tableName = "anime_category_link",
+    primaryKeys = ["anime_id", "category_id"],
+    foreignKeys = [
+        ForeignKey(AnimeEntity::class, ["id"], ["anime_id"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(AnimeCategoryEntity::class, ["id"], ["category_id"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("category_id")],
+)
+data class AnimeCategoryLink(
+    @ColumnInfo(name = "anime_id") val animeId: Long,
+    @ColumnInfo(name = "category_id") val categoryId: Long,
+)
+
+@Dao
+interface AnimeCategoryDao {
+    @Query("SELECT * FROM anime_category ORDER BY sort, name COLLATE NOCASE")
+    fun all(): Flow<List<AnimeCategoryEntity>>
+
+    @Query("SELECT * FROM anime_category ORDER BY sort")
+    suspend fun allOnce(): List<AnimeCategoryEntity>
+
+    @Insert
+    suspend fun insert(category: AnimeCategoryEntity): Long
+
+    @Query("UPDATE anime_category SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM anime_category WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM anime_category_link")
+    fun links(): Flow<List<AnimeCategoryLink>>
+
+    @Query("SELECT * FROM anime_category_link")
+    suspend fun linksOnce(): List<AnimeCategoryLink>
+
+    @Query("SELECT category_id FROM anime_category_link WHERE anime_id = :animeId")
+    suspend fun categoriesOf(animeId: Long): List<Long>
+
+    @Query("DELETE FROM anime_category_link WHERE anime_id = :animeId")
+    suspend fun clear(animeId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun link(links: List<AnimeCategoryLink>)
+
+    @Transaction
+    suspend fun setCategories(animeId: Long, ids: List<Long>) {
+        clear(animeId)
+        link(ids.map { AnimeCategoryLink(animeId, it) })
+    }
+}
+
+/** Version 6 -> 7: anime categories. Nothing existing changes. */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `anime_category` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `sort` INTEGER NOT NULL)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `anime_category_link` (`anime_id` INTEGER NOT NULL, `category_id` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`anime_id`, `category_id`), " +
+                "FOREIGN KEY(`anime_id`) REFERENCES `anime`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                "FOREIGN KEY(`category_id`) REFERENCES `anime_category`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_anime_category_link_category_id` ON `anime_category_link` (`category_id`)")
+    }
+}
+
 /** Version 1 -> 2: categories. Existing series and progress are untouched. */
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -403,8 +478,9 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     entities = [
         MangaEntity::class, ChapterEntity::class, CategoryEntity::class, MangaCategory::class,
         AnimeEntity::class, EpisodeEntity::class, ActivityEntity::class, Track::class,
+        AnimeCategoryEntity::class, AnimeCategoryLink::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class SumikaDatabase : RoomDatabase() {
@@ -415,11 +491,12 @@ abstract class SumikaDatabase : RoomDatabase() {
     abstract fun episodes(): EpisodeDao
     abstract fun tracks(): TrackDao
     abstract fun activity(): ActivityDao
+    abstract fun animeCategories(): AnimeCategoryDao
 
     companion object {
         fun build(context: Context): SumikaDatabase =
             Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
     }
 }

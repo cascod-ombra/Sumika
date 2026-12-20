@@ -1,5 +1,10 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.ui.library.LibraryActions
+import io.github.cascodombra.sumika.ui.library.LibraryMenuEntry
+import io.github.cascodombra.sumika.ui.library.CategoryChips
+import io.github.cascodombra.sumika.ui.library.NameDialog
+import io.github.cascodombra.sumika.ui.library.bleed
 import io.github.cascodombra.sumika.ui.common.ListAction
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.ui.draw.blur
@@ -95,6 +100,10 @@ import coil3.toBitmap
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import io.github.cascodombra.sumika.AppPrefs
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.DeleteOutline
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
@@ -129,7 +138,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Pages opened over the anime tabs. */
-enum class AnimeLibraryPage { UPDATES, HISTORY }
+enum class AnimeLibraryPage { UPDATES, HISTORY, CATEGORIES }
 
 /** Navigation state of the anime side. Reset whenever the mode or the tab changes. */
 object AnimeNav {
@@ -158,7 +167,7 @@ private fun engine(): AnimeEngine {
 
 /** Anime Home: same sections as manga, with watch time and last watched on everything. */
 @Composable
-fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
+fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenLibrary: () -> Unit) {
     val context = LocalContext.current
     val engine = engine()
     val library = engine.library
@@ -203,7 +212,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
         if (list.isNotEmpty()) {
             item(key = "history") {
                 Column {
-                    SectionHeader(stringResource(R.string.anime_recent), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY }
+                    SectionHeader(stringResource(R.string.anime_recent), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY; onOpenLibrary() }
                     CoverRow(list, key = { it.anime.id }) { h ->
                         CoverCard(
                             title = h.anime.title,
@@ -217,7 +226,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
         if (updates.isNotEmpty()) {
             item(key = "updates") {
                 Column {
-                    SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES }
+                    SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES; onOpenLibrary() }
                     CoverRow(updates, key = { it.episode.id }) { u ->
                         CoverCard(
                             title = u.animeTitle,
@@ -329,8 +338,8 @@ fun AnimeExplore(onOpenExtensions: () -> Unit) {
 }
 
 private enum class AnimeFilter(val label: Int) {
-    ALL(R.string.library_filter_all), UNWATCHED(R.string.anime_filter_unwatched),
-    NEW(R.string.home_filter_new), COMPLETED(R.string.library_filter_completed),
+    ALL(R.string.library_filter_all), WATCHING(R.string.anime_filter_watching),
+    UNWATCHED(R.string.anime_filter_unwatched), COMPLETED(R.string.library_filter_completed),
 }
 
 private enum class AnimeSort(val label: Int) {
@@ -338,143 +347,243 @@ private enum class AnimeSort(val label: Int) {
     LATEST(R.string.anime_sort_latest), ADDED(R.string.library_sort_added),
 }
 
-/** Anime library: grid with filters and sort, the new-episodes button and the Updates and History pages. */
+/** Filters and sorts the anime library exactly as the manga Library does. */
+private fun arrangeAnime(
+    rows: List<io.github.cascodombra.sumika.data.AnimeLibraryRow>,
+    filter: AnimeFilter,
+    sort: AnimeSort,
+    ascending: Boolean,
+    category: Long?,
+    links: Map<Long, Set<Long>>,
+    query: String,
+): List<io.github.cascodombra.sumika.data.AnimeLibraryRow> {
+    val q = query.trim()
+    val filtered = rows.filter { r ->
+        (q.isEmpty() || r.anime.title.contains(q, ignoreCase = true)) &&
+            (category == null || category in links[r.anime.id].orEmpty()) && when (filter) {
+            AnimeFilter.ALL -> true
+            AnimeFilter.WATCHING -> r.anime.lastWatchedAt > 0 && r.unseen > 0
+            AnimeFilter.UNWATCHED -> r.unseen > 0
+            AnimeFilter.COMPLETED -> r.anime.status == 2 || r.anime.status == 4
+        }
+    }
+    val cmp: Comparator<io.github.cascodombra.sumika.data.AnimeLibraryRow> = when (sort) {
+        AnimeSort.TITLE -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.anime.title }
+        AnimeSort.LAST_WATCHED -> compareBy { it.anime.lastWatchedAt }
+        AnimeSort.UNWATCHED -> compareBy { it.unseen }
+        AnimeSort.LATEST -> compareBy { it.latestUpload ?: 0L }
+        AnimeSort.ADDED -> compareBy { it.anime.dateAdded }
+    }
+    return filtered.sortedWith(if (ascending) cmp else cmp.reversed())
+}
+
+/** Anime library: the same layout and controls as the manga Library (shared components in ui/library). */
 @Composable
 fun AnimeLibrary() {
     when (AnimeNav.libraryPage) {
         AnimeLibraryPage.UPDATES -> { AnimeUpdatesPage(); return }
         AnimeLibraryPage.HISTORY -> { AnimeHistoryPage(); return }
+        AnimeLibraryPage.CATEGORIES -> { AnimeCategoriesPage(); return }
         null -> Unit
     }
     val context = LocalContext.current
     val engine = engine()
     val library = engine.library
-    val res = context.resources
     val rows by remember { library.library() }.collectAsStateWithLifecycle(null)
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
     val progress by engine.updater.progress.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableStateOf(AnimeFilter.ALL) }
-    var sort by rememberSaveable { mutableStateOf(AnimeSort.LAST_WATCHED) }
+    var sort by rememberSaveable { mutableStateOf(runCatching { AnimeSort.valueOf(AppPrefs.animeLibrarySort(context)) }.getOrDefault(AnimeSort.LAST_WATCHED)) }
+    var ascending by rememberSaveable { mutableStateOf(AppPrefs.animeLibrarySortAsc(context)) }
+    var category by rememberSaveable { mutableStateOf<Long?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    var filterMenu by remember { mutableStateOf(false) }
-    var sortMenu by remember { mutableStateOf(false) }
-
-    val shown = remember(rows, filter, sort, query) {
-        val q = query.trim().lowercase()
-        rows.orEmpty()
-            .filter { q.isEmpty() || it.anime.title.lowercase().contains(q) }
-            .filter {
-                when (filter) {
-                    AnimeFilter.ALL -> true
-                    AnimeFilter.UNWATCHED -> it.unseen > 0
-                    AnimeFilter.NEW -> it.fresh > 0
-                    AnimeFilter.COMPLETED -> it.anime.status == 2 || it.anime.status == 4
-                }
-            }
-            .let { list ->
-                when (sort) {
-                    AnimeSort.LAST_WATCHED -> list.sortedByDescending { it.anime.lastWatchedAt }
-                    AnimeSort.TITLE -> list.sortedBy { it.anime.title.lowercase() }
-                    AnimeSort.UNWATCHED -> list.sortedByDescending { it.unseen }
-                    AnimeSort.LATEST -> list.sortedByDescending { it.latestUpload ?: 0 }
-                    AnimeSort.ADDED -> list.sortedByDescending { it.anime.dateAdded }
-                }
-            }
+    var newCategory by remember { mutableStateOf(false) }
+    var categoriesFor by remember { mutableStateOf<Long?>(null) }
+    val links = remember(linkList) { linkList.groupBy({ it.animeId }, { it.categoryId }).mapValues { it.value.toSet() } }
+    val shown = remember(rows, filter, sort, ascending, category, links, query) {
+        arrangeAnime(rows.orEmpty(), filter, sort, ascending, category, links, query)
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        columns = GridCells.Adaptive(108.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column {
-                ScreenHeader(stringResource(R.string.tab_library)) {
-                    // Filters and sort behind two icons, as in the manga Library: no rows of chips.
-                    Box {
-                        IconButton(onClick = { filterMenu = true }) {
-                            androidx.compose.material3.BadgedBox(badge = {
-                                if (filter != AnimeFilter.ALL) androidx.compose.material3.Badge(containerColor = SumikaColors.accent)
-                            }) { Icon(Icons.Outlined.FilterList, stringResource(R.string.library_filter), tint = SumikaColors.textPrimary) }
-                        }
-                        LibraryMenu(filterMenu, { filterMenu = false }, AnimeFilter.entries.map { stringResource(it.label) }, filter.ordinal) {
-                            filter = AnimeFilter.entries[it]
-                        }
-                    }
-                    Box {
-                        IconButton(onClick = { sortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Outlined.Sort, stringResource(R.string.library_sort), tint = SumikaColors.textPrimary)
-                        }
-                        LibraryMenu(sortMenu, { sortMenu = false }, AnimeSort.entries.map { stringResource(it.label) }, sort.ordinal) {
-                            sort = AnimeSort.entries[it]
-                        }
-                    }
-                    IconButton(onClick = { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY }) {
-                        Icon(Icons.Outlined.History, stringResource(R.string.library_history), tint = SumikaColors.textPrimary)
-                    }
-                    if (progress.running) {
-                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                        }
-                    } else {
-                        IconButton(onClick = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }) {
-                            Icon(Icons.Outlined.Sync, stringResource(R.string.anime_check_updates), tint = SumikaColors.textPrimary)
-                        }
-                    }
-                }
-                if (progress.running) {
-                    Text(stringResource(R.string.updates_checking, progress.done, progress.total), color = SumikaColors.textSecondary, fontSize = 13.sp)
-                    Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = { if (progress.total == 0) 0f else progress.done / progress.total.toFloat() },
-                        color = SumikaColors.accent,
-                        trackColor = SumikaColors.cardSurface,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else if (progress.lastRunAt > 0) {
-                    Text(
-                        pluralStringResource(R.plurals.anime_updates_result, progress.found.size, progress.found.size, TimeFormat.ago(res, progress.lastRunAt)),
-                        color = SumikaColors.textSecondary, fontSize = 13.sp,
-                    )
-                }
-                NavigationRow(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), stringResource(R.string.anime_updates_sub)) {
-                    AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
-                }
-                SearchField(
-                    value = query,
-                    onValueChange = { query = it },
-                    hint = stringResource(R.string.explore_search_hint),
-                    onSearch = {},
-                    onClear = { query = "" },
-                    modifier = Modifier.padding(vertical = 6.dp),
+            ScreenHeader(stringResource(R.string.tab_library), modifier = Modifier.bleed(16.dp)) {
+                LibraryActions(
+                    filters = AnimeFilter.entries.map { stringResource(it.label) },
+                    filter = filter.ordinal,
+                    onFilter = { filter = AnimeFilter.entries[it] },
+                    sorts = AnimeSort.entries.map { stringResource(it.label) },
+                    sort = sort.ordinal,
+                    ascending = ascending,
+                    onSort = { i ->
+                        val s = AnimeSort.entries[i]
+                        if (s == sort) ascending = !ascending else { sort = s; ascending = s == AnimeSort.TITLE }
+                        AppPrefs.setAnimeLibrarySort(context, sort.name)
+                        AppPrefs.setAnimeLibrarySortAsc(context, ascending)
+                    },
+                    onHistory = { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY },
+                    checkLabel = stringResource(R.string.anime_check_updates),
+                    running = progress.running,
+                    fresh = rows.orEmpty().sumOf { it.fresh },
+                    onCheck = {
+                        if (!progress.running) scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) }
+                        AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
+                    },
+                    menu = listOf(
+                        LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES },
+                        LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES },
+                    ),
                 )
             }
         }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            CategoryChips(categories.map { it.id to it.name }, category, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            SearchField(
+                value = query,
+                onValueChange = { query = it },
+                hint = stringResource(R.string.library_search_hint),
+                onSearch = {},
+                onClear = { query = "" },
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
         if (rows != null && shown.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                if (rows.orEmpty().isEmpty()) {
-                    EmptyState(stringResource(R.string.library_empty_title), stringResource(R.string.anime_library_empty_body), icon = Icons.Outlined.Movie)
-                } else {
-                    EmptyState(stringResource(R.string.library_empty_title), stringResource(R.string.library_empty_filtered))
-                }
+                EmptyState(
+                    title = stringResource(R.string.library_empty_title),
+                    body = stringResource(if (rows.orEmpty().isEmpty()) R.string.anime_library_empty_body else R.string.library_empty_filtered),
+                    icon = Icons.Outlined.Movie,
+                )
+            }
+        } else if (shown.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    pluralStringResource(R.plurals.library_count, shown.size, shown.size),
+                    color = SumikaColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
         }
         items(shown.size, key = { shown[it].anime.id }) { i ->
             val row = shown[i]
+            val source = library.source(row.anime.source)
             CoverCard(
                 title = row.anime.title,
-                cover = animeCoverRequest(context, library.source(row.anime.source), row.anime.thumbnailUrl),
-                subtitle = if (row.anime.watchMillis > 0) TimeFormat.duration(res, row.anime.watchMillis) + " · " + TimeFormat.ago(res, row.anime.lastWatchedAt) else null,
+                cover = animeCoverRequest(context, source, row.anime.thumbnailUrl),
+                subtitle = source?.name,
                 badge = when {
                     row.fresh > 0 -> stringResource(R.string.library_badge_new, row.fresh)
                     row.unseen > 0 -> row.unseen.toString()
                     else -> null
                 },
                 badgeAccent = row.fresh > 0,
+                onLongClick = { categoriesFor = row.anime.id },
             ) { AnimeNav.openAnime = row.anime.id }
         }
     }
+    if (newCategory) {
+        NameDialog(stringResource(R.string.categories_add), "", onDismiss = { newCategory = false }) { name ->
+            newCategory = false
+            if (name.isNotBlank()) scope.launch { library.addCategory(name) }
+        }
+    }
+    categoriesFor?.let { id -> AnimeCategoryDialog(id) { categoriesFor = null } }
+}
+
+/** Anime categories: create, rename and delete, like the manga Categories page. */
+@Composable
+private fun AnimeCategoriesPage() {
+    val library = engine().library
+    val scope = rememberCoroutineScope()
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val links by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    var editing by remember { mutableStateOf<io.github.cascodombra.sumika.data.AnimeCategoryEntity?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    BackHandler { AnimeNav.libraryPage = null }
+    io.github.cascodombra.sumika.ui.library.SubPage(
+        title = stringResource(R.string.library_categories),
+        onBack = { AnimeNav.libraryPage = null },
+        actions = { IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary) } },
+    ) {
+        if (categories.isEmpty()) {
+            item { EmptyState(stringResource(R.string.categories_empty_title), stringResource(R.string.categories_empty_body), icon = Icons.Outlined.Category) }
+        }
+        items(categories.size, key = { categories[it].id }) { i ->
+            val c = categories[i]
+            val count = links.count { it.categoryId == c.id }
+            Row(Modifier.fillMaxWidth().clickable { editing = c }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(c.name, color = SumikaColors.textPrimary, fontWeight = FontWeight.Medium)
+                    Text(pluralStringResource(R.plurals.library_count, count, count), color = SumikaColors.textSecondary, fontSize = 13.sp)
+                }
+                Icon(Icons.Outlined.Edit, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                IconButton(onClick = { scope.launch { library.deleteCategory(c.id) } }) {
+                    Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.categories_delete), tint = SumikaColors.textSecondary)
+                }
+            }
+        }
+    }
+    if (creating || editing != null) {
+        NameDialog(
+            title = stringResource(if (creating) R.string.categories_add else R.string.categories_rename),
+            initial = editing?.name.orEmpty(),
+            onDismiss = { creating = false; editing = null },
+        ) { name ->
+            val target = editing
+            scope.launch { if (target == null) library.addCategory(name) else library.renameCategory(target.id, name) }
+            creating = false
+            editing = null
+        }
+    }
+}
+
+/** Picks the categories of one anime (long press in the Library, or its page). */
+@Composable
+internal fun AnimeCategoryDialog(animeId: Long, onDismiss: () -> Unit) {
+    val library = engine().library
+    val scope = rememberCoroutineScope()
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val chosen = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
+    LaunchedEffect(animeId) { chosen.clear(); chosen.addAll(library.categoriesOf(animeId)) }
+    io.github.cascodombra.sumika.designsystem.components.GlassDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SumikaColors.elevatedSurface,
+        title = { Text(stringResource(R.string.categories_pick), color = SumikaColors.textPrimary) },
+        text = {
+            Column {
+                if (categories.isEmpty()) Text(stringResource(R.string.categories_empty_body), color = SumikaColors.textSecondary)
+                categories.forEach { c ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { if (c.id in chosen) chosen.remove(c.id) else chosen.add(c.id) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(
+                            checked = c.id in chosen,
+                            onCheckedChange = { if (it) chosen.add(c.id) else chosen.remove(c.id) },
+                            colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = SumikaColors.accent, checkmarkColor = SumikaColors.onAccent),
+                        )
+                        Text(c.name, color = SumikaColors.textPrimary)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { scope.launch { library.setCategories(animeId, chosen.toList()); onDismiss() } }) {
+                Text(stringResource(R.string.ok), color = SumikaColors.accent)
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
+    )
 }
 
 @Composable

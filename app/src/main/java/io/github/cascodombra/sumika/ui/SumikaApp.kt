@@ -178,7 +178,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 val anime = mode == ContentMode.ANIME
                 when (tab) {
                     Tab.HOME -> if (anime) {
-                        AnimeHome(header = { HomeHeader(modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE })
+                        AnimeHome(header = { HomeHeader(modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE }, onOpenLibrary = { tab = Tab.LIBRARY })
                     } else if (mode != null) {
                         MangaHome(
                             header = { HomeHeader(modeSwitch) },

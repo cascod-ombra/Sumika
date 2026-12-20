@@ -52,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import io.github.cascodombra.sumika.designsystem.components.SearchField
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -140,14 +141,14 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     var sort by rememberSaveable { mutableStateOf(runCatching { LibrarySort.valueOf(AppPrefs.librarySort(context)) }.getOrDefault(LibrarySort.LAST_READ)) }
     var ascending by rememberSaveable { mutableStateOf(AppPrefs.librarySortAsc(context)) }
     var category by rememberSaveable { mutableStateOf<Long?>(null) }
-    var filterMenu by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var newCategory by remember { mutableStateOf(false) }
     var categoriesFor by remember { mutableStateOf<Long?>(null) }
-    var sortMenu by remember { mutableStateOf(false) }
-    var moreMenu by remember { mutableStateOf(false) }
     val links = remember(linkList) { linkList.groupBy({ it.mangaId }, { it.categoryId }).mapValues { it.value.toSet() } }
-    val shown = remember(rows, filter, sort, ascending, category, links, downloadedSeries) {
+    val shown = remember(rows, filter, sort, ascending, category, links, downloadedSeries, query) {
+        val q = query.trim()
         arrangeLibrary(rows.orEmpty(), filter, sort, ascending, category, links, downloadedSeries)
+            .filter { q.isEmpty() || it.manga.title.contains(q, ignoreCase = true) }
     }
     val res = context.resources
 
@@ -160,107 +161,48 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             ScreenHeader(stringResource(R.string.tab_library), modifier = Modifier.bleed(16.dp)) {
-                // Filters live behind one icon, so the page keeps a single row of chips (the categories).
-                Box {
-                    IconButton(onClick = { filterMenu = true }) {
-                        androidx.compose.material3.BadgedBox(badge = {
-                            if (filter != LibraryFilter.ALL) androidx.compose.material3.Badge(containerColor = SumikaColors.accent)
-                        }) {
-                            Icon(Icons.Outlined.FilterList, stringResource(R.string.library_filter), tint = SumikaColors.textPrimary)
-                        }
-                    }
-                    DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
-                        LibraryFilter.entries.forEach { f ->
-                            DropdownMenuItem(
-                                text = { Text(stringResource(f.label), color = if (f == filter) SumikaColors.accent else SumikaColors.textPrimary) },
-                                trailingIcon = { if (f == filter) Icon(Icons.Outlined.Check, null, tint = SumikaColors.accent) },
-                                onClick = { filter = f; filterMenu = false },
-                            )
-                        }
-                    }
-                }
-                Box {
-                    IconButton(onClick = { sortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Outlined.Sort, stringResource(R.string.library_sort), tint = SumikaColors.textPrimary)
-                    }
-                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
-                        LibrarySort.entries.forEach { s ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(s.label) + if (s == sort) (if (ascending) "  ↑" else "  ↓") else "",
-                                        color = if (s == sort) SumikaColors.accent else SumikaColors.textPrimary,
-                                    )
-                                },
-                                onClick = {
-                                    // A new sort starts in its natural direction: A→Z for titles, newest/most first for the rest.
-                                    if (s == sort) ascending = !ascending else { sort = s; ascending = s == LibrarySort.TITLE }
-                                    AppPrefs.setLibrarySort(context, sort.name)
-                                    AppPrefs.setLibrarySortAsc(context, ascending)
-                                },
-                            )
-                        }
-                    }
-                }
-                IconButton(onClick = { onPage(LibraryPage.HISTORY) }) {
-                    Icon(Icons.Outlined.History, stringResource(R.string.library_history), tint = SumikaColors.textPrimary)
-                }
-                // Check the library for new chapters, then show what was found; the dot counts new ones.
-                val freshTotal = rows.orEmpty().sumOf { it.fresh }
-                IconButton(onClick = {
-                    if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
-                    onPage(LibraryPage.UPDATES)
-                }) {
-                    if (progress.running) {
-                        CircularProgressIndicator(color = SumikaColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                    } else {
-                        androidx.compose.material3.BadgedBox(badge = {
-                            if (freshTotal > 0) androidx.compose.material3.Badge(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent) {
-                                Text(if (freshTotal > 99) "99+" else freshTotal.toString())
-                            }
-                        }) {
-                            Icon(Icons.Outlined.NewReleases, stringResource(R.string.library_check_updates), tint = SumikaColors.textPrimary)
-                        }
-                    }
-                }
-                Box {
-                    IconButton(onClick = { moreMenu = true }) {
-                        Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = SumikaColors.textPrimary)
-                    }
-                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_updates), color = SumikaColors.textPrimary) },
-                            leadingIcon = { Icon(Icons.Outlined.NewReleases, null, tint = SumikaColors.textPrimary) },
-                            onClick = { moreMenu = false; onPage(LibraryPage.UPDATES) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_downloads), color = SumikaColors.textPrimary) },
-                            leadingIcon = { Icon(Icons.Outlined.Download, null, tint = SumikaColors.textPrimary) },
-                            onClick = { moreMenu = false; onPage(LibraryPage.DOWNLOADS) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_categories), color = SumikaColors.textPrimary) },
-                            leadingIcon = { Icon(Icons.Outlined.Category, null, tint = SumikaColors.textPrimary) },
-                            onClick = { moreMenu = false; onPage(LibraryPage.CATEGORIES) },
-                        )
-                    }
-                }
+                LibraryActions(
+                    filters = LibraryFilter.entries.map { stringResource(it.label) },
+                    filter = filter.ordinal,
+                    onFilter = { filter = LibraryFilter.entries[it] },
+                    sorts = LibrarySort.entries.map { stringResource(it.label) },
+                    sort = sort.ordinal,
+                    ascending = ascending,
+                    onSort = { i ->
+                        val s = LibrarySort.entries[i]
+                        // A new sort starts in its natural direction: A→Z for titles, newest/most first for the rest.
+                        if (s == sort) ascending = !ascending else { sort = s; ascending = s == LibrarySort.TITLE }
+                        AppPrefs.setLibrarySort(context, sort.name)
+                        AppPrefs.setLibrarySortAsc(context, ascending)
+                    },
+                    onHistory = { onPage(LibraryPage.HISTORY) },
+                    checkLabel = stringResource(R.string.library_check_updates),
+                    running = progress.running,
+                    fresh = rows.orEmpty().sumOf { it.fresh },
+                    onCheck = {
+                        if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
+                        onPage(LibraryPage.UPDATES)
+                    },
+                    menu = listOf(
+                        LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates)) { onPage(LibraryPage.UPDATES) },
+                        LibraryMenuEntry(Icons.Outlined.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) },
+                        LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { onPage(LibraryPage.CATEGORIES) },
+                    ),
+                )
             }
         }
-        // One row: all, the user's categories, and + to make a new one.
         item(span = { GridItemSpan(maxLineSpan) }) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.bleed(16.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-                item { PillChip(stringResource(R.string.categories_all), category == null) { category = null } }
-                items(categories, key = { it.id }) { c -> PillChip(c.name, category == c.id) { category = if (category == c.id) null else c.id } }
-                item {
-                    Box(
-                        Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                            .border(1.dp, SumikaColors.textPrimary.copy(alpha = 0.22f), androidx.compose.foundation.shape.CircleShape)
-                            .clickable { newCategory = true },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary, modifier = Modifier.size(20.dp)) }
-                }
-            }
+            CategoryChips(categories.map { it.id to it.name }, category, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            SearchField(
+                value = query,
+                onValueChange = { query = it },
+                hint = stringResource(R.string.library_search_hint),
+                onSearch = {},
+                onClear = { query = "" },
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
         if (rows != null && shown.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {

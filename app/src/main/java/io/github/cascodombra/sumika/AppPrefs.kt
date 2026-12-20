@@ -95,6 +95,10 @@ object AppPrefs {
     fun setLibrarySort(context: Context, key: String) = prefs(context).edit().putString("library_sort", key).apply()
     fun librarySortAsc(context: Context): Boolean = prefs(context).getBoolean("library_sort_asc", false)
     fun setLibrarySortAsc(context: Context, on: Boolean) = prefs(context).edit().putBoolean("library_sort_asc", on).apply()
+    fun animeLibrarySort(context: Context): String = prefs(context).getString("anime_library_sort", "LAST_WATCHED")!!
+    fun setAnimeLibrarySort(context: Context, key: String) = prefs(context).edit().putString("anime_library_sort", key).apply()
+    fun animeLibrarySortAsc(context: Context): Boolean = prefs(context).getBoolean("anime_library_sort_asc", false)
+    fun setAnimeLibrarySortAsc(context: Context, on: Boolean) = prefs(context).edit().putBoolean("anime_library_sort_asc", on).apply()
 
     /** Downloads: only on Wi-Fi, and delete a chapter once read. */
     fun downloadWifiOnly(context: Context): Boolean = prefs(context).getBoolean("download_wifi_only", true)
