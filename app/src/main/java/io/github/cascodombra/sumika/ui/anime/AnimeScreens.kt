@@ -690,8 +690,15 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         library.setCoverColor(animeId, color?.toArgb())
     }
     LaunchedEffect(a.id, a.initialized) {
-        if (!a.initialized || System.currentTimeMillis() - a.scoresAt < SCORES_AFTER_MS) return@LaunchedEffect
-        runCatching { app.scores.find(a.title, "ANIME") }.onSuccess { library.saveScores(animeId, it, SCORES_AFTER_MS, 3 * 3600 * 1000L) }
+        if (!a.initialized) return@LaunchedEffect
+        val cached = System.currentTimeMillis() - a.scoresAt < SCORES_AFTER_MS
+        if (cached && (a.malScore != null || a.malId == null || a.anilistId == null)) return@LaunchedEffect
+        runCatching {
+            if (cached && a.malId != null && a.anilistId != null) {
+                val mean = app.scores.missingMean(a.malId, "ANIME") ?: return@LaunchedEffect
+                io.github.cascodombra.sumika.data.Scores(a.anilistId, a.malId, a.anilistScore, mean)
+            } else app.scores.find(a.title, "ANIME")
+        }.onSuccess { if (it != null) library.saveScores(a.id, it, SCORES_AFTER_MS, 3 * 3600 * 1000L) }
     }
 
     val target = a.coverColor?.takeIf { ThemeState.coverColors }?.let { Color(it) } ?: SumikaColors.accent
@@ -761,26 +768,29 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 val by = listOfNotNull(a.author, a.artist?.takeIf { it != a.author }).joinToString(" · ")
                 if (by.isNotBlank()) Text(by, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                AnimeScores(a)
+                io.github.cascodombra.sumika.ui.common.PublicScores("anime", a.anilistId, a.anilistScore, a.malId, a.malScore)
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Row(
-                            Modifier.clip(RoundedCornerShape(50))
-                                .border(1.dp, if (a.favorite) accent else SumikaColors.textSecondary, RoundedCornerShape(50))
-                                .clickable { scope.launch { library.setFavorite(a.id, !a.favorite) } }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                if (a.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, null,
-                                tint = if (a.favorite) accent else SumikaColors.textPrimary, modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                stringResource(if (a.favorite) R.string.manga_in_library else R.string.manga_add_library),
-                                color = if (a.favorite) accent else SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50))
+                                    .border(1.dp, if (a.favorite) accent else SumikaColors.textSecondary, RoundedCornerShape(50))
+                                    .clickable { scope.launch { library.setFavorite(a.id, !a.favorite) } }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    if (a.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, null,
+                                    tint = if (a.favorite) accent else SumikaColors.textPrimary, modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    stringResource(if (a.favorite) R.string.manga_in_library else R.string.manga_add_library),
+                                    color = if (a.favorite) accent else SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            io.github.cascodombra.sumika.tracking.TrackingButton(a.id, "anime", a.title)
                         }
                         if (next != null) {
                             Spacer(Modifier.height(8.dp))
@@ -798,7 +808,6 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 }
             }
         }
-        item { io.github.cascodombra.sumika.tracking.TrackingButton(a.id, "anime", a.title) }
         val description = a.description
         if (!description.isNullOrBlank()) item {
             var open by remember { mutableStateOf(false) }
@@ -972,44 +981,6 @@ private fun CircleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
     }
 }
 
-/** AniList and MyAnimeList scores, like on the manga page; tapping opens the entry. */
-@Composable
-private fun AnimeScores(a: AnimeEntity) {
-    val context = LocalContext.current
-    if (a.anilistScore == null && a.malScore == null) return
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        a.malScore?.let { score ->
-            ScoreTag("MAL", String.format(java.util.Locale.ENGLISH, "%.2f", score), Color(0xFF6C8CD5)) {
-                a.malId?.let { context.openUrl("https://myanimelist.net/anime/$it") }
-            }
-        }
-        a.anilistScore?.let { score ->
-            ScoreTag("AniList", "$score%", Color(0xFF3DB4F2)) { a.anilistId?.let { context.openUrl("https://anilist.co/anime/$it") } }
-        }
-    }
-}
-
-@Composable
-private fun ScoreTag(name: String, value: String, color: Color, onClick: () -> Unit) {
-    Row(
-        Modifier.clip(RoundedCornerShape(6.dp)).background(SumikaColors.cardSurface).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(name, color = color, fontSize = 12.sp, fontWeight = FontWeight.Black)
-        Spacer(Modifier.width(6.dp))
-        Text(value, color = SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-private fun android.content.Context.openUrl(url: String) {
-    runCatching {
-        startActivity(
-            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-    }
-}
 
 /** The ⋮ menu of an anime page. */
 @Composable

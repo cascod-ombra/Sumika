@@ -14,7 +14,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.foundation.clickable
 import io.github.cascodombra.sumika.download.DownloadItem
-import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -92,7 +91,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
@@ -203,8 +201,15 @@ fun MangaScreen(
 
     // Voti AniList e MyAnimeList, al massimo una volta alla settimana.
     LaunchedEffect(m.id, m.initialized) {
-        if (!m.initialized || System.currentTimeMillis() - m.scoresAt < SCORES_AFTER_MS) return@LaunchedEffect
-        runCatching { app.scores.find(m.title) }.onSuccess { library.saveScores(mangaId, it, SCORES_AFTER_MS, 3 * 3600 * 1000L) }
+        if (!m.initialized) return@LaunchedEffect
+        val cached = System.currentTimeMillis() - m.scoresAt < SCORES_AFTER_MS
+        if (cached && (m.malScore != null || m.malId == null || m.anilistId == null)) return@LaunchedEffect
+        runCatching {
+            if (cached && m.malId != null && m.anilistId != null) {
+                val mean = app.scores.missingMean(m.malId, "MANGA") ?: return@LaunchedEffect
+                io.github.cascodombra.sumika.data.Scores(m.anilistId, m.malId, m.anilistScore, mean)
+            } else app.scores.find(m.title, "MANGA")
+        }.onSuccess { if (it != null) library.saveScores(m.id, it, SCORES_AFTER_MS, 3 * 3600 * 1000L) }
     }
 
     val target = m.coverColor?.takeIf { ThemeState.coverColors }?.let { Color(it) } ?: SumikaColors.accent
@@ -276,7 +281,6 @@ fun MangaScreen(
                 onRead = { continueWith?.let { onRead(it.id) } },
             )
         }
-        item { io.github.cascodombra.sumika.tracking.TrackingButton(m.id, "manga", m.title) }
         if (!m.description.isNullOrBlank()) item { Description(m.description) }
         if (m.genreList.isNotEmpty()) item { Genres(m.genreList) { onTag(m.source, it) } }
         item {
@@ -585,31 +589,34 @@ private fun InfoRow(
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         val by = listOfNotNull(manga.author, manga.artist?.takeIf { it != manga.author }).joinToString(" · ")
         if (by.isNotBlank()) Text(by, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-        Scores(manga)
+        io.github.cascodombra.sumika.ui.common.PublicScores("manga", manga.anilistId, manga.anilistScore, manga.malId, manga.malScore)
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .border(1.dp, if (manga.favorite) accent else SumikaColors.textSecondary, RoundedCornerShape(50))
-                        .clickable(onClick = onFavorite)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        if (manga.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = null,
-                        tint = if (manga.favorite) accent else SumikaColors.textPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        stringResource(if (manga.favorite) R.string.manga_in_library else R.string.manga_add_library),
-                        color = if (manga.favorite) accent else SumikaColors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f, fill = false)
+                            .clip(RoundedCornerShape(50))
+                            .border(1.dp, if (manga.favorite) accent else SumikaColors.textSecondary, RoundedCornerShape(50))
+                            .clickable(onClick = onFavorite)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (manga.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (manga.favorite) accent else SumikaColors.textPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(if (manga.favorite) R.string.manga_in_library else R.string.manga_add_library),
+                            color = if (manga.favorite) accent else SumikaColors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    io.github.cascodombra.sumika.tracking.TrackingButton(manga.id, "manga", manga.title)
                 }
                 if (continueWith != null) {
                     Spacer(Modifier.height(8.dp))
@@ -635,46 +642,6 @@ private fun InfoRow(
                 Icon(Icons.AutoMirrored.Outlined.MenuBook, stringResource(R.string.manga_read), tint = onAccent, modifier = Modifier.size(28.dp))
             }
         }
-    }
-}
-
-/** Voti AniList e MyAnimeList, come IMDb nelle app di film; toccandoli si apre la scheda. */
-@Composable
-private fun Scores(manga: MangaEntity) {
-    val context = LocalContext.current
-    if (manga.anilistScore == null && manga.malScore == null) return
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        manga.malScore?.let { score ->
-            ScoreChip("MAL", String.format(java.util.Locale.ENGLISH, "%.2f", score), Color(0xFF6C8CD5)) {
-                manga.malId?.let { context.open("https://myanimelist.net/manga/$it") }
-            }
-        }
-        manga.anilistScore?.let { score ->
-            ScoreChip("AniList", "$score%", Color(0xFF3DB4F2)) {
-                manga.anilistId?.let { context.open("https://anilist.co/manga/$it") }
-            }
-        }
-    }
-}
-
-private fun android.content.Context.open(url: String) {
-    runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-}
-
-@Composable
-private fun ScoreChip(name: String, value: String, color: Color, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(SumikaColors.cardSurface)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(name, color = color, fontSize = 12.sp, fontWeight = FontWeight.Black)
-        Spacer(Modifier.width(6.dp))
-        Text(value, color = SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 

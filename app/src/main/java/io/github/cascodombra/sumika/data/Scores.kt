@@ -28,15 +28,7 @@ data class Scores(
     val malFailed: Boolean = false,
 )
 
-/**
- * Voti AniList e MyAnimeList, senza server nostri e senza account: AniList ha un'API pubblica che
- * dà anche l'id MyAnimeList; il voto MAL si legge da Jikan, un'API pubblica non ufficiale che riporta
- * i dati di MyAnimeList. Al sito va solo il titolo della serie.
- *
- * Il rischio vero è abbinare la serie sbagliata: si accetta un risultato solo se uno dei suoi titoli
- * coincide con il nostro (ignorando maiuscole, accenti e punteggiatura). Meglio nessun voto che un voto
- * di un'altra opera.
- */
+/** Match exact title aliases on AniList, then look up the public MAL mean by its mapped ID. */
 class ScoreClient(private val http: OkHttpClient) {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -46,7 +38,7 @@ class ScoreClient(private val http: OkHttpClient) {
         val anilistId = media["id"]?.jsonPrimitive?.intOrNull ?: return@withContext null
         val malId = media["idMal"]?.jsonPrimitive?.intOrNull
         val anilistScore = media["averageScore"]?.jsonPrimitive?.intOrNull ?: media["meanScore"]?.jsonPrimitive?.intOrNull
-        val mal = malId?.let { runCatching { jikanScore(it, type) } }
+        val mal = malId?.let { runCatching { publicMean(it, type) } }
         Scores(anilistId, malId, anilistScore, mal?.getOrNull(), malFailed = mal?.isFailure == true)
     }
 
@@ -80,6 +72,25 @@ class ScoreClient(private val http: OkHttpClient) {
         return names + synonyms
     }
 
+    suspend fun missingMean(id: Int, type: String): Double? = withContext(Dispatchers.IO) {
+        publicMean(id, type)
+    }
+
+    private fun publicMean(id: Int, type: String): Double? {
+        val request = Request.Builder()
+            .url("https://api.myanimelist.net/v2/${type.lowercase()}/$id?fields=mean")
+            .header("X-MAL-CLIENT-ID", io.github.cascodombra.sumika.tracking.MAL_ID)
+            .build()
+        return try {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw java.io.IOException()
+                parseMean(response.body.string())
+            }
+        } catch (_: java.io.IOException) {
+            jikanScore(id, type)
+        }
+    }
+
     private fun jikanScore(malId: Int, type: String): Double? {
         val kind = if (type == "ANIME") "anime" else "manga"
         val request = Request.Builder().url("https://api.jikan.moe/v4/$kind/$malId").build()
@@ -90,6 +101,9 @@ class ScoreClient(private val http: OkHttpClient) {
         return json.parseToJsonElement(text).jsonObject["data"]?.jsonObject?.get("score")?.jsonPrimitive?.doubleOrNull
     }
 }
+
+internal fun parseMean(body: String): Double? =
+    Json.parseToJsonElement(body).jsonObject["mean"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0 && it <= 10 }
 
 /** A recommended title: shown in Home, tapping it searches every installed source for it. */
 data class Recommendation(val anilistId: Int, val title: String, val cover: String?, val votes: Int)

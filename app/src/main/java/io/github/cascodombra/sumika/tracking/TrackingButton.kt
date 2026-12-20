@@ -23,8 +23,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun TrackingButton(id: Long, kind: String, title: String) {
     var open by remember(id) { mutableStateOf(false) }
-    Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-        PillChip("Tracking", false) { open = true }
+    IconButton(onClick = { open = true }) {
+        Icon(Icons.Outlined.Sync, "Tracking", tint = SumikaColors.textPrimary)
     }
     if (!open) return
     val app = LocalContext.current.applicationContext as SumikaApplication

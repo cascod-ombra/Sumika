@@ -116,7 +116,7 @@ interface MangaDao {
 
     @Query(
         "UPDATE manga SET anilist_id = :anilistId, mal_id = :malId, anilist_score = :anilistScore, " +
-            "mal_score = :malScore, scores_at = :now WHERE id = :id",
+            "mal_score = CASE WHEN mal_id = :malId THEN COALESCE(:malScore, mal_score) ELSE :malScore END, scores_at = :now WHERE id = :id",
     )
     suspend fun setScores(id: Long, anilistId: Int?, malId: Int?, anilistScore: Int?, malScore: Double?, now: Long)
 
