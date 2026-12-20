@@ -230,7 +230,7 @@ fun MangaScreen(
     var pickCategories by remember { mutableStateOf(false) }
     var migrating by remember { mutableStateOf(false) }
     fun download(list: List<ChapterEntity>) = downloads.enqueue(
-        list.map { DownloadItem(it.id, m.id, m.title, it.name) },
+        list.map { DownloadItem(it.id, m.id, m.title, it.name, sourceId = m.source) },
     )
     // Multiple selection: a long press starts it, back or ✕ ends it.
     var selecting by remember(mangaId) { mutableStateOf(false) }

@@ -374,6 +374,16 @@
     <string name="settings_update_skip_completed_hint">Series marked as completed by the site are not checked.</string>
     <string name="settings_download_wifi">Only on Wi-Fi</string>
     <string name="settings_download_wifi_hint">Downloads wait for a Wi-Fi connection.</string>
+    <string name="settings_download_parallel">Chapters at the same time</string>
+    <string name="settings_download_parallel_hint">How many chapters download together (up to 2 per source).</string>
+    <plurals name="download_active">
+        <item quantity="one">%1$d chapter · %2$d%%</item>
+        <item quantity="other">%1$d chapters · %2$d%%</item>
+    </plurals>
+    <plurals name="download_active_count">
+        <item quantity="one">%1$d chapter</item>
+        <item quantity="other">%1$d chapters</item>
+    </plurals>
     <string name="settings_delete_after_read">Delete after reading</string>
     <string name="settings_delete_after_read_hint">A downloaded chapter is deleted once you finish it.</string>
     <string name="settings_cache_covers">Cover cache</string>
