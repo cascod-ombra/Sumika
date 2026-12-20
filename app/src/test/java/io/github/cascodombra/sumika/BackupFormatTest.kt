@@ -12,6 +12,9 @@ import io.github.cascodombra.sumika.backup.OHistory
 import io.github.cascodombra.sumika.backup.OManga
 import io.github.cascodombra.sumika.backup.OtherAppBackup
 import io.github.cascodombra.sumika.backup.SumikaBackup
+import io.github.cascodombra.sumika.ui.common.FilterPreset
+import io.github.cascodombra.sumika.ui.common.SavedFilterEntry
+import io.github.cascodombra.sumika.ui.common.SourceFilterPresets
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -99,6 +102,7 @@ class BackupFormatTest {
         assertNull(b.anime.single().note)
         assertFalse(b.categories.single().hidden)
         assertFalse(b.animeCategories.single().hidden)
+        assertTrue(b.filterPresets.isEmpty())
     }
 
     @Test fun `new fields round-trip in backup JSON`() {
@@ -118,6 +122,42 @@ class BackupFormatTest {
             anime = listOf(BAnime(source = 2, url = "/a", title = "Anime", note = "Rewatch")),
             categories = listOf(BCategory("Secret", 1, hidden = true)),
             animeCategories = listOf(BCategory("Hidden Anime", 2, hidden = true)),
+        )
+        val encoded = Json { encodeDefaults = false }.encodeToString(SumikaBackup.serializer(), b).toByteArray()
+        val (back, other) = Backups.read(ByteArrayInputStream(encoded))
+        assertFalse(other)
+        assertEquals(b, back)
+    }
+
+    @Test fun `filter presets round-trip in backup JSON`() {
+        val b = SumikaBackup(
+            createdAt = 1000,
+            filterPresets = listOf(
+                SourceFilterPresets(
+                    source = 42L,
+                    anime = false,
+                    presets = listOf(
+                        FilterPreset(
+                            name = "Top Completed",
+                            isDefault = true,
+                            filters = listOf(
+                                SavedFilterEntry("checkbox", "Completed", 0, bool = true),
+                                SavedFilterEntry("sort", "Sort", 1, num = 2, asc = false),
+                            ),
+                        ),
+                    ),
+                ),
+                SourceFilterPresets(
+                    source = 42L,
+                    anime = true,
+                    presets = listOf(
+                        FilterPreset(
+                            name = "Subbed Only",
+                            filters = listOf(SavedFilterEntry("select", "Language", 0, num = 1)),
+                        ),
+                    ),
+                ),
+            ),
         )
         val encoded = Json { encodeDefaults = false }.encodeToString(SumikaBackup.serializer(), b).toByteArray()
         val (back, other) = Backups.read(ByteArrayInputStream(encoded))
