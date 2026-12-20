@@ -87,6 +87,14 @@ data class ChapterEntity(
 
 @Dao
 interface MangaDao {
+    // A caught-up ongoing series is still eligible. Empty catalogues are not completions.
+    @Query("""SELECT anilist_id AS anilistId, mal_id AS malId, title, genres,
+        (status = 2 AND EXISTS(SELECT 1 FROM chapter WHERE manga_id = manga.id)
+         AND NOT EXISTS(SELECT 1 FROM chapter WHERE manga_id = manga.id AND read = 0)) AS finished,
+        last_read_at AS recent, 0 AS score FROM manga
+        WHERE last_read_at > 0 OR favorite = 1 OR status = 2 ORDER BY last_read_at DESC""")
+    fun interests(): Flow<List<Interest>>
+
     @Query("SELECT * FROM manga WHERE id = :id")
     fun observe(id: Long): Flow<MangaEntity?>
 

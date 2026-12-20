@@ -102,6 +102,14 @@ data class EpisodeUpdateRow(
 
 @Dao
 interface AnimeDao {
+    // A caught-up ongoing series is still eligible. Empty catalogues are not completions.
+    @Query("""SELECT anilist_id AS anilistId, mal_id AS malId, title, genres,
+        (status = 2 AND EXISTS(SELECT 1 FROM episode WHERE anime_id = anime.id)
+         AND NOT EXISTS(SELECT 1 FROM episode WHERE anime_id = anime.id AND seen = 0)) AS finished,
+        last_watched_at AS recent, 0 AS score FROM anime
+        WHERE last_watched_at > 0 OR favorite = 1 OR status = 2 ORDER BY last_watched_at DESC""")
+    fun interests(): Flow<List<Interest>>
+
     @Query("SELECT * FROM anime WHERE id = :id")
     fun observe(id: Long): Flow<AnimeEntity?>
 

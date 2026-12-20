@@ -18,8 +18,6 @@ import androidx.compose.ui.unit.sp
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.Recommendation
-import io.github.cascodombra.sumika.data.recommendations
-import io.github.cascodombra.sumika.data.trending
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.ui.common.CoverCard
 import io.github.cascodombra.sumika.ui.common.CoverRow
@@ -31,8 +29,6 @@ import kotlinx.coroutines.withContext
 internal object HomeRowCache {
     const val TTL = 30 * 60 * 1000L
     val popular = HashMap<String, Pair<Long, List<Any>>>()
-    val trending = HashMap<String, Pair<Long, List<Recommendation>>>()
-    val because = HashMap<String, List<Recommendation>>()
 }
 
 /**
@@ -54,13 +50,23 @@ fun <T : Any> PopularSection(
     val cacheKey = "$sourceId|$sortKey"
     @Suppress("UNCHECKED_CAST")
     val cached = HomeRowCache.popular[cacheKey]?.second as? List<T>
-    val list by produceState(cached.orEmpty(), cacheKey) {
+    var retry by remember(cacheKey) { mutableStateOf(0) }
+    var problem by remember(cacheKey) { mutableStateOf<String?>(null) }
+    val list by produceState(cached.orEmpty(), cacheKey, retry) {
         val hit = HomeRowCache.popular[cacheKey]
+        value = cached.orEmpty()
         if (hit != null && System.currentTimeMillis() - hit.first < HomeRowCache.TTL) return@produceState
-        value = emptyList()
-        runCatching { withContext(Dispatchers.IO) { load(sortKey) } }.onSuccess {
-            HomeRowCache.popular[cacheKey] = System.currentTimeMillis() to it
-            value = it
+        problem = null
+        try {
+            val fresh = withContext(Dispatchers.IO) { load(sortKey).distinctBy(key) }
+            if (fresh.isNotEmpty()) {
+                HomeRowCache.popular[cacheKey] = System.currentTimeMillis() to fresh
+                value = fresh
+            } else problem = "No titles found."
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            problem = "Could not load titles."
         }
     }
     Column {
@@ -71,42 +77,17 @@ fun <T : Any> PopularSection(
         }
         SortChips(options, sortKey) { sortKey = it; PopularSort.save(context, sourceId, it) }
         Spacer(Modifier.padding(top = 10.dp))
-        if (list.isEmpty()) {
+        if (problem != null) {
+            androidx.compose.material3.TextButton(onClick = { retry++ }) {
+                Text("$problem  " + stringResource(R.string.update_retry), color = SumikaColors.textPrimary)
+            }
+        }
+        if (list.isEmpty() && problem == null) {
             Text(stringResource(R.string.home_loading), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        } else {
+        } else if (list.isNotEmpty()) {
             CoverRow(list.take(20), key = key) { card(it) }
         }
     }
-}
-
-/** AniList trending for "MANGA" or "ANIME"; empty while loading or offline. */
-@Composable
-fun rememberTrending(type: String): List<Recommendation> {
-    val app = LocalContext.current.applicationContext as SumikaApplication
-    val list by produceState(HomeRowCache.trending[type]?.second.orEmpty(), type) {
-        val hit = HomeRowCache.trending[type]
-        if (hit != null && System.currentTimeMillis() - hit.first < HomeRowCache.TTL) return@produceState
-        runCatching { app.scores.trending(type, app.http) }.onSuccess {
-            HomeRowCache.trending[type] = System.currentTimeMillis() to it
-            value = it
-        }
-    }
-    return list
-}
-
-/** AniList "if you liked this" for one series only; [exclude] are normalised titles already known. */
-@Composable
-fun rememberBecause(anilistId: Int?, exclude: Set<String>): List<Recommendation> {
-    val app = LocalContext.current.applicationContext as SumikaApplication
-    val k = anilistId?.toString() ?: ""
-    val list by produceState(HomeRowCache.because[k].orEmpty(), k) {
-        if (anilistId == null || HomeRowCache.because[k] != null) return@produceState
-        runCatching { app.scores.recommendations(listOf(anilistId), exclude, app.http) }.onSuccess {
-            HomeRowCache.because[k] = it
-            value = it
-        }
-    }
-    return list
 }
 
 /** A row of AniList titles; tapping one searches it in the sources. */

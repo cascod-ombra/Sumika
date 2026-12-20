@@ -17,7 +17,6 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -38,9 +37,6 @@ import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.HistoryRow
-import io.github.cascodombra.sumika.data.Recommendation
-import io.github.cascodombra.sumika.data.normalizeTitle
-import io.github.cascodombra.sumika.data.recommendations
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.SumikaLogo
@@ -54,13 +50,6 @@ import io.github.cascodombra.sumika.ui.common.SectionHeader
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-/** Home rows that come from the network, kept for the process so switching tabs does not refetch. */
-private object HomeCache {
-    var recSeeds: List<Int> = emptyList()
-    var recs: List<Recommendation> = emptyList()
-    const val TTL = 30 * 60 * 1000L
-}
 
 /**
  * Manga Home: logo and the Manga | Anime switch on top, then "Continue", recently read (with read time
@@ -84,25 +73,15 @@ fun MangaHome(
     val history by remember { library.history(30) }.collectAsStateWithLifecycle(null)
     val updates by remember { library.updates(20) }.collectAsStateWithLifecycle(emptyList())
     val rows by remember { library.library() }.collectAsStateWithLifecycle(emptyList())
-    val favorites = remember { AppPrefs.favoriteSources(context, false).mapNotNull { library.source(it) as? CatalogueSource } }
-    val trending = rememberTrending("MANGA")
-    val known = remember(rows, history) { (rows.map { it.manga.title } + history.orEmpty().map { it.manga.title }).map(::normalizeTitle).toSet() }
-    val becauseOf = remember(history) { history.orEmpty().firstOrNull { it.manga.anilistId != null }?.manga }
-    val because = rememberBecause(becauseOf?.anilistId, known)
+    val extensions by app.extensions.extensions.collectAsStateWithLifecycle()
+    val favorites = remember(extensions) { AppPrefs.favoriteSources(context, false).mapNotNull { library.source(it) as? CatalogueSource } }
+    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("MANGA")
+    val becauseOf = discovery.source
+    val because = discovery.because
+    val recs = discovery.recommended
     val now = remember { System.currentTimeMillis() }
     val left = remember(rows) { unfinished(rows, now, lastAt = { it.manga.lastReadAt }, left = { it.unread }, total = { it.total }) }
     val pick = remember(rows.size) { dailyPick(rows) }
-
-    val seeds = remember(history) { history.orEmpty().mapNotNull { it.manga.anilistId }.distinct().take(6) }
-    val recs by produceState(HomeCache.recs.takeIf { HomeCache.recSeeds == seeds }.orEmpty(), seeds, rows) {
-        if (seeds.isEmpty() || (HomeCache.recSeeds == seeds && HomeCache.recs.isNotEmpty())) return@produceState
-        val exclude = (rows.map { it.manga.title } + history.orEmpty().map { it.manga.title }).map(::normalizeTitle).toSet()
-        runCatching { app.scores.recommendations(seeds, exclude, app.http) }.onSuccess {
-            HomeCache.recSeeds = seeds
-            HomeCache.recs = it
-            value = it
-        }
-    }
 
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
@@ -169,15 +148,20 @@ fun MangaHome(
                 ) { m -> CoverCard(title = m.title, cover = coverRequest(context, src, m.thumbnail_url)) { onOpenCatalogManga(src, m) } }
             }
         }
-        if (favorites.isEmpty()) {
-            item(key = "popular-hint") {
-                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
+        if (becauseOf != null && because.isNotEmpty()) {
+            item(key = "because") { AniListRow(stringResource(R.string.home_because_read, becauseOf), because) { onSearch(it.title) } }
+        }
+        if (recs.isNotEmpty()) {
+            item(key = "recs") {
+                Column {
+                    SectionHeader(stringResource(R.string.home_recommended))
+                    CoverRow(recs, key = { it.anilistId }) { r ->
+                        CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) { onSearch(r.title) }
+                    }
+                }
             }
         }
-        if (becauseOf != null && because.isNotEmpty()) {
-            item(key = "because") { AniListRow(stringResource(R.string.home_because_read, becauseOf.title), because) { onSearch(it.title) } }
-        }
-        val trendingNew = trending.filter { normalizeTitle(it.title) !in known }
+        val trendingNew = discovery.trending
         if (trendingNew.isNotEmpty()) {
             item(key = "trending") { AniListRow(stringResource(R.string.home_trending_manga), trendingNew) { onSearch(it.title) } }
         }
@@ -205,19 +189,14 @@ fun MangaHome(
                 }
             }
         }
-        if (recs.isNotEmpty()) {
-            item(key = "recs") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_recommended))
-                    CoverRow(recs.filter { r -> because.none { it.anilistId == r.anilistId } }, key = { it.anilistId }) { r ->
-                        CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) { onSearch(r.title) }
-                    }
-                }
-            }
-        }
         if (history?.isEmpty() == true && updates.isEmpty() && rows.isEmpty()) {
             item {
                 EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = Icons.Outlined.AutoStories)
+            }
+        }
+        if (favorites.isEmpty()) {
+            item(key = "popular-hint") {
+                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
             }
         }
     }

@@ -65,7 +65,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -103,9 +102,6 @@ import io.github.cascodombra.sumika.data.AnimeEntity
 import io.github.cascodombra.sumika.data.AnimeHistoryRow
 import io.github.cascodombra.sumika.data.EpisodeEntity
 import io.github.cascodombra.sumika.data.MissingSourceException
-import io.github.cascodombra.sumika.data.Recommendation
-import io.github.cascodombra.sumika.data.normalizeTitle
-import io.github.cascodombra.sumika.data.recommendations
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.NavigationRow
@@ -160,17 +156,10 @@ private fun engine(): AnimeEngine {
     return remember { app.animeEngine() }
 }
 
-private object AnimeHomeCache {
-    var recSeeds: List<Int> = emptyList()
-    var recs: List<Recommendation> = emptyList()
-    const val TTL = 30 * 60 * 1000L
-}
-
 /** Anime Home: same sections as manga, with watch time and last watched on everything. */
 @Composable
 fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val context = LocalContext.current
-    val app = context.applicationContext as SumikaApplication
     val engine = engine()
     val library = engine.library
     val res = context.resources
@@ -180,24 +169,14 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val extensions by engine.extensions.extensions.collectAsStateWithLifecycle()
     val favorites = remember(extensions) { AppPrefs.favoriteSources(context, true).mapNotNull { library.source(it) as? AnimeCatalogueSource } }
     val scope = rememberCoroutineScope()
-    val trending = io.github.cascodombra.sumika.ui.home.rememberTrending("ANIME")
-    val known = remember(rows, history) { (rows.map { it.anime.title } + history.orEmpty().map { it.anime.title }).map(::normalizeTitle).toSet() }
-    val becauseOf = remember(history) { history.orEmpty().firstOrNull { it.anime.anilistId != null }?.anime }
-    val because = io.github.cascodombra.sumika.ui.home.rememberBecause(becauseOf?.anilistId, known)
+    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("ANIME")
+    val becauseOf = discovery.source
+    val because = discovery.because
+    val recs = discovery.recommended
     val now = remember { System.currentTimeMillis() }
     val left = remember(rows) { io.github.cascodombra.sumika.ui.home.unfinished(rows, now, lastAt = { it.anime.lastWatchedAt }, left = { it.unseen }, total = { it.total }) }
     val pick = remember(rows.size) { io.github.cascodombra.sumika.ui.home.dailyPick(rows) }
     val search: (String) -> Unit = { AnimeNav.pendingSearch = it; onOpenExplore() }
-    val seeds = remember(history) { history.orEmpty().mapNotNull { it.anime.anilistId }.distinct().take(6) }
-    val recs by produceState(AnimeHomeCache.recs.takeIf { AnimeHomeCache.recSeeds == seeds }.orEmpty(), seeds, rows) {
-        if (seeds.isEmpty() || (AnimeHomeCache.recSeeds == seeds && AnimeHomeCache.recs.isNotEmpty())) return@produceState
-        val exclude = (rows.map { it.anime.title } + history.orEmpty().map { it.anime.title }).map(::normalizeTitle).toSet()
-        runCatching { app.scores.recommendations(seeds, exclude, app.http) }.onSuccess {
-            AnimeHomeCache.recSeeds = seeds
-            AnimeHomeCache.recs = it
-            value = it
-        }
-    }
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
@@ -265,15 +244,23 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                 ) { a -> CoverCard(title = a.title, cover = animeCoverRequest(context, src, a.thumbnail_url)) { scope.launch { AnimeNav.openAnime = library.open(src, a) } } }
             }
         }
-        if (favorites.isEmpty() && extensions.isNotEmpty()) {
-            item(key = "popular-hint") {
-                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.anime_favorite_hint_body))
+        if (becauseOf != null && because.isNotEmpty()) {
+            item(key = "because") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_because_watched, becauseOf), because) { search(it.title) } }
+        }
+        if (recs.isNotEmpty()) {
+            item(key = "recs") {
+                Column {
+                    SectionHeader(stringResource(R.string.home_recommended))
+                    CoverRow(recs, key = { it.anilistId }) { r ->
+                        CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) {
+                            AnimeNav.pendingSearch = r.title
+                            onOpenExplore()
+                        }
+                    }
+                }
             }
         }
-        if (becauseOf != null && because.isNotEmpty()) {
-            item(key = "because") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_because_watched, becauseOf.title), because) { search(it.title) } }
-        }
-        val trendingNew = trending.filter { normalizeTitle(it.title) !in known }
+        val trendingNew = discovery.trending
         if (trendingNew.isNotEmpty()) {
             item(key = "trending") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_trending_anime), trendingNew) { search(it.title) } }
         }
@@ -301,22 +288,14 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                 }
             }
         }
-        if (recs.isNotEmpty()) {
-            item(key = "recs") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_recommended))
-                    CoverRow(recs.filter { r -> because.none { it.anilistId == r.anilistId } }, key = { it.anilistId }) { r ->
-                        CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) {
-                            AnimeNav.pendingSearch = r.title
-                            onOpenExplore()
-                        }
-                    }
-                }
-            }
-        }
         if (history?.isEmpty() == true && updates.isEmpty() && rows.isEmpty()) {
             item {
                 EmptyState(stringResource(R.string.anime_home_empty_title), stringResource(R.string.anime_home_empty_body), icon = Icons.Outlined.Movie)
+            }
+        }
+        if (favorites.isEmpty() && extensions.isNotEmpty()) {
+            item(key = "popular-hint") {
+                HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.anime_favorite_hint_body))
             }
         }
     }
