@@ -32,15 +32,17 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         setForeground(foregroundInfo(lastRendered))
         app.withAnimeEngineHold { engine ->
             engine.extensions.awaitLoaded()
-            engine.downloads.drainQueue(PlayerSettings.downloadParallel(applicationContext)) { summary ->
-                val rendered = render(summary)
-                val now = SystemClock.elapsedRealtime()
-                if (rendered != lastRendered && now - lastUpdatedAt >= MIN_NOTIFY_INTERVAL_MS) {
-                    lastRendered = rendered
-                    lastUpdatedAt = now
-                    setForeground(foregroundInfo(rendered))
+            do {
+                engine.downloads.drainQueue(PlayerSettings.downloadParallel(applicationContext)) { summary ->
+                    val rendered = render(summary)
+                    val now = SystemClock.elapsedRealtime()
+                    if (rendered != lastRendered && now - lastUpdatedAt >= MIN_NOTIFY_INTERVAL_MS) {
+                        lastRendered = rendered
+                        lastUpdatedAt = now
+                        setForeground(foregroundInfo(rendered))
+                    }
                 }
-            }
+            } while (engine.downloads.hasPendingWork() && !isStopped)
         }
         return Result.success()
     }
