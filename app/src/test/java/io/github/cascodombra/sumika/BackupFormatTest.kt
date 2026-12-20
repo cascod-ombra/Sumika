@@ -79,6 +79,10 @@ class BackupFormatTest {
         assertTrue(Backups.isPrivateSetting("anilist_token"))
         assertTrue(Backups.isPrivateSetting("mal_auth_state"))
         assertFalse(Backups.isPrivateSetting("favorite_sources"))
+        assertTrue(Backups.isExcludedSetting(io.github.cascodombra.sumika.reader.KEY_MIGRATION_TAP_ZONES_OFF_V3))
+        assertTrue(Backups.isExcludedSetting("sync_last_at"))
+        assertTrue(Backups.isExcludedSetting("auto_backup_enabled"))
+        assertFalse(Backups.isExcludedSetting("reader_settings"))
     }
 
     @Test fun `older backup without new fields still decodes`() {

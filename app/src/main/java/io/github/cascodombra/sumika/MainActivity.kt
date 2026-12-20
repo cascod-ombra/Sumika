@@ -85,10 +85,13 @@ class MainActivity : FragmentActivity() {
         super.onStop()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        AppLock.onWindowFocusChanged(hasFocus)
+    }
+
     override fun onDestroy() {
-        if (!isChangingConfigurations) {
-            AppLock.clearPendingAuth()
-        }
+        AppLock.onActivityDestroyed(isChangingConfigurations)
         super.onDestroy()
     }
 

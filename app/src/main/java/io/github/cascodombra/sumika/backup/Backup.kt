@@ -159,6 +159,13 @@ object Backups {
     internal fun isPrivateSetting(key: String): Boolean =
         listOf("token", "auth", "secret", "password", "session", "cookie").any { key.contains(it, ignoreCase = true) }
 
+    /** Settings excluded from both backup export and backup restore. */
+    internal fun isExcludedSetting(key: String): Boolean =
+        isPrivateSetting(key) ||
+            key.startsWith("sync_") ||
+            key.startsWith("auto_backup_") ||
+            key.startsWith("migration_")
+
     suspend fun build(context: Context, db: SumikaDatabase, now: Long = System.currentTimeMillis(), withSettings: Boolean = true): SumikaBackup {
         val cats = db.categories().allOnce()
         val catName = cats.associate { it.id to it.name }
@@ -202,7 +209,7 @@ object Backups {
             )
         }
         val settings = if (!withSettings) emptyMap() else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
-            .filterKeys { !isPrivateSetting(it) && !it.startsWith("sync_") && !it.startsWith("auto_backup_") }
+            .filterKeys { !isExcludedSetting(it) }
             .mapNotNull { (k, v) -> settingToJson(v)?.let { k to it } }.toMap()
         val filterPresets = FilterPresets.exportAll(context)
         return SumikaBackup(
@@ -375,7 +382,7 @@ object Backups {
         }
         if (b.settings.isNotEmpty()) {
             val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            for ((k, v) in b.settings) if (!isPrivateSetting(k) && !k.startsWith("sync_") && !k.startsWith("auto_backup_")) putSetting(e, k, v)
+            for ((k, v) in b.settings) if (!isExcludedSetting(k)) putSetting(e, k, v)
             e.apply()
         }
         if (b.filterPresets.isNotEmpty()) {
