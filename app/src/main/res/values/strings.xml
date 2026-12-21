@@ -789,4 +789,63 @@
     <string name="pset_metered_quality">Quality on metered networks</string>
     <string name="pset_metered_quality_hint">On mobile data or a metered Wi-Fi, streams are limited to this quality to use less data. You can still pick another quality in the player. Downloaded episodes are not affected.</string>
     <string name="pset_metered_quality_off">No limit</string>
+    <!-- Bulk migration -->
+    <string name="bulk_title">Migrate series</string>
+    <string name="bulk_menu">Migrate series</string>
+    <string name="bulk_step_series">1 · Choose the series</string>
+    <string name="bulk_step_sources">2 · Choose where to look</string>
+    <string name="bulk_step_matches">3 · Check the matches</string>
+    <string name="bulk_step_run">4 · Migrate</string>
+    <string name="bulk_series_hint">Series whose extension is no longer installed are already selected.</string>
+    <string name="bulk_source_missing">%1$s (not installed)</string>
+    <string name="bulk_pick_title">Pick</string>
+    <string name="bulk_pick_most">Most chapters</string>
+    <string name="bulk_pick_first">First in my order</string>
+    <string name="bulk_pick_most_hint">Searches every source below and takes the one with the most chapters. Groups that translate the same chapter count once.</string>
+    <string name="bulk_pick_first_hint">Takes the first source, in the order you tap them, that has the series. Faster: it stops at the first match.</string>
+    <string name="bulk_sources_title">Sources</string>
+    <string name="bulk_sources_hint">Tap them in the order you prefer. A series is never moved to the source it is already on.</string>
+    <string name="bulk_search">Find the series</string>
+    <string name="bulk_searching">Searching… %1$d of %2$d</string>
+    <string name="bulk_matches_hint">Tap a series to pick another result or to leave it where it is. Only titles that closely match are shown.</string>
+    <string name="bulk_match_line">%1$s · %2$s · %3$s</string>
+    <string name="bulk_match_none">Not found on the chosen sources</string>
+    <string name="bulk_match_skipped">Left where it is</string>
+    <string name="bulk_skip">Don\'t migrate</string>
+    <string name="bulk_running">Migrating… %1$d of %2$d</string>
+    <string name="bulk_running_hint">Keep Sumika open until it finishes.</string>
+    <string name="bulk_error_empty">The chosen result has nothing to read or watch, so nothing was moved.</string>
+    <string name="bulk_close">Close</string>
+    <plurals name="bulk_next_series">
+        <item quantity="one">Next · %d series</item>
+        <item quantity="other">Next · %d series</item>
+    </plurals>
+    <plurals name="bulk_series_count">
+        <item quantity="one">%d series</item>
+        <item quantity="other">%d series</item>
+    </plurals>
+    <plurals name="bulk_chapter_count">
+        <item quantity="one">%d chapter</item>
+        <item quantity="other">%d chapters</item>
+    </plurals>
+    <plurals name="bulk_episode_count">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
+    <plurals name="bulk_migrate_n">
+        <item quantity="one">Migrate %d series</item>
+        <item quantity="other">Migrate %d series</item>
+    </plurals>
+    <plurals name="bulk_failed_sources">
+        <item quantity="one">%d source did not answer</item>
+        <item quantity="other">%d sources did not answer</item>
+    </plurals>
+    <plurals name="bulk_done">
+        <item quantity="one">%d series migrated</item>
+        <item quantity="other">%d series migrated</item>
+    </plurals>
+    <plurals name="bulk_done_failed">
+        <item quantity="one">%d could not be migrated</item>
+        <item quantity="other">%d could not be migrated</item>
+    </plurals>
 </resources>
