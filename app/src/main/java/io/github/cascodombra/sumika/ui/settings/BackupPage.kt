@@ -75,6 +75,27 @@ fun BackupSettingsPage() {
             busy = false
         }
     }
+    val exportOther = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            status = runCatching {
+                withContext(Dispatchers.IO) {
+                    val out = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: error("Could not open file")
+                    out.use {
+                        Backups.writeOtherApp(app.library.db, it) { id ->
+                            app.library.source(id)?.let { s -> s.name to s.lang }
+                        }
+                    }
+                }
+            }.fold(
+                { res.getString(R.string.backup_export_other_done, it) },
+                { res.getString(R.string.backup_failed, it.message ?: it.javaClass.simpleName) },
+            )
+            busy = false
+        }
+    }
 
     Text(stringResource(R.string.backup_intro), color = SumikaColors.textSecondary, fontSize = 14.sp)
     Spacer(Modifier.height(12.dp))
@@ -83,6 +104,14 @@ fun BackupSettingsPage() {
     }
     ActionRow(stringResource(R.string.backup_restore), stringResource(R.string.backup_restore_sub), stringResource(R.string.backup_restore_action), enabled = !busy) {
         open.launch(arrayOf("*/*"))
+    }
+    ActionRow(
+        stringResource(R.string.backup_export_other),
+        stringResource(R.string.backup_export_other_sub),
+        stringResource(R.string.backup_export_other_action),
+        enabled = !busy,
+    ) {
+        exportOther.launch("sumika_${LocalDate.now()}.tachibk")
     }
     status?.let {
         Spacer(Modifier.height(12.dp))

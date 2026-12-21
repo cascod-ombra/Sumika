@@ -226,6 +226,128 @@ object Backups {
         return backup
     }
 
+    /**
+     * Builds a manga-only .tachibk backup model from already-loaded database rows.
+     * Categories are re-indexed sequentially so each has a unique order value (matching Mihon).
+     */
+    internal fun buildOtherApp(
+        manga: List<MangaEntity>,
+        chaptersByManga: Map<Long, List<ChapterEntity>>,
+        categories: List<CategoryEntity>,
+        categoryLinks: Map<Long, List<Long>>,
+        sourceInfo: (Long) -> Pair<String, String>? = { null },
+    ): OtherAppBackup {
+        val favManga = manga.filter { it.favorite }
+        val sortedCats = categories.sortedWith(compareBy({ it.order }, { it.name.lowercase() }))
+        val oCategories = sortedCats.mapIndexed { index, c ->
+            OCategory(name = c.name, order = index.toLong(), flags = 0L)
+        }
+        val orderByCatId = sortedCats.mapIndexed { index, c -> c.id to index.toLong() }.toMap()
+        val oManga = favManga.map { m ->
+            val chapters = chaptersByManga[m.id].orEmpty()
+            val oChapters = chapters.map { c ->
+                OChapter(
+                    url = c.url,
+                    name = c.name,
+                    scanlator = c.scanlator?.takeIf { it.isNotBlank() },
+                    read = c.read,
+                    bookmark = c.bookmark,
+                    lastPageRead = c.lastPage.coerceAtLeast(0).toLong(),
+                    dateUpload = c.dateUpload.coerceAtLeast(0L),
+                    chapterNumber = c.number,
+                    sourceOrder = c.sourceOrder.toLong(),
+                )
+            }
+            val oHistory = chapters
+                .filter { it.lastReadAt > 0L || it.readMillis > 0L }
+                .map { c ->
+                    OHistory(
+                        url = c.url,
+                        lastRead = c.lastReadAt.coerceAtLeast(0L),
+                        readDuration = c.readMillis.coerceAtLeast(0L),
+                    )
+                }
+            val oTracking = buildList {
+                val mal = m.malId
+                if (mal != null && mal > 0) {
+                    add(
+                        OTracking(
+                            syncId = TRACKER_MAL,
+                            libraryId = 0L,
+                            trackingUrl = "https://myanimelist.net/manga/$mal",
+                            title = m.title,
+                            mediaId = mal.toLong(),
+                        ),
+                    )
+                }
+                val al = m.anilistId
+                if (al != null && al > 0) {
+                    add(
+                        OTracking(
+                            syncId = TRACKER_ANILIST,
+                            libraryId = 0L,
+                            trackingUrl = "https://anilist.co/manga/$al",
+                            title = m.title,
+                            mediaId = al.toLong(),
+                        ),
+                    )
+                }
+            }
+            val catOrders = categoryLinks[m.id].orEmpty()
+                .mapNotNull { orderByCatId[it] }
+                .distinct()
+                .sorted()
+            OManga(
+                source = m.source,
+                url = m.url,
+                title = m.title,
+                artist = m.artist?.takeIf { it.isNotBlank() },
+                author = m.author?.takeIf { it.isNotBlank() },
+                description = m.description?.takeIf { it.isNotBlank() },
+                genre = m.genreList.map { it.trim() }.filter { it.isNotEmpty() },
+                status = m.status,
+                thumbnailUrl = m.thumbnailUrl?.takeIf { it.isNotBlank() },
+                dateAdded = m.dateAdded.coerceAtLeast(0L),
+                chapters = oChapters,
+                categories = catOrders,
+                tracking = oTracking,
+                favorite = true,
+                history = oHistory,
+            )
+        }
+        val oSources = favManga.map { it.source }.distinct().sorted().mapNotNull { id ->
+            val (name, lang) = sourceInfo(id) ?: return@mapNotNull null
+            if (name.isBlank()) null else OSource(name = name, sourceId = id, language = lang)
+        }
+        return OtherAppBackup(manga = oManga, categories = oCategories, sources = oSources)
+    }
+
+    internal suspend fun buildOtherApp(
+        db: SumikaDatabase,
+        sourceInfo: (Long) -> Pair<String, String>? = { null },
+    ): OtherAppBackup {
+        val manga = db.manga().favoritesOnce()
+        val chaptersByManga = manga.associate { it.id to db.chapters().list(it.id) }
+        val categories = db.categories().allOnce()
+        val links = db.categories().linksOnce().groupBy({ it.mangaId }, { it.categoryId })
+        return buildOtherApp(manga, chaptersByManga, categories, links, sourceInfo)
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    internal fun encodeOtherApp(backup: OtherAppBackup): ByteArray =
+        ProtoBuf.encodeToByteArray(OtherAppBackup.serializer(), backup)
+
+    /** Writes the manga library as a gzip-compressed .tachibk protobuf file. */
+    suspend fun writeOtherApp(
+        db: SumikaDatabase,
+        out: OutputStream,
+        sourceInfo: (Long) -> Pair<String, String>? = { null },
+    ): Int {
+        val backup = buildOtherApp(db, sourceInfo)
+        GZIPOutputStream(out).use { it.write(encodeOtherApp(backup)) }
+        return backup.manga.size
+    }
+
     /** Reads a Sumika backup or another app's .tachibk, gzip-compressed or not. */
     @OptIn(ExperimentalSerializationApi::class)
     fun read(input: InputStream): Pair<SumikaBackup, Boolean> {
