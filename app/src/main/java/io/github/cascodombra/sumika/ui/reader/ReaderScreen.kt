@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -38,18 +40,30 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import io.github.cascodombra.sumika.reader.CropBorders
+import io.github.cascodombra.sumika.reader.PageLayout
 import io.github.cascodombra.sumika.reader.PageScale
 import io.github.cascodombra.sumika.reader.ReaderBackground
 import io.github.cascodombra.sumika.reader.ReaderOrientation
 import io.github.cascodombra.sumika.reader.ReaderPrefs
 import io.github.cascodombra.sumika.reader.ReaderSettings
+import io.github.cascodombra.sumika.reader.Spread
+import io.github.cascodombra.sumika.reader.buildSpreads
+import io.github.cascodombra.sumika.reader.findSpreadIndex
+import io.github.cascodombra.sumika.reader.formatSpreadIndicator
+import io.github.cascodombra.sumika.reader.formatSpreadShort
 import io.github.cascodombra.sumika.reader.holdScrollDirection
 import io.github.cascodombra.sumika.reader.holdScrollSpeedDp
+import io.github.cascodombra.sumika.reader.isDoublePageActive
 import io.github.cascodombra.sumika.reader.resolveReaderBackground
 import io.github.cascodombra.sumika.reader.resolveReaderOrientation
+import io.github.cascodombra.sumika.reader.singleSpreads
+import io.github.cascodombra.sumika.reader.visualSpreadOrder
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -63,6 +77,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -115,6 +130,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -156,6 +172,7 @@ import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.rememberZoomableState
+import me.saket.telephoto.zoomable.zoomable
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -391,6 +408,10 @@ private data class PageLook(
     val sidePercent: Int,
 )
 
+private data class SpreadJump(val spreadIndex: Int, val id: Long)
+
+private class IntRef(var value: Int)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LoadedReader(
@@ -407,10 +428,25 @@ private fun LoadedReader(
     val library = (context.applicationContext as SumikaApplication).library
     val scope = rememberCoroutineScope()
     val settings by remember { ReaderPrefs.flow(context) }.collectAsState()
+    val windowSize = LocalWindowInfo.current.containerSize
     val loader = state.loader
     val count = loader.pages.size
     var mode by remember { mutableStateOf(library.readerModeFor(state.manga, settings.defaultMode)) }
     val start = if (state.chapter.read) 0 else state.chapter.lastPage.coerceIn(0, count - 1)
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    val layoutWidth = if (containerSize.width > 0 && containerSize.height > 0) containerSize.width else windowSize.width
+    val layoutHeight = if (containerSize.width > 0 && containerSize.height > 0) containerSize.height else windowSize.height
+    val doublePageActive = isDoublePageActive(mode, settings.pageLayout, layoutWidth, layoutHeight)
+    var knownWide by remember(loader) { mutableStateOf(List<Boolean?>(count) { null }) }
+    var appliedWide by remember(loader) { mutableStateOf(knownWide) }
+    var isPagerScrolling by remember { mutableStateOf(false) }
+    val spreads = remember(count, doublePageActive, appliedWide, settings.firstPageAlone) {
+        if (doublePageActive) buildSpreads(count, appliedWide, settings.firstPageAlone)
+        else singleSpreads(count)
+    }
+    var anchorPage by remember(state.chapter.id) { mutableIntStateOf(start) }
+    var atEnd by remember(state.chapter.id) { mutableStateOf(false) }
+    var currentSpreadIndex by remember(state.chapter.id) { mutableIntStateOf(findSpreadIndex(spreads, start)) }
     var current by remember { mutableIntStateOf(start) }
     var showUi by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
@@ -418,20 +454,45 @@ private fun LoadedReader(
     var autoRunning by remember { mutableStateOf(false) }
     var touching by remember { mutableStateOf(false) }
     var lastActivity by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var jumpTo by remember { mutableStateOf<Int?>(null) }
+    var jumpToStrip by remember { mutableStateOf<Int?>(null) }
+    var jumpSeq by remember { mutableLongStateOf(0L) }
+    var jumpToSpread by remember { mutableStateOf<SpreadJump?>(null) }
     val focus = remember { FocusRequester() }
     val privateReading = AppPrefs.incognito(context)
     val look = PageLook(settings.scale, pageColorFilter(settings), settings.cropBorders && !privateReading, settings.stripGap, settings.stripSidePadding)
+    val currentSpread: Spread? = if (mode == ReaderMode.LONG_STRIP || atEnd || current >= count) null
+        else spreads.getOrNull(findSpreadIndex(spreads, anchorPage))
 
     LaunchedEffect(state.manga.id) {
         onSeriesLoaded(state.manga.id, state.manga.readerOrientation, state.manga.readerBackground)
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
+    LaunchedEffect(loader, doublePageActive) {
+        if (!doublePageActive) return@LaunchedEffect
+        (0 until count).map { i ->
+            loader.state(i).mapNotNull { s -> (s as? PageState.Ready)?.file?.let { i to it } }
+        }.merge().collect { (index, file) ->
+            if (knownWide[index] != null) return@collect
+            val ratio = withContext(Dispatchers.IO) { imageRatio(file) } ?: return@collect
+            val wide = ratio > 1f
+            if (knownWide[index] != wide) {
+                knownWide = knownWide.toMutableList().also { it[index] = wide }
+            }
+        }
+    }
+    LaunchedEffect(knownWide, isPagerScrolling) {
+        if (!isPagerScrolling && appliedWide != knownWide) {
+            appliedWide = knownWide
+        }
+    }
+
     // Avanzamento: salvato poco dopo ogni cambio di pagina.
-    LaunchedEffect(current) {
+    LaunchedEffect(current, currentSpread) {
         lastActivity = System.currentTimeMillis()
-        loader.focus(current.coerceAtMost(count - 1))
+        val spread = currentSpread
+        if (spread != null) loader.focus(spread.first, spread.last)
+        else loader.focus(current.coerceAtMost(count - 1))
         delay(400)
         library.saveProgress(state.chapter.id, current.coerceAtMost(count - 1), count)
     }
@@ -472,21 +533,28 @@ private fun LoadedReader(
         }
     }
 
-    // Cambio pagina automatico nelle modalità a pagine; si ferma all'ultima pagina.
+    val turn: (Int) -> Unit = { delta ->
+        lastActivity = System.currentTimeMillis()
+        showUi = false
+        if (mode == ReaderMode.LONG_STRIP) {
+            jumpToStrip = (current + delta).coerceIn(0, count)
+        } else {
+            val base = jumpToSpread?.spreadIndex ?: currentSpreadIndex
+            jumpToSpread = SpreadJump((base + delta).coerceIn(0, spreads.size), ++jumpSeq)
+        }
+    }
+    val latestTurn by rememberUpdatedState(turn)
+    val latestAtEnd by rememberUpdatedState(atEnd)
+
+    // Cambio pagina automatico nelle modalità a pagine; si ferma dopo l'ultima pagina o spread.
     LaunchedEffect(autoRunning, mode, settings.autoPageSeconds) {
         if (!autoRunning || mode == ReaderMode.LONG_STRIP) return@LaunchedEffect
         while (true) {
             delay(settings.autoPageSeconds * 1000L)
             if (touching || showUi) continue
-            if (current >= count) { autoRunning = false; break }
-            jumpTo = current + 1
+            if (latestAtEnd) { autoRunning = false; break }
+            latestTurn(1)
         }
-    }
-
-    val turn: (Int) -> Unit = { delta ->
-        lastActivity = System.currentTimeMillis()
-        showUi = false
-        jumpTo = (current + delta).coerceIn(0, count)
     }
     val onTapZone: (Zone) -> Unit = { zone ->
         lastActivity = System.currentTimeMillis()
@@ -509,6 +577,7 @@ private fun LoadedReader(
     Box(
         Modifier
             .fillMaxSize()
+            .then(if (mode != ReaderMode.LONG_STRIP) Modifier.onSizeChanged { containerSize = it } else Modifier)
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { e ->
@@ -532,25 +601,57 @@ private fun LoadedReader(
     ) {
         if (mode == ReaderMode.LONG_STRIP) {
             StripReader(
-                loader, start, jumpTo, look,
+                loader, anchorPage.coerceIn(0, count - 1), jumpToStrip, look,
                 autoSpeedDp = if (autoRunning && !touching && !showUi) settings.autoScrollSpeed else 0,
                 holdEnabled = settings.holdToScroll && !showUi,
                 holdSpeedDp = holdScrollSpeedDp(settings.holdScrollSpeed),
                 onAutoEnd = { autoRunning = false },
-                onJumped = { jumpTo = null }, onPage = { current = it }, onTap = onTapZone, end = end,
+                onJumped = { jumpToStrip = null },
+                onPage = { current = it; anchorPage = it; atEnd = false },
+                onTap = onTapZone,
+                end = end,
             )
         } else {
+            val initialSpreadIndex = remember(state.chapter.id, mode == ReaderMode.LONG_STRIP) {
+                if (atEnd) spreads.size else findSpreadIndex(spreads, anchorPage)
+            }
             PagedReader(
-                loader, mode, start, jumpTo, look, settings.animatePageTurns,
-                onJumped = { jumpTo = null }, onPage = { current = it }, onTap = onTapZone, end = end,
+                loader = loader,
+                mode = mode,
+                spreads = spreads,
+                initialSpreadIndex = initialSpreadIndex,
+                anchorPage = anchorPage,
+                atEnd = atEnd,
+                swapPages = settings.swapDoublePages,
+                jumpToSpread = jumpToSpread,
+                look = look,
+                animate = settings.animatePageTurns,
+                onScrollingChanged = { isPagerScrolling = it },
+                onJumped = { jumpToSpread = null },
+                onSpreadChanged = { index, spread, isRepair ->
+                    currentSpreadIndex = index
+                    if (spread == null) {
+                        atEnd = true
+                        current = count
+                    } else {
+                        atEnd = false
+                        current = spread.last
+                        if (!isRepair) {
+                            anchorPage = spread.first
+                        }
+                    }
+                },
+                onTap = onTapZone,
+                end = end,
             )
         }
         if (settings.dim > 0) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = settings.dim / 100f)))
         }
         if (settings.showPageNumber && !showUi && current < count) {
+            val indicator = currentSpread?.let { formatSpreadIndicator(it, count) } ?: "${current + 1} / $count"
             Text(
-                "${current + 1} / $count",
+                indicator,
                 color = Color.White,
                 fontSize = 12.sp,
                 modifier = Modifier
@@ -573,8 +674,16 @@ private fun LoadedReader(
                 hasNext = state.next != null,
                 hasPrevious = state.previous != null,
                 autoRunning = autoRunning,
+                spreads = if (doublePageActive) spreads else null,
                 onBack = onBack,
-                onSeek = { jumpTo = it },
+                onSeek = { page ->
+                    val targetPage = page.coerceIn(0, count - 1)
+                    if (mode == ReaderMode.LONG_STRIP) {
+                        jumpToStrip = targetPage
+                    } else {
+                        jumpToSpread = SpreadJump(findSpreadIndex(spreads, targetPage), ++jumpSeq)
+                    }
+                },
                 onNext = { state.next?.let { onOpenChapter(it.id) } },
                 onPrevious = { state.previous?.let { onOpenChapter(it.id) } },
                 onOptions = { showOptions = true },
@@ -614,7 +723,9 @@ private fun LoadedReader(
                 seriesMode = mode,
                 onSeriesMode = { chosen ->
                     mode = chosen
-                    jumpTo = current
+                    if (chosen == ReaderMode.LONG_STRIP) {
+                        jumpToStrip = anchorPage.coerceIn(0, count - 1)
+                    }
                     if (!privateReading) scope.launch { library.setReaderMode(state.manga.id, chosen) }
                 },
                 seriesOrientation = seriesOrientation,
@@ -662,33 +773,77 @@ private fun pageFile(file: File, crop: Boolean): File? {
 private fun PagedReader(
     loader: PageLoader,
     mode: ReaderMode,
-    start: Int,
-    jumpTo: Int?,
+    spreads: List<Spread>,
+    initialSpreadIndex: Int,
+    anchorPage: Int,
+    atEnd: Boolean,
+    swapPages: Boolean,
+    jumpToSpread: SpreadJump?,
     look: PageLook,
     animate: Boolean,
+    onScrollingChanged: (Boolean) -> Unit,
     onJumped: () -> Unit,
-    onPage: (Int) -> Unit,
+    onSpreadChanged: (spreadIndex: Int, spread: Spread?, isRepair: Boolean) -> Unit,
     onTap: (Zone) -> Unit,
     end: @Composable () -> Unit,
 ) {
-    val count = loader.pages.size
+    val currentSpreads by rememberUpdatedState(spreads)
+    val latestOnSpreadChanged by rememberUpdatedState(onSpreadChanged)
+    val latestOnScrollingChanged by rememberUpdatedState(onScrollingChanged)
     // Una pagina in più alla fine: la scheda "capitolo finito".
-    val pager = rememberPagerState(initialPage = start) { count + 1 }
-    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect(onPage) }
-    LaunchedEffect(jumpTo) {
-        jumpTo?.let {
-            val target = it.coerceIn(0, count)
-            if (animate) pager.animateScrollToPage(target) else pager.scrollToPage(target)
+    val pager = rememberPagerState(initialPage = initialSpreadIndex) { currentSpreads.size + 1 }
+    var alignedSpreads by remember { mutableStateOf(spreads) }
+    val expectedRepairIndex = remember { IntRef(initialSpreadIndex) }
+
+    if (alignedSpreads != spreads) {
+        val target = if (atEnd) spreads.size else findSpreadIndex(spreads, anchorPage)
+        SideEffect {
+            alignedSpreads = spreads
+            expectedRepairIndex.value = target
+            if (pager.currentPage != target) {
+                pager.requestScrollToPage(target)
+            }
         }
+    }
+
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress }.collect { latestOnScrollingChanged(it) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnScrollingChanged(false) }
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { Triple(pager.currentPage, alignedSpreads, currentSpreads) }
+            .collect { (page, aligned, latest) ->
+                if (aligned != latest) return@collect
+                val expected = expectedRepairIndex.value
+                if (expected != -1 && page != expected) return@collect
+                val isRepair = expected != -1
+                if (isRepair) expectedRepairIndex.value = -1
+                latestOnSpreadChanged(page, latest.getOrNull(page), isRepair)
+            }
+    }
+    LaunchedEffect(jumpToSpread) {
+        val req = jumpToSpread ?: return@LaunchedEffect
+        expectedRepairIndex.value = -1
+        val target = req.spreadIndex.coerceIn(0, currentSpreads.size)
+        if (animate) pager.animateScrollToPage(target) else pager.scrollToPage(target)
         onJumped()
     }
+    val keyFn: (Int) -> Any = { index ->
+        val list = currentSpreads
+        if (index == list.size) "end"
+        else list.getOrNull(index)?.pages?.joinToString("-") ?: "empty-$index"
+    }
     val content: @Composable (Int) -> Unit = { index ->
-        if (index == count) end() else PagedPage(loader, index, pager, mode, look, onTap)
+        val list = currentSpreads
+        if (index >= list.size) end()
+        else PagedSpread(loader, list[index], index, pager, mode, swapPages, look, onTap)
     }
     if (mode == ReaderMode.VERTICAL) {
-        VerticalPager(pager, beyondViewportPageCount = 1, key = { it }) { content(it) }
+        VerticalPager(pager, beyondViewportPageCount = 1, key = keyFn) { content(it) }
     } else {
-        HorizontalPager(pager, beyondViewportPageCount = 1, reverseLayout = mode == ReaderMode.RIGHT_TO_LEFT, key = { it }) { content(it) }
+        HorizontalPager(pager, beyondViewportPageCount = 1, reverseLayout = mode == ReaderMode.RIGHT_TO_LEFT, key = keyFn) { content(it) }
     }
 }
 
@@ -710,7 +865,110 @@ private fun alignmentFor(scale: ContentScale, rtl: Boolean): Alignment = when (s
 }
 
 @Composable
-private fun PagedPage(loader: PageLoader, index: Int, pager: PagerState, mode: ReaderMode, look: PageLook, onTap: (Zone) -> Unit) {
+private fun PagedSpread(
+    loader: PageLoader,
+    spread: Spread,
+    spreadIndex: Int,
+    pager: PagerState,
+    mode: ReaderMode,
+    swapPages: Boolean,
+    look: PageLook,
+    onTap: (Zone) -> Unit,
+) {
+    if (!spread.isPair) {
+        PagedPage(loader, spread.first, spreadIndex, pager, mode, look, onTap)
+        return
+    }
+    val ordered = remember(spread, mode, swapPages) {
+        visualSpreadOrder(spread, rtl = mode == ReaderMode.RIGHT_TO_LEFT, swap = swapPages)
+    }
+    val zoom = rememberZoomableState()
+    LaunchedEffect(pager.settledPage, spreadIndex) {
+        if (pager.settledPage != spreadIndex && !pager.isScrollInProgress) zoom.resetZoom(animationSpec = snap())
+    }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val currentSize by rememberUpdatedState(size)
+    val currentMode by rememberUpdatedState(mode)
+    val currentOnTap by rememberUpdatedState(onTap)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { size = it }
+            .clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .zoomable(
+                        state = zoom,
+                        onClick = { currentOnTap(zoneOf(it, currentSize, currentMode)) },
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SpreadHalf(
+                    loader = loader,
+                    pageIndex = ordered[0],
+                    look = look,
+                    alignment = Alignment.CenterEnd,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                SpreadHalf(
+                    loader = loader,
+                    pageIndex = ordered[1],
+                    look = look,
+                    alignment = Alignment.CenterStart,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpreadHalf(
+    loader: PageLoader,
+    pageIndex: Int,
+    look: PageLook,
+    alignment: Alignment,
+    modifier: Modifier,
+) {
+    val state by loader.state(pageIndex).collectAsState()
+    Box(modifier, contentAlignment = alignment) {
+        when (val s = state) {
+            is PageState.Ready -> {
+                val shown = pageFile(s.file, look.crop) ?: return@Box
+                AsyncImage(
+                    model = shown,
+                    contentDescription = null,
+                    colorFilter = look.filter,
+                    contentScale = ContentScale.Fit,
+                    alignment = alignment,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            else -> PagePlaceholder(
+                index = pageIndex,
+                state = s,
+                onRetry = { loader.retry(pageIndex) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PagedPage(
+    loader: PageLoader,
+    index: Int,
+    pagerIndex: Int,
+    pager: PagerState,
+    mode: ReaderMode,
+    look: PageLook,
+    onTap: (Zone) -> Unit,
+) {
     val state by loader.state(index).collectAsState()
     var size by remember { mutableStateOf(IntSize.Zero) }
     Box(Modifier.fillMaxSize().onSizeChanged { size = it }, contentAlignment = Alignment.Center) {
@@ -718,7 +976,9 @@ private fun PagedPage(loader: PageLoader, index: Int, pager: PagerState, mode: R
             is PageState.Ready -> {
                 val zoom = rememberZoomableImageState(rememberZoomableState())
                 // Tornando su una pagina già vista la si ritrova non ingrandita.
-                if (pager.settledPage != index) LaunchedEffect(Unit) { zoom.zoomableState.resetZoom() }
+                LaunchedEffect(pager.settledPage, pagerIndex) {
+                    if (pager.settledPage != pagerIndex && !pager.isScrollInProgress) zoom.zoomableState.resetZoom(animationSpec = snap())
+                }
                 val shown = pageFile(s.file, look.crop) ?: return@Box
                 val scale = remember(shown, look.scale) { contentScaleFor(look.scale, shown) }
                 ZoomableAsyncImage(
@@ -978,6 +1238,7 @@ private fun ReaderBars(
     hasNext: Boolean,
     hasPrevious: Boolean,
     autoRunning: Boolean,
+    spreads: List<Spread>?,
     onBack: () -> Unit,
     onSeek: (Int) -> Unit,
     onNext: () -> Unit,
@@ -1026,6 +1287,7 @@ private fun ReaderBars(
         // Floating page bar: chapter buttons at the ends, page numbers around a slider with a mark per page.
         var dragging by remember { mutableStateOf<Float?>(null) }
         val shownPage = dragging?.roundToInt() ?: page
+        val shownSpread = spreads?.getOrNull(findSpreadIndex(spreads, shownPage))
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -1035,7 +1297,11 @@ private fun ReaderBars(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (dragging != null) Text(
-                stringResource(R.string.reader_page_of, shownPage + 1, count),
+                if (shownSpread != null && shownSpread.isPair) {
+                    stringResource(R.string.reader_pages_of, shownSpread.first + 1, shownSpread.last + 1, count)
+                } else {
+                    stringResource(R.string.reader_page_of, shownPage + 1, count)
+                },
                 color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.background(Color(0xF02A2A2C), RoundedCornerShape(50))
                     .border(0.6.dp, io.github.cascodombra.sumika.designsystem.components.GlassEdge, RoundedCornerShape(50))
@@ -1054,7 +1320,10 @@ private fun ReaderBars(
                         if (rtl) Icons.Outlined.SkipNext else Icons.Outlined.SkipPrevious,
                         stringResource(R.string.reader_previous_chapter), hasPrevious, onPrevious,
                     )
-                    Text("${shownPage + 1}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
+                    Text(
+                        if (shownSpread != null) formatSpreadShort(shownSpread) else "${shownPage + 1}",
+                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp),
+                    )
                     io.github.cascodombra.sumika.designsystem.components.SumikaSlider(
                         track = Color.White.copy(alpha = 0.18f),
                         value = dragging ?: page.toFloat(),

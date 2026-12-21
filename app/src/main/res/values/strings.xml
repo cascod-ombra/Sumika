@@ -235,6 +235,16 @@
     <string name="ropt_scale_height">Fit height</string>
     <string name="ropt_scale_original">Original size</string>
     <string name="ropt_scale_smart">Smart (spreads fit height)</string>
+    <string name="ropt_page_layout">Page layout</string>
+    <string name="ropt_page_layout_hint">Show two pages side by side in left-to-right and right-to-left reading modes.</string>
+    <string name="ropt_layout_single">Single page</string>
+    <string name="ropt_layout_double">Double pages</string>
+    <string name="ropt_layout_auto">Automatic</string>
+    <string name="ropt_first_page_alone">First page alone</string>
+    <string name="ropt_first_page_alone_hint">Keep the cover on its own before pairing pages.</string>
+    <string name="ropt_swap_double_pages">Swap the two pages</string>
+    <string name="ropt_swap_double_pages_hint">Exchange the left and right pages in a pair.</string>
+    <string name="reader_pages_of">Pages %1$d-%2$d of %3$d</string>
     <string name="ropt_background">Background</string>
     <string name="ropt_background_hint">Colour shown around the page when it does not fill the screen, and between pages in long strip.</string>
     <string name="ropt_scale_hint">How a page is sized on screen.</string>

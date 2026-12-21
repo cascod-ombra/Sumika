@@ -33,6 +33,7 @@ import io.github.cascodombra.sumika.data.ReaderMode
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.DarkColors
 import io.github.cascodombra.sumika.reader.HoldScrollSpeed
+import io.github.cascodombra.sumika.reader.PageLayout
 import io.github.cascodombra.sumika.reader.PageScale
 import io.github.cascodombra.sumika.reader.ReaderBackground
 import io.github.cascodombra.sumika.reader.ReaderOrientation
@@ -83,6 +84,21 @@ fun ReaderOptions(
         }
 
         Group(stringResource(R.string.ropt_group_display))
+        Label(stringResource(R.string.ropt_page_layout))
+        Hint(stringResource(R.string.ropt_page_layout_hint))
+        Choices(PageLayout.entries, settings.pageLayout, { stringResource(pageLayoutLabel(it)) }) { v -> onChange { it.copy(pageLayout = v) } }
+        if (settings.pageLayout != PageLayout.SINGLE) {
+            Toggle(
+                stringResource(R.string.ropt_first_page_alone),
+                stringResource(R.string.ropt_first_page_alone_hint),
+                settings.firstPageAlone,
+            ) { v -> onChange { it.copy(firstPageAlone = v) } }
+            Toggle(
+                stringResource(R.string.ropt_swap_double_pages),
+                stringResource(R.string.ropt_swap_double_pages_hint),
+                settings.swapDoublePages,
+            ) { v -> onChange { it.copy(swapDoublePages = v) } }
+        }
         Label(stringResource(R.string.ropt_scale))
         Hint(stringResource(R.string.ropt_scale_hint))
         Choices(PageScale.entries, settings.scale, { stringResource(scaleLabel(it)) }) { v -> onChange { it.copy(scale = v) } }
@@ -216,6 +232,12 @@ private fun scaleLabel(s: PageScale): Int = when (s) {
     PageScale.FIT_HEIGHT -> R.string.ropt_scale_height
     PageScale.ORIGINAL -> R.string.ropt_scale_original
     PageScale.SMART -> R.string.ropt_scale_smart
+}
+
+private fun pageLayoutLabel(l: PageLayout): Int = when (l) {
+    PageLayout.SINGLE -> R.string.ropt_layout_single
+    PageLayout.DOUBLE -> R.string.ropt_layout_double
+    PageLayout.AUTO -> R.string.ropt_layout_auto
 }
 
 private fun backgroundLabel(b: ReaderBackground): Int = when (b) {

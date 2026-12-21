@@ -45,11 +45,14 @@ class PageLoader(
 
     fun state(index: Int): StateFlow<PageState> = states[index]
 
-    /** La pagina [index] è sullo schermo: prima lei, poi le successive. */
-    fun focus(index: Int) {
-        load(index)
-        for (i in index + 1..index + AHEAD) load(i)
-        load(index - 1)
+    /** La pagina [first]..[last] è sullo schermo: prima lei, poi le successive. */
+    fun focus(first: Int, last: Int = first) {
+        val lo = minOf(first, last)
+        val hi = maxOf(first, last)
+        for (i in lo..hi) load(i)
+        for (i in hi + 1..hi + AHEAD) load(i)
+        load(lo - 1)
+        if (hi > lo) load(lo - 2)
     }
 
     fun retry(index: Int) {
