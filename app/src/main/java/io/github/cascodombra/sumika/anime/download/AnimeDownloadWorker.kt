@@ -27,6 +27,9 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
 
     override suspend fun doWork(): Result {
         val app = applicationContext as SumikaApplication
+        // Nothing left (e.g. a follower job chained while the last one was finishing): leave at once
+        // without a foreground notification and without waking the anime engine.
+        if (AnimeDownloadScheduler.loadQueue(applicationContext).none { it.error == null }) return Result.success()
         var lastRendered = render(null)
         var lastUpdatedAt = SystemClock.elapsedRealtime()
         setForeground(foregroundInfo(lastRendered))

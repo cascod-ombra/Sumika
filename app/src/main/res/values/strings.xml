@@ -389,13 +389,13 @@
     <string name="settings_update_weekly">Weekly</string>
     <string name="settings_update_hours">Every %1$d h</string>
     <string name="settings_update_wifi">Only on Wi-Fi</string>
-    <string name="settings_update_wifi_hint">Automatic checks wait for a Wi-Fi connection.</string>
+    <string name="settings_update_wifi_hint">Automatic checks run only on networks that aren\'t metered. A Wi-Fi marked as metered (phone hotspot, 4G/5G router) counts as mobile data, so checks wait there.</string>
     <string name="settings_update_both">Check manga and anime</string>
     <string name="settings_update_both_hint">Off: only the mode in use (Manga or Anime) is checked, to save data and battery.</string>
     <string name="settings_update_skip_completed">Skip completed series</string>
     <string name="settings_update_skip_completed_hint">Series marked as completed by the site are not checked.</string>
     <string name="settings_download_wifi">Only on Wi-Fi</string>
-    <string name="settings_download_wifi_hint">Downloads wait for a Wi-Fi connection.</string>
+    <string name="settings_download_wifi_hint">Downloads run only on networks that aren\'t metered. A Wi-Fi marked as metered (phone hotspot, 4G/5G router) counts as mobile data, so downloads wait there.</string>
     <string name="settings_download_parallel">Chapters at the same time</string>
     <string name="settings_download_parallel_hint">How many chapters download together (up to 2 per source).</string>
     <plurals name="download_active">
@@ -728,7 +728,7 @@
     <string name="settings_anime_download_quality">Download quality</string>
     <string name="settings_anime_download_quality_hint">Video quality chosen when downloading episodes.</string>
     <string name="settings_anime_download_quality_best">Best</string>
-    <string name="settings_anime_download_wifi_hint">Episode downloads wait for a Wi-Fi connection.</string>
+    <string name="settings_anime_download_wifi_hint">Episode downloads run only on networks that aren\'t metered. A Wi-Fi marked as metered (phone hotspot, 4G/5G router) counts as mobile data, so downloads wait there.</string>
     <string name="settings_anime_download_parallel">Episodes at the same time</string>
     <string name="settings_anime_download_parallel_hint">How many episodes download together.</string>
     <string name="settings_delete_after_watched">Delete after watching</string>
@@ -778,4 +778,11 @@
     <string name="categories_hide_confirm_action">Hide</string>
     <string name="library_show_hidden">Show hidden</string>
     <string name="library_hide_hidden">Hide hidden</string>
+    <string name="downloads_waiting_unmetered">Waiting for a network that isn\'t metered. \"Only on Wi-Fi\" is on and this network is metered (mobile data, a hotspot or a Wi-Fi marked as metered).</string>
+    <string name="downloads_waiting_offline">Waiting for a connection. Downloads start by themselves when the device is back online.</string>
+    <string name="downloads_allow_metered">Allow metered networks</string>
+    <string name="pset_group_data">Data saving</string>
+    <string name="pset_metered_quality">Quality on metered networks</string>
+    <string name="pset_metered_quality_hint">On mobile data or a metered Wi-Fi, streams are limited to this quality to use less data. You can still pick another quality in the player. Downloaded episodes are not affected.</string>
+    <string name="pset_metered_quality_off">No limit</string>
 </resources>

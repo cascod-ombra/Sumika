@@ -19,6 +19,9 @@ private data class Snapshot<T>(val data: T, val at: Long = System.currentTimeMil
 private val catalogues = mutableMapOf<String, Snapshot<Catalogue>>()
 private val communities = mutableMapOf<String, Pair<List<Pair<Int?, Int?>>, Snapshot<List<Related>>>>()
 
+/** The user's lists from connected trackers, per type and set of trackers: read again only after the TTL, not on every Home visit. */
+private val remoteInterests = mutableMapOf<String, Pair<Any, Snapshot<List<Interest>>>>()
+
 private suspend fun <T> fetch(load: () -> T): T? = try {
     withContext(Dispatchers.IO) { load() }
 } catch (e: CancellationException) {
@@ -33,17 +36,21 @@ internal fun rememberSuggestions(
     hiddenKeys: HiddenSeriesKeys? = HiddenSeriesKeys(),
 ): Suggestions {
     val app = LocalContext.current.applicationContext as SumikaApplication
-    val local by remember(type) {
-        val db = app.library.db
+    val db = app.library.db
+    val local by rememberHomeFeed("interests.$type", db) {
         if (type == "MANGA") db.manga().interests() else db.anime().interests()
-    }.collectAsStateWithLifecycle(null)
+    }
     val keys = hiddenKeys ?: return Suggestions()
     val localProfile = remember(local, keys) {
         local?.let { filterHiddenInterests(it, keys) }
     } ?: return Suggestions()
     val connected by app.tracking.connected.collectAsStateWithLifecycle()
     val remote by key(type, connected) {
-        produceState(emptyList<Interest>(), type, connected) {
+        produceState(remoteInterests[type]?.takeIf { it.first == connected }?.second?.data.orEmpty(), type, connected) {
+            val cached = remoteInterests[type]?.takeIf { it.first == connected }?.second
+            if (cached?.fresh() == true || connected.isEmpty()) return@produceState
+            val loaded = mutableListOf<Interest>()
+            var failed = false
             supervisorScope {
                 connected.map { service ->
                     async(Dispatchers.IO) {
@@ -53,11 +60,14 @@ internal fun rememberSuggestions(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            emptyList()
+                            null
                         }
                     }
-                }.forEach { value = value + it.await() }
+                }.forEach { result -> result.await()?.let { loaded += it } ?: run { failed = true } }
             }
+            // A failed read (offline, tracker down) is not kept, so the next visit tries again.
+            if (!failed) remoteInterests[type] = connected to Snapshot(loaded.toList())
+            if (!failed || loaded.isNotEmpty()) value = loaded.toList()
         }
     }
     val profile = remember(localProfile, remote) { mergeInterests(localProfile + remote) }

@@ -62,6 +62,10 @@ object PlayerSettings {
     fun subYellow(c: Context) = p(c).getBoolean("player_sub_yellow", false)
     fun setSubYellow(c: Context, v: Boolean) = p(c).edit().putBoolean("player_sub_yellow", v).apply()
 
+    /** Highest stream quality on metered networks ("best" = no limit, or "1080", "720", "480", "360"). */
+    fun meteredQuality(c: Context): String = p(c).getString("player_metered_quality", "720") ?: "720"
+    fun setMeteredQuality(c: Context, v: String) = p(c).edit().putString("player_metered_quality", v).apply()
+
     /** Anime downloads: preferred quality ("best", "1080", "720", "480", "360"). */
     fun downloadQuality(c: Context): String = p(c).getString("anime_download_quality", "720") ?: "720"
     fun setDownloadQuality(c: Context, v: String) = p(c).edit().putString("anime_download_quality", v).apply()

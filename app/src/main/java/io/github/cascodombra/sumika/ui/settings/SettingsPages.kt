@@ -161,6 +161,8 @@ fun DownloadSettingsPage() {
     GroupTitle(stringResource(R.string.mode_manga))
     ToggleRow(stringResource(R.string.settings_download_wifi), stringResource(R.string.settings_download_wifi_hint), wifi) {
         wifi = it; AppPrefs.setDownloadWifiOnly(context, it)
+        // Queued chapters switch to the new rule at once (turning it on stops a download on mobile data).
+        (context.applicationContext as SumikaApplication).downloads.start(restartRunning = it && io.github.cascodombra.sumika.net.currentNetworkCost(context) != io.github.cascodombra.sumika.net.NetworkCost.UNMETERED)
     }
     ChoiceRow(
         title = stringResource(R.string.settings_download_parallel),
@@ -183,6 +185,7 @@ fun DownloadSettingsPage() {
     ) { animeQuality = it; PlayerSettings.setDownloadQuality(context, it) }
     ToggleRow(stringResource(R.string.settings_download_wifi), stringResource(R.string.settings_anime_download_wifi_hint), animeWifi) {
         animeWifi = it; PlayerSettings.setDownloadWifiOnly(context, it)
+        io.github.cascodombra.sumika.anime.download.AnimeDownloadScheduler.enqueueWork(context, restartRunning = it && io.github.cascodombra.sumika.net.currentNetworkCost(context) != io.github.cascodombra.sumika.net.NetworkCost.UNMETERED)
     }
     ChoiceRow(
         title = stringResource(R.string.settings_anime_download_parallel),

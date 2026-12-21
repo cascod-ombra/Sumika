@@ -2,12 +2,11 @@ package io.github.cascodombra.sumika.anime.download
 
 import android.content.Context
 import androidx.work.BackoffPolicy
-import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import io.github.cascodombra.sumika.anime.PlayerSettings
+import io.github.cascodombra.sumika.work.UniqueWork
+import io.github.cascodombra.sumika.work.downloadConstraints
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
 
@@ -35,21 +34,24 @@ object AnimeDownloadScheduler {
             .apply()
     }
 
-    /** Enqueues the unique download worker respecting the Wi-Fi only preference. */
-    fun enqueueWork(context: Context) {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(
-                if (PlayerSettings.downloadWifiOnly(context)) NetworkType.UNMETERED else NetworkType.CONNECTED,
-            )
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            WORK,
-            ExistingWorkPolicy.KEEP,
+    /**
+     * Enqueues the unique download worker respecting the "Only on Wi-Fi" preference. A job that is
+     * still waiting is replaced, so it always uses the current setting. [restartRunning] also
+     * restarts a running job (used when the setting becomes stricter).
+     */
+    fun enqueueWork(context: Context, restartRunning: Boolean = false) {
+        val app = context.applicationContext
+        UniqueWork.enqueue(
+            context = app,
+            name = WORK,
+            restartRunning = restartRunning,
+            stillNeeded = { loadQueue(app).any { it.error == null } },
+        ) {
             OneTimeWorkRequestBuilder<AnimeDownloadWorker>()
-                .setConstraints(constraints)
+                .setConstraints(downloadConstraints(PlayerSettings.downloadWifiOnly(app)))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
-                .build(),
-        )
+                .build()
+        }
     }
 
     fun cancelWork(context: Context) {

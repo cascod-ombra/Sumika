@@ -98,6 +98,53 @@ internal fun selectInitialVideoIndex(preferredFlags: List<Boolean>): Int {
     return if (preferred >= 0) preferred else 0
 }
 
+/** What the player knows about one stream before loading it. */
+internal data class StreamChoice(
+    val preferred: Boolean,
+    val height: Int?,
+    val bitrate: Int? = null,
+    val adaptive: Boolean = false,
+)
+
+internal fun streamChoices(videos: List<VideoOption>): List<StreamChoice> = videos.map { opt ->
+    StreamChoice(
+        preferred = opt.video.preferred,
+        height = io.github.cascodombra.sumika.anime.download.QualitySelector.parseHeight(opt.label, opt.video.resolution),
+        bitrate = opt.video.bitrate,
+        adaptive = io.github.cascodombra.sumika.anime.download.isLikelyAdaptiveCandidate(opt.label, opt.video.videoUrl),
+    )
+}
+
+/** Height limit for the metered-network quality setting ("best" or anything not numeric = no limit). */
+internal fun meteredHeightCap(setting: String): Int? = setting.trim().removeSuffix("p").toIntOrNull()?.takeIf { it > 0 }
+
+/** Widest 16:9 frame allowed for a height limit (720 -> 1280), so wide 1080p encodes are excluded too. */
+internal fun maxWidthForHeight(height: Int): Int = (height * 16 + 8) / 9
+
+/**
+ * Stream to start with. Without a limit it is the source's preferred one. With a height limit
+ * (metered network) a preferred stream above the limit is swapped for the best one at or below it;
+ * adaptive streams and streams of unknown height stay, since the player caps adaptive variants itself.
+ */
+internal fun selectInitialVideoIndex(choices: List<StreamChoice>, capHeight: Int?): Int {
+    val base = selectInitialVideoIndex(choices.map { it.preferred })
+    if (capHeight == null || choices.isEmpty()) return base
+    val chosen = choices[base]
+    val chosenHeight = chosen.height
+    if (chosen.adaptive || chosenHeight == null || chosenHeight <= capHeight) return base
+    val within = choices.indices.filter { i -> choices[i].height?.let { it <= capHeight } == true }
+    if (within.isNotEmpty()) {
+        return within.maxWith(
+            compareBy<Int> { choices[it].height!! }
+                .thenBy { choices[it].bitrate ?: Int.MIN_VALUE }
+                .thenByDescending { it },
+        )
+    }
+    val adaptive = choices.indexOfFirst { it.adaptive }
+    if (adaptive >= 0) return adaptive
+    return choices.indices.filter { choices[it].height != null }.minBy { choices[it].height!! }
+}
+
 /**
  * Returns true once playback is close enough to the end of the current episode to prefetch the
  * next episode's video list (last 90 seconds or past 85% watched, whichever comes first).

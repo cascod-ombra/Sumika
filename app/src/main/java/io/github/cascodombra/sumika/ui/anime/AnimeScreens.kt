@@ -203,25 +203,27 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
     val engine = engine()
     val library = engine.library
     val res = context.resources
-    val history by remember { library.history() }.collectAsStateWithLifecycle(null)
-    val updates by remember { library.updates() }.collectAsStateWithLifecycle(emptyList())
-    val rowsState by remember { library.library() }.collectAsStateWithLifecycle(null)
-    val categoriesState by remember { library.categories() }.collectAsStateWithLifecycle(null)
-    val linkListState by remember { library.categoryLinks() }.collectAsStateWithLifecycle(null)
+    val history by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.history", library) { library.history() }
+    val updatesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.updates", library) { library.updates() }
+    val rowsState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.library", library) { library.library() }
+    val categoriesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.categories", library) { library.categories() }
+    val linkListState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.links", library) { library.categoryLinks() }
     val rows = rowsState.orEmpty()
     val categories = categoriesState.orEmpty()
     val linkList = linkListState.orEmpty()
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    // Nothing from the library is drawn before the hidden categories are known: otherwise a hidden series could show for a moment.
+    val privacyReady = hiddenRevealed || (categoriesState != null && linkListState != null)
     val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
-    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed) {
-        history?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.anime.id }.take(30) }
+    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed, privacyReady) {
+        history?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.anime.id }.take(30) }
     }
-    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed) {
-        filterHiddenSeries(updates, links, hiddenIds, hiddenRevealed) { u -> u.episode.animeId }.take(20)
+    val visibleUpdates = remember(updatesState, links, hiddenIds, hiddenRevealed, privacyReady) {
+        updatesState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.episode.animeId }.take(20) }
     }
-    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed) {
-        filterHiddenSeries(rows, links, hiddenIds, hiddenRevealed) { r -> r.anime.id }
+    val visibleRows = remember(rowsState, links, hiddenIds, hiddenRevealed, privacyReady) {
+        rowsState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.anime.id } }
     }
     val hiddenKeys = remember(categoriesState, linkListState, rowsState, history, links, hiddenIds, hiddenRevealed) {
         when {
@@ -250,8 +252,8 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
     val because = discovery.because
     val recs = discovery.recommended
     val now = remember { System.currentTimeMillis() }
-    val left = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.unfinished(visibleRows, now, lastAt = { it.anime.lastWatchedAt }, left = { it.unseen }, total = { it.total }) }
-    val pick = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.dailyPick(visibleRows) }
+    val left = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.unfinished(visibleRows.orEmpty(), now, lastAt = { it.anime.lastWatchedAt }, left = { it.unseen }, total = { it.total }) }
+    val pick = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.dailyPick(visibleRows.orEmpty()) }
     val search: (String) -> Unit = { AnimeNav.pendingSearch = it; onOpenExplore() }
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
@@ -290,11 +292,12 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 }
             }
         }
-        if (visibleUpdates.isNotEmpty()) {
+        val newEpisodes = visibleUpdates.orEmpty()
+        if (newEpisodes.isNotEmpty()) {
             item(key = "updates") {
                 Column {
                     SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES; onOpenLibrary() }
-                    CoverRow(visibleUpdates, key = { it.episode.id }) { u ->
+                    CoverRow(newEpisodes, key = { it.episode.id }) { u ->
                         CoverCard(
                             title = u.animeTitle,
                             cover = animeCoverRequest(context, library.source(u.animeSource), effectiveCover(u)),
@@ -364,12 +367,13 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 }
             }
         }
-        if (visibleHistory?.isEmpty() == true && visibleUpdates.isEmpty() && visibleRows.isEmpty()) {
+        if (visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true) {
             item {
                 EmptyState(stringResource(R.string.anime_home_empty_title), stringResource(R.string.anime_home_empty_body), icon = Icons.Outlined.Movie)
             }
         }
-        if (favorites.isEmpty() && extensions.isNotEmpty()) {
+        // Only once the page has its content: drawn alone first, it flashed as a different screen.
+        if (favorites.isEmpty() && extensions.isNotEmpty() && visibleHistory != null && visibleRows != null) {
             item(key = "popular-hint") {
                 HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.anime_favorite_hint_body))
             }
@@ -628,6 +632,7 @@ private fun AnimeDownloadsPage() {
         state.entries.mapNotNull { (id, s) -> if (s is EpisodeDownload.Done) id to s.bytes else null }.toMap()
     }
     val totalBytes = remember(doneMap) { doneMap.values.sum() }
+    var wifiOnly by remember { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.downloadWifiOnly(context)) }
     var labels by remember { mutableStateOf<Map<Long, Pair<String, String>>>(emptyMap()) }
     var groups by remember { mutableStateOf<List<AnimeDownloadGroup>>(emptyList()) }
 
@@ -714,6 +719,15 @@ private fun AnimeDownloadsPage() {
                     stringResource(R.string.anime_downloads_empty_body),
                     icon = Icons.Rounded.Download,
                 )
+            }
+        }
+        if (queue.any { it.error == null }) {
+            item(key = "network-banner") {
+                io.github.cascodombra.sumika.ui.library.DownloadWaitingBanner(wifiOnly) {
+                    wifiOnly = false
+                    io.github.cascodombra.sumika.anime.PlayerSettings.setDownloadWifiOnly(context, false)
+                    downloads.start()
+                }
             }
         }
         items(queue, key = { "q-${it.episodeId}" }) { q ->

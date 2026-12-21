@@ -7,17 +7,16 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import eu.kanade.tachiyomi.source.online.HttpSource
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.BuildConfig
+import io.github.cascodombra.sumika.work.UniqueWork
+import io.github.cascodombra.sumika.work.downloadConstraints
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.work.UpdateWorker
@@ -218,16 +217,19 @@ class Downloads(private val context: Context) {
     }
 
     /** (Re)starts the queue job; called at app start too, so a queue left from last time resumes. */
-    fun start() {
+    fun start(restartRunning: Boolean = false) {
         if (_queue.value.none { it.error == null }) return
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(if (AppPrefs.downloadWifiOnly(context)) NetworkType.UNMETERED else NetworkType.CONNECTED)
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            WORK,
-            ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<DownloadWorker>().setConstraints(constraints).build(),
-        )
+        // A waiting job is replaced so it always uses the current "Only on Wi-Fi" setting.
+        UniqueWork.enqueue(
+            context = context,
+            name = WORK,
+            restartRunning = restartRunning,
+            stillNeeded = { _queue.value.any { it.error == null } },
+        ) {
+            OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setConstraints(downloadConstraints(AppPrefs.downloadWifiOnly(context)))
+                .build()
+        }
     }
 
     /**
@@ -528,6 +530,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     override suspend fun doWork(): Result {
         val downloads = (applicationContext as SumikaApplication).downloads
+        // A follower job chained while the previous one was finishing may find nothing left to do:
+        // leave at once without posting a foreground notification.
+        if (downloads.queue.value.none { it.error == null }) return Result.success()
         var lastRendered = render(null)
         var lastUpdatedAt = SystemClock.elapsedRealtime()
         setForeground(info(lastRendered))

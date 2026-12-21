@@ -26,6 +26,7 @@ fun PlayerSettingsPage() {
     var autoSkip by remember { mutableStateOf(PlayerSettings.autoSkip(c)) }
     var aniSkip by remember { mutableStateOf(PlayerSettings.aniSkip(c)) }
     var brightness by remember { mutableStateOf(PlayerSettings.rememberBrightness(c)) }
+    var meteredQuality by remember { mutableStateOf(PlayerSettings.meteredQuality(c)) }
 
     GroupTitle(stringResource(R.string.pset_group_playback))
     ToggleRow(stringResource(R.string.pset_autoplay), stringResource(R.string.pset_autoplay_hint), autoplay) {
@@ -36,6 +37,17 @@ fun PlayerSettingsPage() {
     }
     ChoiceRow(stringResource(R.string.pset_hide), null, listOf(2_000, 3_000, 4_000, 6_000, 10_000), hide, { stringResource(R.string.pset_seconds_short, it / 1000) }) {
         hide = it; PlayerSettings.setHideAfterMs(c, it)
+    }
+
+    GroupTitle(stringResource(R.string.pset_group_data))
+    ChoiceRow(
+        stringResource(R.string.pset_metered_quality),
+        stringResource(R.string.pset_metered_quality_hint),
+        listOf("best", "1080", "720", "480", "360"),
+        meteredQuality,
+        { q -> if (q == "best") stringResource(R.string.pset_metered_quality_off) else "${q}p" },
+    ) {
+        meteredQuality = it; PlayerSettings.setMeteredQuality(c, it)
     }
 
     GroupTitle(stringResource(R.string.pset_group_gestures))

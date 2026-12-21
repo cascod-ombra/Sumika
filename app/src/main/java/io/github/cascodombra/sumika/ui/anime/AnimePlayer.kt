@@ -108,6 +108,7 @@ import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.anime.VideoOption
 import io.github.cascodombra.sumika.anime.selectInitialVideoIndex
+import io.github.cascodombra.sumika.anime.streamChoices
 import io.github.cascodombra.sumika.anime.shouldPrefetchNextEpisode
 import io.github.cascodombra.sumika.data.AnimeEntity
 import io.github.cascodombra.sumika.data.EpisodeEntity
@@ -116,6 +117,8 @@ import io.github.cascodombra.sumika.designsystem.theme.DarkColors
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -236,13 +239,24 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val source = library.source(state.anime.source)
     val client = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
     val player: ExoPlayer = remember { engine.buildPlayer() }
+    val context = LocalContext.current
+    // Data saving: on a metered network streams start at most at the chosen quality (read once per screen).
+    val meteredCap = remember {
+        if (io.github.cascodombra.sumika.net.currentNetworkCost(context) == io.github.cascodombra.sumika.net.NetworkCost.METERED) {
+            io.github.cascodombra.sumika.anime.meteredHeightCap(io.github.cascodombra.sumika.anime.PlayerSettings.meteredQuality(context))
+        } else {
+            null
+        }
+    }
     var playingOffline by remember(state.episode.id) { mutableStateOf(state.offlineSource != null) }
     var streamVideos by remember(state.episode.id) { mutableStateOf(state.videos) }
     var videoIndex by remember(state.episode.id) {
-        mutableIntStateOf(selectInitialVideoIndex(state.videos.map { it.video.preferred }))
+        mutableIntStateOf(selectInitialVideoIndex(streamChoices(state.videos), meteredCap))
     }
     var playbackReady by remember(state.episode.id, videoIndex, playingOffline) { mutableStateOf(false) }
     var probedMimeOverride by remember(state.episode.id, videoIndex) { mutableStateOf<String?>(null) }
+    // Format of each external audio track whose link does not say it (url -> mime, null = not HLS/DASH).
+    var probedAudioMimes by remember(state.episode.id, videoIndex) { mutableStateOf<Map<String, String?>?>(null) }
     var fallbackProbeDone by remember(state.episode.id, videoIndex) { mutableStateOf(false) }
     var pendingProbeError by remember(state.episode.id, videoIndex) { mutableStateOf<String?>(null) }
     var activeProbeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -258,7 +272,6 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var controls by remember { mutableStateOf(true) }
     var settings by remember { mutableStateOf(false) }
     var fill by remember { mutableStateOf(false) }
-    val context = LocalContext.current
     val privatePlayback = remember { io.github.cascodombra.sumika.AppPrefs.incognito(context) }
     var speed by remember { mutableFloatStateOf(io.github.cascodombra.sumika.AppPrefs.playerSpeed(context)) }
     var sheetMode by remember { mutableStateOf(SheetMode.ALL) }
@@ -344,6 +357,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 "off" -> setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 else -> setPreferredTextLanguage(sub)
             }
+            // Adaptive streams (HLS/DASH) on a metered network: automatic quality stays within the limit.
+            meteredCap?.let { setMaxVideoSize(io.github.cascodombra.sumika.anime.maxWidthForHeight(it), it) }
         }.build()
         if (io.github.cascodombra.sumika.anime.PlayerSettings.rememberBrightness(context)) {
             io.github.cascodombra.sumika.anime.PlayerSettings.brightness(context).takeIf { it >= 0 }?.let { GestureKind.BRIGHTNESS.write(context, activity, it) }
@@ -374,7 +389,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
 
     // (Re)load immediately when offline mode or chosen video changes without blocking on MIME probing.
     // When the URL does not identify its container/playlist, probe in parallel and switch if HLS/DASH.
-    LaunchedEffect(playingOffline, videoIndex, probedMimeOverride) {
+    LaunchedEffect(playingOffline, videoIndex, probedMimeOverride, probedAudioMimes) {
         activeProbeJob?.cancel()
         playbackReady = false
         val keep = player.currentPosition.takeIf { player.mediaItemCount > 0 && it > 0 }
@@ -387,7 +402,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     buffering = true
                     engine.awaitVideos(episode, state.anime).also { loaded ->
                         streamVideos = loaded
-                        val preferred = selectInitialVideoIndex(loaded.map { it.video.preferred })
+                        val preferred = selectInitialVideoIndex(streamChoices(loaded), meteredCap)
                         if (preferred != videoIndex) {
                             videoIndex = preferred
                             return@LaunchedEffect
@@ -410,13 +425,25 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             val option = videos[videoIndex]
             val hint = AnimeEngine.inferMimeHint(option.video.videoUrl)
             val effectiveMime = probedMimeOverride ?: hint.mime
-            if (probedMimeOverride == null && hint.needsProbe) {
+            // External audio tracks are often HLS playlists from links without ".m3u8" too: opened as a
+            // plain file they fail with "none of the available extractors". They are probed with the video.
+            val audioToProbe = if (probedAudioMimes != null) emptyList() else {
+                option.video.audioTracks.map { it.url }.filter { it.isNotBlank() && AnimeEngine.inferMimeHint(it).needsProbe }.distinct()
+            }
+            val probeVideo = probedMimeOverride == null && hint.needsProbe
+            if (probeVideo || audioToProbe.isNotEmpty()) {
                 fallbackProbeDone = true
                 activeProbeJob = scope.launch {
-                    val detected = engine.probeMime(option.video, client)
-                    if (detected != null && detected != effectiveMime && !playbackReady) {
+                    val audioJobs = audioToProbe.map { url -> async { url to engine.probeMime(option.video.copy(videoUrl = url), client) } }
+                    val detected = if (probeVideo) engine.probeMime(option.video, client) else null
+                    val audio = audioJobs.awaitAll().toMap()
+                    val videoChanged = detected != null && detected != effectiveMime
+                    val audioChanged = audio.any { (url, mime) -> mime != null && mime != AnimeEngine.videoMime(url) }
+                    if ((videoChanged || audioChanged) && !playbackReady) {
                         pendingProbeError = null
-                        probedMimeOverride = detected
+                        // Both set in one go: the player reloads once, with the video and its audio tracks right.
+                        if (audioToProbe.isNotEmpty()) probedAudioMimes = audio
+                        if (videoChanged) probedMimeOverride = detected
                     } else if (pendingProbeError != null && !playbackReady) {
                         buffering = false
                         error = pendingProbeError
@@ -424,7 +451,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     }
                 }
             }
-            engine.mediaSource(option.video, client, effectiveMime, privatePlayback)
+            engine.mediaSource(option.video, client, effectiveMime, privatePlayback, probedAudioMimes.orEmpty())
         }
         player.setMediaSource(sourceToPlay)
         player.prepare()
@@ -440,10 +467,13 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         var lastTick = System.currentTimeMillis()
         var prefetchedNext = false
         while (isActive) {
-            delay(500)
+            // Controls on screen: smooth seek bar. Hidden: one tick a second is enough for skip
+            // buttons, prefetch and saving, and halves the screen's recompositions while watching.
+            val uiVisible = controls || settings
+            delay(if (uiVisible) 500L else 1_000L)
             val now = System.currentTimeMillis()
             position = player.currentPosition
-            buffered = player.bufferedPosition
+            if (uiVisible) buffered = player.bufferedPosition
             if (player.duration > 0) duration = player.duration
             if (player.isPlaying) watched += now - lastTick
             lastTick = now
@@ -488,7 +518,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         val mal = state.anime.malId ?: runCatching { app.scores.find(state.anime.title, "ANIME")?.malId }.getOrNull() ?: return@LaunchedEffect
         segments = io.github.cascodombra.sumika.anime.AniSkipClient { app.http }.find(mal, episode.number.toInt(), duration)
     }
-    val currentSkip = if (io.github.cascodombra.sumika.anime.PlayerSettings.skipButtons(context)) {
+    val skipButtonsOn = remember { io.github.cascodombra.sumika.anime.PlayerSettings.skipButtons(context) }
+    val currentSkip = if (skipButtonsOn) {
         segments.firstOrNull { it.skippable && it.contains(position) && it.endMs - position > 1_000 }
     } else {
         null

@@ -113,6 +113,7 @@ object UpdateScheduler {
             return
         }
         val constraints = Constraints.Builder()
+            // "Only on Wi-Fi" = a network that is not metered (metered Wi-Fi counts as mobile data).
             .setRequiredNetworkType(if (AppPrefs.updateWifiOnly(context)) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()

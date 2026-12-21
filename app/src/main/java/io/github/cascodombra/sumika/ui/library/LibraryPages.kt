@@ -286,6 +286,7 @@ fun DownloadsPage(onBack: () -> Unit) {
     val queue by app.downloads.queue.collectAsStateWithLifecycle()
     val downloaded by app.downloads.downloaded.collectAsStateWithLifecycle()
     val size = remember(downloaded) { app.downloads.sizeBytes() }
+    var wifiOnly by remember { mutableStateOf(io.github.cascodombra.sumika.AppPrefs.downloadWifiOnly(context)) }
     SubPage(
         title = stringResource(R.string.library_downloads),
         onBack = onBack,
@@ -303,6 +304,15 @@ fun DownloadsPage(onBack: () -> Unit) {
         }
         if (queue.isEmpty()) {
             item { EmptyState(stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body), icon = Icons.Rounded.Download) }
+        }
+        if (queue.any { it.error == null }) {
+            item(key = "network-banner") {
+                DownloadWaitingBanner(wifiOnly) {
+                    wifiOnly = false
+                    io.github.cascodombra.sumika.AppPrefs.setDownloadWifiOnly(context, false)
+                    app.downloads.start()
+                }
+            }
         }
         items(queue, key = { it.chapterId }) { d ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -324,6 +334,33 @@ fun DownloadsPage(onBack: () -> Unit) {
                 }
                 IconButton(onClick = { app.downloads.cancel(d.chapterId) }) {
                     Icon(Icons.Outlined.Close, stringResource(R.string.downloads_cancel), tint = SumikaColors.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shown above a download queue that cannot start: there is no connection, or "Only on Wi-Fi" is on
+ * and the current network is metered (mobile data, a hotspot or a Wi-Fi marked as metered).
+ */
+@Composable
+fun DownloadWaitingBanner(wifiOnly: Boolean, onAllowMetered: () -> Unit) {
+    val cost = io.github.cascodombra.sumika.net.rememberNetworkCost()
+    val metered = wifiOnly && cost == io.github.cascodombra.sumika.net.NetworkCost.METERED
+    val text = when {
+        cost == io.github.cascodombra.sumika.net.NetworkCost.NONE -> stringResource(R.string.downloads_waiting_offline)
+        metered -> stringResource(R.string.downloads_waiting_unmetered)
+        else -> return
+    }
+    SoftCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = SumikaColors.accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(text, color = SumikaColors.textSecondary, fontSize = 13.sp)
+            if (metered) {
+                TextButton(onClick = onAllowMetered, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    Text(stringResource(R.string.downloads_allow_metered), color = SumikaColors.accent, fontWeight = FontWeight.Bold)
                 }
             }
         }

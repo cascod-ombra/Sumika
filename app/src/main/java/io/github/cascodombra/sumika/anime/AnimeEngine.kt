@@ -243,6 +243,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         client: OkHttpClient,
         mime: String? = videoMime(video.videoUrl),
         privatePlayback: Boolean = false,
+        audioMimes: Map<String, String?> = emptyMap(),
     ): MediaSource {
         val headers = video.headers?.toMultimap()?.mapValues { it.value.joinToString(", ") }.orEmpty()
         val sharedClient = playbackClient(client)
@@ -271,7 +272,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
             .build()
         val main = factory.createMediaSource(item)
         val audio = video.audioTracks.filter { it.url.isNotBlank() }.map {
-            factory.createMediaSource(MediaItem.Builder().setUri(it.url).setMimeType(videoMime(it.url)).build())
+            factory.createMediaSource(MediaItem.Builder().setUri(it.url).setMimeType(audioMimes[it.url] ?: videoMime(it.url)).build())
         }
         return if (audio.isEmpty()) main else MergingMediaSource(main, *audio.toTypedArray())
     }

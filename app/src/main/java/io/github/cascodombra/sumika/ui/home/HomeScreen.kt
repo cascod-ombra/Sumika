@@ -86,25 +86,27 @@ fun MangaHome(
     val app = context.applicationContext as SumikaApplication
     val library = app.library
     val res = context.resources
-    val history by remember { library.history() }.collectAsStateWithLifecycle(null)
-    val updates by remember { library.updates() }.collectAsStateWithLifecycle(emptyList())
-    val rowsState by remember { library.library() }.collectAsStateWithLifecycle(null)
-    val categoriesState by remember { library.categories() }.collectAsStateWithLifecycle(null)
-    val linkListState by remember { library.categoryLinks() }.collectAsStateWithLifecycle(null)
+    val history by rememberHomeFeed("manga.history", library) { library.history() }
+    val updatesState by rememberHomeFeed("manga.updates", library) { library.updates() }
+    val rowsState by rememberHomeFeed("manga.library", library) { library.library() }
+    val categoriesState by rememberHomeFeed("manga.categories", library) { library.categories() }
+    val linkListState by rememberHomeFeed("manga.links", library) { library.categoryLinks() }
     val rows = rowsState.orEmpty()
     val categories = categoriesState.orEmpty()
     val linkList = linkListState.orEmpty()
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    // Nothing from the library is drawn before the hidden categories are known: otherwise a hidden series could show for a moment.
+    val privacyReady = hiddenRevealed || (categoriesState != null && linkListState != null)
     val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
-    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed) {
-        history?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.manga.id }.take(30) }
+    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed, privacyReady) {
+        history?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.manga.id }.take(30) }
     }
-    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed) {
-        filterHiddenSeries(updates, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId }.take(20)
+    val visibleUpdates = remember(updatesState, links, hiddenIds, hiddenRevealed, privacyReady) {
+        updatesState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId }.take(20) }
     }
-    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed) {
-        filterHiddenSeries(rows, links, hiddenIds, hiddenRevealed) { r -> r.manga.id }
+    val visibleRows = remember(rowsState, links, hiddenIds, hiddenRevealed, privacyReady) {
+        rowsState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.manga.id } }
     }
     val hiddenKeys = remember(categoriesState, linkListState, rowsState, history, links, hiddenIds, hiddenRevealed) {
         when {
@@ -132,8 +134,8 @@ fun MangaHome(
     val because = discovery.because
     val recs = discovery.recommended
     val now = remember { System.currentTimeMillis() }
-    val left = remember(visibleRows) { unfinished(visibleRows, now, lastAt = { it.manga.lastReadAt }, left = { it.unread }, total = { it.total }) }
-    val pick = remember(visibleRows) { dailyPick(visibleRows) }
+    val left = remember(visibleRows) { unfinished(visibleRows.orEmpty(), now, lastAt = { it.manga.lastReadAt }, left = { it.unread }, total = { it.total }) }
+    val pick = remember(visibleRows) { dailyPick(visibleRows.orEmpty()) }
 
 
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
@@ -170,11 +172,12 @@ fun MangaHome(
                 }
             }
         }
-        if (visibleUpdates.isNotEmpty()) {
+        val newChapters = visibleUpdates.orEmpty()
+        if (newChapters.isNotEmpty()) {
             item(key = "updates") {
                 Column {
                     SectionHeader(stringResource(R.string.home_new_chapters), stringResource(R.string.home_see_all), onSeeUpdates)
-                    CoverRow(visibleUpdates, key = { it.chapter.id }) { u ->
+                    CoverRow(newChapters, key = { it.chapter.id }) { u ->
                         CoverCard(
                             title = u.mangaTitle,
                             cover = coverRequest(context, library.source(u.mangaSource), effectiveCover(u)),
@@ -241,12 +244,13 @@ fun MangaHome(
                 }
             }
         }
-        if (visibleHistory?.isEmpty() == true && visibleUpdates.isEmpty() && visibleRows.isEmpty()) {
+        if (visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true) {
             item {
                 EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = Icons.Outlined.AutoStories)
             }
         }
-        if (favorites.isEmpty()) {
+        // Only once the page has its content: drawn alone first, it flashed as a different screen.
+        if (favorites.isEmpty() && visibleHistory != null && visibleRows != null) {
             item(key = "popular-hint") {
                 HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
             }
