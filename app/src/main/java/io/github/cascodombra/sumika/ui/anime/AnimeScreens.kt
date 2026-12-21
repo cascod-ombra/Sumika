@@ -473,6 +473,7 @@ fun AnimeLibrary() {
     var query by rememberSaveable { mutableStateOf("") }
     var newCategory by remember { mutableStateOf(false) }
     var categoriesFor by remember { mutableStateOf<Long?>(null) }
+    var bulkMigrating by remember { mutableStateOf(false) }
     val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
@@ -499,6 +500,7 @@ fun AnimeLibrary() {
         )
         add(LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { AnimeNav.libraryPage = AnimeLibraryPage.DOWNLOADS })
         add(LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES })
+        if (!visibleRows.isNullOrEmpty()) add(LibraryMenuEntry(Icons.Outlined.SwapHoriz, stringResource(R.string.bulk_menu)) { bulkMigrating = true })
         if (hiddenIds.isNotEmpty() || hiddenRevealed) {
             if (hiddenRevealed) {
                 add(LibraryMenuEntry(Icons.Outlined.VisibilityOff, stringResource(R.string.library_hide_hidden)) {
@@ -596,6 +598,7 @@ fun AnimeLibrary() {
             ) { AnimeNav.openAnime = row.anime.id }
         }
     }
+    if (bulkMigrating) AnimeBulkMigrate(visibleRows.orEmpty()) { bulkMigrating = false }
     if (newCategory) {
         NameDialog(stringResource(R.string.categories_add), "", onDismiss = { newCategory = false }) { name ->
             newCategory = false
@@ -1653,4 +1656,50 @@ private fun LibraryMenu(open: Boolean, onDismiss: () -> Unit, labels: List<Strin
             )
         }
     }
+}
+
+/** Bulk migration for the anime library: targets are the anime catalogue sources in the languages shown in Explore. */
+@Composable
+private fun AnimeBulkMigrate(rows: List<io.github.cascodombra.sumika.data.AnimeLibraryRow>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val engine = engine()
+    val library = engine.library
+    val extensions by engine.extensions.extensions.collectAsStateWithLifecycle()
+    val device = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+    val missing = stringResource(R.string.manga_missing_source_short)
+    val targets = remember(extensions) {
+        val loaded = extensions.filterIsInstance<io.github.cascodombra.sumika.extension.Extension.Loaded>()
+        val langs = io.github.cascodombra.sumika.ui.common.SourceLanguages.enabled(
+            io.github.cascodombra.sumika.ui.common.SourceLanguages.saved(context, true), device,
+            loaded.map { e -> e.animeSources.map { it.lang }.toSet() },
+        )
+        loaded.flatMap { it.animeSources }.filterIsInstance<eu.kanade.tachiyomi.animesource.AnimeCatalogueSource>()
+            .filter { it.lang in langs }.sortedBy { it.name.lowercase() }
+    }
+    val series = remember(rows) {
+        rows.map { r ->
+            val source = library.source(r.anime.source)
+            io.github.cascodombra.sumika.ui.common.BulkSeries(r.anime.id, r.anime.title, r.anime.source, source?.name ?: missing, source != null)
+        }
+    }
+    io.github.cascodombra.sumika.ui.common.BulkMigrateScreen(
+        series = series,
+        sources = targets,
+        sourceId = { it.id },
+        sourceName = { s -> if (targets.count { it.name == s.name } > 1) "${s.name} (${s.lang.uppercase()})" else s.name },
+        search = { s, q -> kotlinx.coroutines.withContext(Dispatchers.IO) { s.getSearchAnime(1, q, s.safeFilters()).animes } },
+        resultTitle = { it.title },
+        chapterCount = { s, t ->
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val episodes = s.getAnimeEpisodeUpdate(t, emptyList(), fetchDetails = false, fetchEpisodes = true).episodes
+                io.github.cascodombra.sumika.data.distinctChapterCount(
+                    episodes.map { e -> e.episode_number.takeIf { it >= 0 } ?: io.github.cascodombra.sumika.data.guessNumber(e.name) },
+                )
+            }
+        },
+        anime = true,
+        withCategories = false,
+        migrate = { id, s, t, o -> library.migrate(id, s, t, o) },
+        onDismiss = onDismiss,
+    )
 }

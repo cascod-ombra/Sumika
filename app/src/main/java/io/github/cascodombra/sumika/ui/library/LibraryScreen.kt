@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.SwapHoriz
+import io.github.cascodombra.sumika.ui.explore.safeFilters
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.automirrored.outlined.Sort
@@ -153,6 +155,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var newCategory by remember { mutableStateOf(false) }
     var categoriesFor by remember { mutableStateOf<Long?>(null) }
+    var bulkMigrating by remember { mutableStateOf(false) }
     val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
@@ -182,6 +185,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
         )
         add(LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) })
         add(LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { onPage(LibraryPage.CATEGORIES) })
+        if (!visibleRows.isNullOrEmpty()) add(LibraryMenuEntry(Icons.Outlined.SwapHoriz, stringResource(R.string.bulk_menu)) { bulkMigrating = true })
         if (hiddenIds.isNotEmpty() || hiddenRevealed) {
             if (hiddenRevealed) {
                 add(LibraryMenuEntry(Icons.Outlined.VisibilityOff, stringResource(R.string.library_hide_hidden)) {
@@ -287,6 +291,53 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
         }
     }
     categoriesFor?.let { id -> io.github.cascodombra.sumika.ui.manga.CategoryDialog(id) { categoriesFor = null } }
+    if (bulkMigrating) MangaBulkMigrate(visibleRows.orEmpty()) { bulkMigrating = false }
+}
+
+/** Bulk migration for the manga library: targets are the catalogue sources in the languages shown in Explore. */
+@Composable
+private fun MangaBulkMigrate(rows: List<LibraryRow>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as SumikaApplication
+    val library = app.library
+    val extensions by app.extensions.extensions.collectAsStateWithLifecycle()
+    val device = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+    val missing = stringResource(R.string.manga_missing_source_short)
+    val targets = remember(extensions) {
+        val loaded = extensions.filterIsInstance<io.github.cascodombra.sumika.extension.Extension.Loaded>()
+        val langs = io.github.cascodombra.sumika.ui.common.SourceLanguages.enabled(
+            io.github.cascodombra.sumika.ui.common.SourceLanguages.saved(context, false), device,
+            loaded.map { e -> e.sources.mapNotNull { (it as? eu.kanade.tachiyomi.source.CatalogueSource)?.lang }.toSet() },
+        )
+        loaded.flatMap { it.sources }.filterIsInstance<eu.kanade.tachiyomi.source.CatalogueSource>()
+            .filter { it.lang in langs }.sortedBy { it.name.lowercase() }
+    }
+    val series = remember(rows) {
+        rows.map { r ->
+            val source = library.source(r.manga.source)
+            io.github.cascodombra.sumika.ui.common.BulkSeries(r.manga.id, r.manga.title, r.manga.source, source?.name ?: missing, source != null)
+        }
+    }
+    io.github.cascodombra.sumika.ui.common.BulkMigrateScreen(
+        series = series,
+        sources = targets,
+        sourceId = { it.id },
+        sourceName = { s -> if (targets.count { it.name == s.name } > 1) "${s.name} (${s.lang.uppercase()})" else s.name },
+        search = { s, q -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { s.getSearchManga(1, q, s.safeFilters()).mangas } },
+        resultTitle = { it.title },
+        chapterCount = { s, t ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val chapters = s.getMangaUpdate(t, emptyList(), fetchDetails = false, fetchChapters = true).chapters()
+                io.github.cascodombra.sumika.data.distinctChapterCount(
+                    chapters.map { c -> c.chapter_number.takeIf { it >= 0 } ?: io.github.cascodombra.sumika.data.guessNumber(c.name) },
+                )
+            }
+        },
+        anime = false,
+        withCategories = true,
+        migrate = { id, s, t, o -> library.migrate(id, s, t, o) },
+        onDismiss = onDismiss,
+    )
 }
 
 /** Lets a full-width item ignore the grid's side padding, so headers line up with the other tabs. */
