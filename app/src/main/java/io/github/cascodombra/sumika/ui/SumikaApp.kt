@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.ui
 
+import io.github.cascodombra.sumika.ui.common.KeepAliveHost
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -98,6 +101,9 @@ enum class Tab(val label: Int, val icon: ImageVector, val selectedIcon: ImageVec
     SETTINGS(R.string.tab_settings, Icons.Outlined.Settings, Icons.Filled.Settings),
 }
 
+/** One screen of the tab bar in one mode. */
+private data class ScreenKey(val tab: Tab, val anime: Boolean)
+
 /** Altezza della barra delle schede e margine dal fondo. */
 private val TabBarHeight = 60.dp
 private val TabBarMargin = 12.dp
@@ -118,6 +124,8 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
     val app = context.applicationContext as SumikaApplication
     val library = app.library
     val mode by remember { ModeStore.flow(context) }.collectAsStateWithLifecycle(null)
+    val animeAlive by app.animeEngineAlive.collectAsStateWithLifecycle()
+    val visited = remember { mutableStateListOf<ScreenKey>() }
     val showManga: (Source, SManga) -> Unit = { source, manga ->
         scope.launch { openManga = library.open(source, manga) }
     }
@@ -126,7 +134,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
     LaunchedEffect(mode) {
         when (mode) {
             ContentMode.ANIME -> { app.cancelAnimeEngineRelease(); app.animeEngine() }
-            ContentMode.MANGA -> { AnimeNav.reset(); app.releaseAnimeEngine() }
+            ContentMode.MANGA -> { AnimeNav.reset(); app.releaseAnimeEngineLater() }
             null -> Unit
         }
     }
@@ -176,8 +184,13 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                     .statusBarsPadding(),
             ) {
                 val anime = mode == ContentMode.ANIME
-                when (tab) {
-                    Tab.HOME -> if (anime) {
+                // Screens already visited stay asleep instead of being rebuilt on every tab or mode switch;
+                // anime ones go when the anime engine is released.
+                val here = ScreenKey(tab, anime)
+                if (mode != null && here !in visited) visited += here
+                LaunchedEffect(animeAlive) { if (!animeAlive && !anime) visited.removeAll { it.anime } }
+                if (mode != null) KeepAliveHost(here, visited.toList()) { (screenTab, screenAnime) -> when (screenTab) {
+                    Tab.HOME -> if (screenAnime) {
                         AnimeHome(header = { HomeHeader(modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE }, onOpenLibrary = { tab = Tab.LIBRARY })
                     } else if (mode != null) {
                         MangaHome(
@@ -191,7 +204,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                             onSearch = { tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
                         )
                     }
-                    Tab.EXPLORE -> if (anime) {
+                    Tab.EXPLORE -> if (screenAnime) {
                         AnimeExplore(onOpenExtensions = { settingsPage = SettingsPage.EXTENSIONS; tab = Tab.SETTINGS })
                     } else {
                         ExploreScreen(
@@ -201,13 +214,13 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                             onPendingConsumed = { exploreRequest = null },
                         )
                     }
-                    Tab.LIBRARY -> if (anime) {
+                    Tab.LIBRARY -> if (screenAnime) {
                         AnimeLibrary()
                     } else {
                         LibraryScreen(onOpenManga = { openManga = it }, onPage = { libraryPage = it })
                     }
                     Tab.SETTINGS -> SettingsScreen(page = settingsPage, onPage = { settingsPage = it })
-                }
+                } }
             }
             if (tab == Tab.LIBRARY && mode == ContentMode.MANGA) {
                 libraryPage?.let { page ->

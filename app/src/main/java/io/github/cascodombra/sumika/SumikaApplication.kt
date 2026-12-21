@@ -17,8 +17,12 @@ import io.github.cascodombra.sumika.update.AppUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+
+/** How long the anime engine stays after switching to Manga: back-and-forth switches reuse it. */
+private const val ANIME_GRACE_MS = 3 * 60_000L
 
 /** User-Agent da browser mobile: molti siti rifiutano client che si dichiarano come app. */
 private const val DEFAULT_USER_AGENT =
@@ -64,7 +68,14 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
 
     /** The anime side, created on first use (see AnimeEngine): never touched in Manga mode. */
     fun animeEngine(): io.github.cascodombra.sumika.anime.AnimeEngine =
-        anime ?: synchronized(this) { anime ?: io.github.cascodombra.sumika.anime.AnimeEngine(this, library.db).also { anime = it } }
+        anime ?: synchronized(this) {
+            anime ?: io.github.cascodombra.sumika.anime.AnimeEngine(this, library.db).also { anime = it; animeAlive.value = true }
+        }
+
+    /** True while the anime engine exists: screens kept for a quick way back to Anime are dropped when it goes. */
+    val animeEngineAlive: kotlinx.coroutines.flow.StateFlow<Boolean> get() = animeAlive
+    private val animeAlive = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private var animeReleaseJob: kotlinx.coroutines.Job? = null
 
     /** True only while the anime engine exists (for checks and tests). */
     val animeEngineRunning: Boolean get() = anime != null
@@ -95,7 +106,21 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
     }
 
     fun cancelAnimeEngineRelease() {
+        animeReleaseJob?.cancel()
+        animeReleaseJob = null
         animeHold.cancelReleaseRequest()
+    }
+
+    /**
+     * Back to Manga: keeps the engine for [ANIME_GRACE_MS], so a quick return to Anime is instant, then
+     * drops it (or defers until background work holding it is done). Switching to Anime cancels this.
+     */
+    fun releaseAnimeEngineLater() {
+        animeReleaseJob?.cancel()
+        animeReleaseJob = appScope.launch {
+            kotlinx.coroutines.delay(ANIME_GRACE_MS)
+            if (io.github.cascodombra.sumika.mode.ModeStore.get(this@SumikaApplication) != ContentMode.ANIME) releaseAnimeEngine()
+        }
     }
 
     /** Back to Manga: drops the engine when no background hold is active, else defers until done. */
@@ -108,7 +133,7 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
     private fun releaseAnimeNow() {
         val engine = synchronized(this) {
             if (animeHold.activeHolds() > 0) return
-            anime.also { anime = null }
+            anime.also { anime = null; animeAlive.value = false }
         } ?: return
         coverCalls.forget(engine.extensions.animeSources.map { it.id })
         engine.release()
