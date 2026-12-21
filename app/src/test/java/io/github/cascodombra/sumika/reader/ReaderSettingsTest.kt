@@ -58,6 +58,9 @@ class ReaderSettingsTest {
         assertTrue(defaults.holdToScroll)
         assertEquals(HoldScrollSpeed.NORMAL, defaults.holdScrollSpeed)
         assertFalse(defaults.tapZones)
+        assertEquals(PageLayout.SINGLE, defaults.pageLayout)
+        assertTrue(defaults.firstPageAlone)
+        assertFalse(defaults.swapDoublePages)
 
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
         val custom = ReaderSettings(
@@ -66,10 +69,18 @@ class ReaderSettingsTest {
             holdToScroll = false,
             holdScrollSpeed = HoldScrollSpeed.FAST,
             tapZones = true,
+            pageLayout = PageLayout.AUTO,
+            firstPageAlone = false,
+            swapDoublePages = true,
         )
         val encoded = json.encodeToString(ReaderSettings.serializer(), custom)
         assertEquals(custom, json.decodeFromString(ReaderSettings.serializer(), encoded))
         assertEquals(defaults, json.decodeFromString(ReaderSettings.serializer(), "{}"))
+        val legacy = json.decodeFromString(ReaderSettings.serializer(), """{"defaultMode":"RIGHT_TO_LEFT","dim":20}""")
+        assertEquals(PageLayout.SINGLE, legacy.pageLayout)
+        assertTrue(legacy.firstPageAlone)
+        assertFalse(legacy.swapDoublePages)
+        assertEquals(20, legacy.dim)
     }
 
     @Test

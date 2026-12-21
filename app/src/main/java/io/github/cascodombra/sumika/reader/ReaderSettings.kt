@@ -19,6 +19,8 @@ enum class ReaderOrientation { FREE, PORTRAIT, LANDSCAPE }
 
 enum class HoldScrollSpeed { SLOW, NORMAL, FAST }
 
+enum class PageLayout { SINGLE, DOUBLE, AUTO }
+
 /**
  * Tutte le opzioni del lettore. Modalità, orientamento e sfondo si possono scegliere anche per una
  * serie sola.
@@ -52,6 +54,9 @@ data class ReaderSettings(
     val autoScrollSpeed: Int = 80,
     /** Secondi per pagina del cambio pagina automatico (2–60). */
     val autoPageSeconds: Int = 8,
+    val pageLayout: PageLayout = PageLayout.SINGLE,
+    val firstPageAlone: Boolean = true,
+    val swapDoublePages: Boolean = false,
 )
 
 /** Resolves a per-title orientation string (from DB/backup), falling back to the global setting. */
