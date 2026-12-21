@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -135,6 +138,16 @@ private fun AutoBackupSection() {
     var hasPermission by remember { mutableStateOf(AutoBackup.hasValidFolder(context)) }
     var last by remember { mutableLongStateOf(AutoBackup.lastBackup(context)) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences("sumika_prefs", Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "auto_backup_last") last = AutoBackup.lastBackup(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        last = AutoBackup.lastBackup(context)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
