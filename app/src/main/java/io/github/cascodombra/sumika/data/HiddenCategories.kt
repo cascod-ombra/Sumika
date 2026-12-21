@@ -26,6 +26,17 @@ fun <L> categoryLinkMap(
     return result
 }
 
+/** Ids of the series that sit only in hidden categories. */
+fun <L> hiddenOnlySeries(
+    links: Iterable<L>,
+    hiddenCategoryIds: Set<Long>,
+    seriesId: (L) -> Long,
+    categoryId: (L) -> Long,
+): Set<Long> {
+    if (hiddenCategoryIds.isEmpty()) return emptySet()
+    return categoryLinkMap(links, seriesId, categoryId).filterValues { isSeriesHidden(it, hiddenCategoryIds) }.keys
+}
+
 /** Excludes series belonging only to hidden categories unless [revealed] is true. */
 fun <T> filterHiddenSeries(
     items: List<T>,

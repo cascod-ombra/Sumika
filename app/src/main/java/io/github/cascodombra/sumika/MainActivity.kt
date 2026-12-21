@@ -1,6 +1,7 @@
 package io.github.cascodombra.sumika
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -71,9 +72,32 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        guardRecents(leaving = false)
         AppLock.refreshAvailability(this)
         if (AppLock.consumeAutoPrompt()) {
             AppLock.unlock(this)
+        }
+    }
+
+    override fun onPause() {
+        guardRecents(leaving = true)
+        super.onPause()
+    }
+
+    /**
+     * With the app lock on, the recent-apps card must not show the library or a page: Android takes
+     * that picture as the app goes away, before onStop. On Android 13+ the picture is simply turned
+     * off; on older versions the window is marked secure while leaving and released on return.
+     * Picture-in-picture is left alone, or the small video window would turn black.
+     */
+    private fun guardRecents(leaving: Boolean) {
+        val lockOn = AppPrefs.appLockEnabled(this)
+        if (Build.VERSION.SDK_INT >= 33) {
+            setRecentsScreenshotEnabled(!lockOn)
+        } else if (leaving) {
+            if (lockOn && !isInPictureInPictureMode && !isChangingConfigurations) applySecureScreen(window, true)
+        } else {
+            applySecureScreen(window, AppPrefs.secureScreen(this) || AppLock.locked.value)
         }
     }
 

@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.Buffer
 import okio.BufferedSource
 import okio.buffer
 import okio.gzip
@@ -68,7 +69,7 @@ class StoreClient(private val http: () -> OkHttpClient) {
                         signingKey = legacy.meta.signingKeyFingerprint.lowercase(),
                         website = legacy.meta.website,
                         legacy = true,
-                    )
+                    ).also { require(it.signingKey.matches(FINGERPRINT)) { "repository without a valid signing key" } }
                     else -> json.decodeFromString<StoreIndex>(text).toStore(url)
                 }
             }
@@ -83,7 +84,7 @@ class StoreClient(private val http: () -> OkHttpClient) {
         signingKey = signingKey.lowercase(),
         website = contact?.website.orEmpty(),
         listUrl = extensionListUrl,
-    ).also { require(it.signingKey.matches(Regex("[0-9a-f]{64}"))) { "repository without a valid signing key" } }
+    ).also { require(it.signingKey.matches(FINGERPRINT)) { "repository without a valid signing key" } }
 
     /** Elenco delle estensioni di un repository. */
     fun fetchExtensions(store: Store): List<Available> {
@@ -138,16 +139,25 @@ class StoreClient(private val http: () -> OkHttpClient) {
     }
 
     /** Scarica un file (APK) e restituisce i byte. */
-    fun download(url: String): ByteArray = get(url)
+    fun download(url: String): ByteArray = get(url, MAX_APK_BYTES)
 
-    private fun get(url: String): ByteArray {
+    private fun get(url: String, maxBytes: Long = MAX_INDEX_BYTES): ByteArray {
         require(url.startsWith("https://")) { "only https links are allowed" }
         val request = Request.Builder().url(url).header("Accept-Encoding", "gzip").build()
         http().newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val source = response.body.source()
-            return source.ungzipIfNeeded().readByteArray()
+            return source.ungzipIfNeeded().readAtMost(maxBytes)
         }
+    }
+
+    /** Reads the whole body, but stops a hostile repository from filling memory (also after unzipping). */
+    private fun BufferedSource.readAtMost(maxBytes: Long): ByteArray {
+        val buffer = Buffer()
+        while (read(buffer, 64 * 1024L) != -1L) {
+            if (buffer.size > maxBytes) throw IOException("the repository sent a file that is too large")
+        }
+        return buffer.readByteArray()
     }
 
     private fun BufferedSource.ungzipIfNeeded(): BufferedSource {
@@ -160,6 +170,16 @@ class StoreClient(private val http: () -> OkHttpClient) {
             ?: throw IOException("empty response")
 
     companion object {
+        /** Real indexes are a few MB; extension APKs rarely pass 20 MB. */
+        internal const val MAX_INDEX_BYTES = 32L * 1024 * 1024
+        internal const val MAX_APK_BYTES = 100L * 1024 * 1024
+
+        private val FINGERPRINT = Regex("[0-9a-f]{64}")
+
+        /** True for a Java package name such as eu.kanade.tachiyomi.extension.en.example. */
+        fun isValidPackageName(pkg: String): Boolean =
+            pkg.length <= 255 && pkg.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+"))
+
         /** Ripulisce il link incollato: toglie gli spazi, vuole https, trasforma i link "blob" di GitHub in "raw". */
         fun normalize(input: String): String {
             val url = input.trim()

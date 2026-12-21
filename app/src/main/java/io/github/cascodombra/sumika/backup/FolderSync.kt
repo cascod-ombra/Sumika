@@ -99,6 +99,12 @@ object FolderSync {
 }
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result =
-        if (runCatching { FolderSync.run(applicationContext) }.isSuccess) Result.success() else Result.retry()
+    override suspend fun doWork(): Result {
+        val error = runCatching { FolderSync.run(applicationContext) }.exceptionOrNull() ?: return Result.success()
+        // A broken or oversized shared file stays broken: retrying would only waste battery.
+        val hopeless = error is BackupTooLargeException ||
+            error is kotlinx.serialization.SerializationException ||
+            error is IllegalArgumentException
+        return if (hopeless) Result.failure() else Result.retry()
+    }
 }

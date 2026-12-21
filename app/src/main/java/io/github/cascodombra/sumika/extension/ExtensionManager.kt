@@ -169,6 +169,8 @@ class ExtensionManager(
 
     /** Scarica e installa un'estensione di un repository. La firma deve essere quella del repository. */
     suspend fun installAvailable(item: Available) {
+        // The name comes from the repository and becomes a file name: never let it climb out of the folder.
+        if (!StoreClient.isValidPackageName(item.pkg)) throw InstallException(Problem.Malformed)
         val apk = withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "ext-install").apply { mkdirs() }
             File(dir, "${item.pkg}.apk").apply { writeBytes(client.download(item.apkUrl)) }

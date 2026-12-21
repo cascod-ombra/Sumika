@@ -20,6 +20,7 @@ import io.github.cascodombra.sumika.work.downloadConstraints
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.work.UpdateWorker
+import io.github.cascodombra.sumika.work.UpdateWorker.Companion.hideTitlesWhenLocked
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -596,6 +597,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setProgress(rendered.max, rendered.progress, rendered.indeterminate)
             .setOngoing(true)
             .setSilent(true)
+            .hideTitlesWhenLocked(applicationContext, applicationContext.getString(R.string.downloads_title))
             .build()
         return if (Build.VERSION.SDK_INT >= 29) {
             ForegroundInfo(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)

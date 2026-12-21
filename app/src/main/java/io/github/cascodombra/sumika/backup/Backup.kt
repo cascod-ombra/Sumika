@@ -151,6 +151,9 @@ data class BEpisode(
 /** What a restore did, for the message shown afterwards. */
 data class RestoreResult(val manga: Int, val anime: Int, val chapters: Int, val fromOtherApp: Boolean)
 
+/** The file unpacks to more than [Backups.MAX_BACKUP_BYTES]: not a real backup. Retrying cannot help. */
+class BackupTooLargeException : java.io.IOException("The backup file is too large")
+
 object Backups {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private const val PREFS = "sumika_prefs"
@@ -159,12 +162,37 @@ object Backups {
     internal fun isPrivateSetting(key: String): Boolean =
         listOf("token", "auth", "secret", "password", "session", "cookie").any { key.contains(it, ignoreCase = true) }
 
-    /** Settings excluded from both backup export and backup restore. */
+    /**
+     * Settings excluded from both backup export and backup restore. The protection settings are among
+     * them: a backup file from someone else must never turn off the app lock, the secure screen or
+     * incognito, and a folder permission only works on the phone that granted it.
+     */
     internal fun isExcludedSetting(key: String): Boolean =
         isPrivateSetting(key) ||
             key.startsWith("sync_") ||
             key.startsWith("auto_backup_") ||
-            key.startsWith("migration_")
+            key.startsWith("migration_") ||
+            key.startsWith("app_lock_") ||
+            key in PROTECTION_SETTINGS
+
+    private val PROTECTION_SETTINGS = setOf("secure_screen", "incognito", "local_folder")
+
+    /** Unpacked size limit: far above any real library, low enough that a hostile file cannot fill memory. */
+    internal const val MAX_BACKUP_BYTES = 128L * 1024 * 1024
+
+    internal fun InputStream.readAtMost(maxBytes: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = read(chunk)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) throw BackupTooLargeException()
+            out.write(chunk, 0, n)
+        }
+        return out.toByteArray()
+    }
 
     suspend fun build(context: Context, db: SumikaDatabase, now: Long = System.currentTimeMillis(), withSettings: Boolean = true): SumikaBackup {
         val cats = db.categories().allOnce()
@@ -355,7 +383,7 @@ object Backups {
             s.mark(2)
             val gz = s.read() == 0x1f && s.read() == 0x8b
             s.reset()
-            (if (gz) GZIPInputStream(s) else s).readBytes()
+            (if (gz) GZIPInputStream(s) else s).readAtMost(MAX_BACKUP_BYTES)
         }
         val start = raw.indexOfFirst { !it.toInt().toChar().isWhitespace() }
         if (start >= 0 && raw[start] == '{'.code.toByte()) {

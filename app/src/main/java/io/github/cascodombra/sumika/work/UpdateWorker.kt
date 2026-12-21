@@ -24,6 +24,7 @@ import io.github.cascodombra.sumika.MainActivity
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.mode.ModeStore
 import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.data.hiddenOnlySeries
 import java.util.concurrent.TimeUnit
 
 /**
@@ -36,19 +37,33 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val modes = UpdateScheduler.modesToCheck(applicationContext)
         var newItems = 0
         val titles = LinkedHashSet<String>()
+        val db = app.library.db
         if (ContentMode.MANGA in modes) {
             app.extensions.awaitLoaded()
             val result = app.libraryUpdater.run(skipCompleted = AppPrefs.skipCompleted(applicationContext))
-            newItems += result.found.size
-            result.found.mapTo(titles) { it.mangaTitle }
+            // Series kept in hidden categories never show up in a notification, not even as a count.
+            val hidden = hiddenOnlySeries(
+                db.categories().linksOnce(),
+                db.categories().allOnce().filter { it.hidden }.map { it.id }.toSet(),
+                { it.mangaId }, { it.categoryId },
+            )
+            val shown = result.found.filterNot { it.chapter.mangaId in hidden }
+            newItems += shown.size
+            shown.mapTo(titles) { it.mangaTitle }
         }
         if (ContentMode.ANIME in modes) {
             // The anime engine sleeps in manga mode: woken only for this check, then put back to sleep.
             app.withAnimeEngineHold { engine ->
                 engine.extensions.awaitLoaded()
                 val result = engine.updater.run(skipCompleted = AppPrefs.skipCompleted(applicationContext))
-                newItems += result.found.size
-                result.found.mapTo(titles) { it.animeTitle }
+                val hidden = hiddenOnlySeries(
+                    db.animeCategories().linksOnce(),
+                    db.animeCategories().allOnce().filter { it.hidden }.map { it.id }.toSet(),
+                    { it.animeId }, { it.categoryId },
+                )
+                val shown = result.found.filterNot { it.episode.animeId in hidden }
+                newItems += shown.size
+                shown.mapTo(titles) { it.animeTitle }
             }
         }
         if (newItems > 0) notifyNew(newItems, titles.toList())
@@ -67,18 +82,33 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val heading = ctx.resources.getQuantityString(R.plurals.notify_new_items, count, count)
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(ctx.resources.getQuantityString(R.plurals.notify_new_items, count, count))
+            .setContentTitle(heading)
             .setContentText(titles.take(4).joinToString(", "))
             .setStyle(NotificationCompat.BigTextStyle().bigText(titles.take(8).joinToString("\n")))
             .setContentIntent(open)
             .setAutoCancel(true)
+            .hideTitlesWhenLocked(ctx, heading)
             .build()
         NotificationManagerCompat.from(ctx).notify(NOTIFICATION_ID, n)
     }
 
     companion object {
+        /**
+         * With the app lock on, the phone's lock screen shows only [publicTitle], never series names:
+         * whoever picks up the phone must not learn what is being read or watched.
+         */
+        fun NotificationCompat.Builder.hideTitlesWhenLocked(ctx: Context, publicTitle: String): NotificationCompat.Builder {
+            if (!AppPrefs.appLockEnabled(ctx)) return this
+            val public = NotificationCompat.Builder(ctx, CHANNEL)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setContentTitle(publicTitle)
+                .build()
+            return setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public)
+        }
+
         const val CHANNEL = "updates"
         private const val NOTIFICATION_ID = 1001
 

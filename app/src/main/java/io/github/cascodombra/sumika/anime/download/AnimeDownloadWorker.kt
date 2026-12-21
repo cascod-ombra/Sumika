@@ -12,6 +12,7 @@ import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.PlayerSettings
 import io.github.cascodombra.sumika.work.UpdateWorker
+import io.github.cascodombra.sumika.work.UpdateWorker.Companion.hideTitlesWhenLocked
 
 /**
  * Drains the anime download queue in the foreground as a data-sync service, holding [AnimeEngine]
@@ -85,6 +86,7 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             .setProgress(100, rendered.progress, rendered.indeterminate)
             .setOngoing(true)
             .setSilent(true)
+            .hideTitlesWhenLocked(applicationContext, applicationContext.getString(R.string.anime_downloads_title))
             .build()
         return if (Build.VERSION.SDK_INT >= 29) {
             ForegroundInfo(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
