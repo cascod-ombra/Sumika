@@ -23,6 +23,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.ContentMetadataMutations
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -48,6 +49,7 @@ import io.github.cascodombra.sumika.data.MissingSourceException
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -68,6 +70,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -232,12 +236,52 @@ internal fun cacheKeyEpisodeId(key: String): Long? {
     return if (key.startsWith(episodeCacheKeyPrefix(id))) id else null
 }
 
+internal const val CACHE_INDEX_FLUSH_KEY = "__sumika_index_flush__"
+
 internal fun findOrphanCacheKeys(
     cacheKeys: Iterable<String>,
     validEpisodeIds: Set<Long>,
 ): List<String> = cacheKeys.filter { key ->
+    if (key == CACHE_INDEX_FLUSH_KEY) return@filter false
     val epId = cacheKeyEpisodeId(key)
     epId == null || epId !in validEpisodeIds
+}
+
+internal fun shouldCleanupCancelledEpisode(
+    episodeId: Long,
+    validEpisodeIds: Set<Long>,
+): Boolean = episodeId !in validEpisodeIds
+
+internal fun shouldCleanupGeneration(
+    episodeId: Long,
+    cleanupGeneration: Long,
+    currentGeneration: Long,
+    validEpisodeIds: Set<Long>,
+): Boolean = cleanupGeneration == currentGeneration && episodeId !in validEpisodeIds
+
+/**
+ * Per-episode generation counter so stale cleanup coroutines from an earlier cancel/delete
+ * cannot touch or redundantly sweep a later re-enqueued or cancelled generation.
+ */
+internal class EpisodeGenerations {
+    private val generations = ConcurrentHashMap<Long, Long>()
+
+    fun current(episodeId: Long): Long = generations[episodeId] ?: 0L
+
+    fun next(episodeId: Long): Long = generations.compute(episodeId) { _, value -> (value ?: 0L) + 1L } ?: 1L
+}
+
+/**
+ * Per-episode coroutine mutex registry so cleanup/delete and download writes for the same episode
+ * never overlap, while operations on different episodes proceed concurrently without blocking.
+ */
+internal class EpisodeLocks {
+    private val locks = ConcurrentHashMap<Long, Mutex>()
+
+    suspend fun <T> withLock(episodeId: Long, action: suspend () -> T): T {
+        val mutex = locks.computeIfAbsent(episodeId) { Mutex() }
+        return mutex.withLock { action() }
+    }
 }
 
 /**
@@ -283,6 +327,8 @@ class AnimeDownloads(
 
     private val active = ConcurrentHashMap<Long, ActiveDownload>()
     private val activeJobs = CopyOnWriteArrayList<Job>()
+    private val episodeLocks = EpisodeLocks()
+    private val episodeGenerations = EpisodeGenerations()
     private val progressByEpisode = ConcurrentHashMap<Long, Int>()
     private val activeTitles = ConcurrentHashMap<Long, Pair<String, String>>()
 
@@ -339,8 +385,10 @@ class AnimeDownloads(
     fun enqueue(animeId: Long, episodeIds: List<Long>) {
         if (episodeIds.isEmpty()) return
         val changed = synchronized(queueLock) {
+            val existingIds = _queue.value.mapTo(HashSet()) { it.episodeId }
             val updated = enqueueQueueItems(_queue.value, _metas.value.keys, animeId, episodeIds)
             if (updated == _queue.value) return@synchronized false
+            updated.forEach { if (it.episodeId !in existingIds) episodeGenerations.next(it.episodeId) }
             _queue.value = updated
             saveQueueLocked()
             publishStateLocked()
@@ -353,6 +401,7 @@ class AnimeDownloads(
         val changed = synchronized(queueLock) {
             val updated = clearQueueError(_queue.value, episodeId)
             if (updated == _queue.value) return@synchronized false
+            episodeGenerations.next(episodeId)
             _queue.value = updated
             saveQueueLocked()
             publishStateLocked()
@@ -363,8 +412,10 @@ class AnimeDownloads(
 
     fun retryAll() {
         val changed = synchronized(queueLock) {
+            val erroredIds = _queue.value.filter { it.error != null }.map { it.episodeId }
             val updated = clearAllQueueErrors(_queue.value)
             if (updated == _queue.value) return@synchronized false
+            erroredIds.forEach { episodeGenerations.next(it) }
             _queue.value = updated
             saveQueueLocked()
             publishStateLocked()
@@ -374,19 +425,17 @@ class AnimeDownloads(
     }
 
     fun cancel(episodeId: Long) {
-        val empty = synchronized(queueLock) {
+        val (generation, empty) = synchronized(queueLock) {
             _queue.value = _queue.value.filter { it.episodeId != episodeId }
             progressByEpisode.remove(episodeId)
             activeTitles.remove(episodeId)
+            val gen = episodeGenerations.next(episodeId)
             saveQueueLocked()
             publishStateLocked()
-            _queue.value.isEmpty()
+            gen to _queue.value.isEmpty()
         }
 
-        active.remove(episodeId)?.let { act ->
-            act.cancelAll()
-            cleanupPartialFiles(episodeId, act.requests.toList())
-        } ?: cleanupPartialFiles(episodeId, emptyList())
+        scheduleCancelCleanup(episodeId, active.remove(episodeId), generation)
 
         if (empty) {
             AnimeDownloadScheduler.cancelWork(context)
@@ -394,41 +443,90 @@ class AnimeDownloads(
     }
 
     fun cancelAll() {
-        val ids = synchronized(queueLock) {
+        val idGens = synchronized(queueLock) {
             val old = _queue.value.map { it.episodeId }
             _queue.value = emptyList()
             progressByEpisode.clear()
             activeTitles.clear()
+            val pairs = old.map { it to episodeGenerations.next(it) }
             saveQueueLocked()
             publishStateLocked()
-            old
+            pairs
         }
         AnimeDownloadScheduler.cancelWork(context)
-        ids.forEach { id ->
-            active.remove(id)?.let { act ->
-                act.cancelAll()
-                cleanupPartialFiles(id, act.requests.toList())
-            } ?: cleanupPartialFiles(id, emptyList())
+        idGens.forEach { (id, gen) ->
+            scheduleCancelCleanup(id, active.remove(id), gen)
+        }
+    }
+
+    private fun scheduleCancelCleanup(episodeId: Long, act: ActiveDownload?, generation: Long) {
+        val initialRequests = act?.requests?.toList().orEmpty()
+        act?.cancelAll()
+        if (released) return
+        cleanupScope.launch {
+            // Wait until the cancelled episode coroutine (and SegmentDownloader's active
+            // segment runnables) have completely stopped so late writes cannot survive cleanup.
+            act?.job?.join()
+            // Fast-path: if the episode was already re-enqueued, completed, or superseded, skip.
+            if (!canCleanupGeneration(episodeId, generation)) return@launch
+            val finalRequests = (initialRequests + act?.requests?.toList().orEmpty()).distinctBy { it.id }
+            episodeLocks.withLock(episodeId) {
+                if (!canCleanupGeneration(episodeId, generation)) return@withLock
+                cleanupPartialFiles(episodeId, finalRequests)
+            }
         }
     }
 
     fun delete(episodeIds: List<Long>) {
         if (episodeIds.isEmpty()) return
         val toDelete = episodeIds.distinct()
-        toDelete.forEach { episodeId ->
-            if (isQueued(episodeId)) {
-                cancel(episodeId)
+        val removedMetas = LinkedHashMap<Long, EpisodeDownloadMeta?>()
+        val generations = LinkedHashMap<Long, Long>()
+        val activeToCancel = LinkedHashMap<Long, ActiveDownload?>()
+        val queueEmpty = synchronized(queueLock) {
+            toDelete.forEach { episodeId ->
+                _queue.value = _queue.value.filter { it.episodeId != episodeId }
+                progressByEpisode.remove(episodeId)
+                activeTitles.remove(episodeId)
+                removedMetas[episodeId] = _metas.value[episodeId] ?: readMetaFile(episodeId)
+                generations[episodeId] = episodeGenerations.next(episodeId)
+                // Remove metadata synchronously before returning so immediate close/restart cannot
+                // resurrect a deleted download and rapid re-enqueue never sees stale meta on disk.
+                metaFile(context, episodeId).delete()
+                tempMetaFile(episodeId).delete()
             }
-            val meta = synchronized(queueLock) { _metas.value[episodeId] } ?: readMetaFile(episodeId)
-            if (meta != null) {
-                removeFromCache(meta)
-                synchronized(queueLock) { _metas.value = _metas.value - episodeId }
-            }
-            episodeSubsDir(episodeId).deleteRecursively()
-            metaFile(context, episodeId).delete()
-            tempMetaFile(episodeId).delete()
+            _metas.value = _metas.value - toDelete.toSet()
+            saveQueueLocked()
+            publishStateLocked()
+            _queue.value.isEmpty()
         }
-        synchronized(queueLock) { publishStateLocked() }
+        toDelete.forEach { episodeId ->
+            val act = active.remove(episodeId)
+            act?.cancelAll()
+            activeToCancel[episodeId] = act
+        }
+        if (queueEmpty) {
+            AnimeDownloadScheduler.cancelWork(context)
+        }
+        if (released) return
+        toDelete.forEach { episodeId ->
+            val act = activeToCancel[episodeId]
+            val initialRequests = act?.requests?.toList().orEmpty()
+            val knownMeta = removedMetas[episodeId]
+            val generation = generations[episodeId] ?: return@forEach
+            cleanupScope.launch {
+                act?.job?.join()
+                if (!canCleanupGeneration(episodeId, generation)) return@launch
+                episodeLocks.withLock(episodeId) {
+                    if (!canCleanupGeneration(episodeId, generation)) return@withLock
+                    val finalRequests = (initialRequests + act?.requests?.toList().orEmpty()).distinctBy { it.id }
+                    if (knownMeta != null) {
+                        removeFromCache(knownMeta)
+                    }
+                    cleanupPartialFiles(episodeId, finalRequests)
+                }
+            }
+        }
     }
 
     fun deleteAnime(animeId: Long) {
@@ -494,17 +592,27 @@ class AnimeDownloads(
                     } ?: break
 
                     val activeDownload = ActiveDownload()
-                    active[next.episodeId] = activeDownload
-                    val episodeJob = launch {
-                        downloadEpisode(next, activeDownload) {
-                            progressTrigger.trySend(Unit)
+                    val episodeJob = launch(start = CoroutineStart.LAZY) {
+                        episodeLocks.withLock(next.episodeId) {
+                            if (released || !isQueued(next.episodeId)) return@withLock
+                            downloadEpisode(next, activeDownload) {
+                                progressTrigger.trySend(Unit)
+                            }
                         }
                     }
                     activeDownload.job = episodeJob
+                    active[next.episodeId] = activeDownload
+                    if (released || !isQueued(next.episodeId)) {
+                        active.remove(next.episodeId, activeDownload)
+                        synchronized(queueLock) { inFlight.remove(next.episodeId) }
+                        episodeJob.cancel()
+                        continue
+                    }
+                    episodeJob.start()
                     try {
                         episodeJob.join()
                     } finally {
-                        active.remove(next.episodeId)
+                        active.remove(next.episodeId, activeDownload)
                         activeTitles.remove(next.episodeId)
                         synchronized(queueLock) { inFlight.remove(next.episodeId) }
                         progressTrigger.trySend(Unit)
@@ -712,9 +820,9 @@ class AnimeDownloads(
                         bytes = totalBytes,
                         completedAt = System.currentTimeMillis(),
                     )
-                    writeMetaAtomically(meta)
-
                     synchronized(queueLock) {
+                        if (released || !isQueued(episodeId)) throw CancellationException("cancelled")
+                        writeMetaAtomically(meta)
                         _metas.value = _metas.value + (episodeId to meta)
                         _queue.value = _queue.value.filter { it.episodeId != episodeId }
                         progressByEpisode.remove(episodeId)
@@ -747,17 +855,17 @@ class AnimeDownloads(
                 }
             }
         } catch (e: CancellationException) {
-            if (!isQueued(episodeId)) {
+            if (shouldCleanupCancelledEpisode(episodeId, currentValidEpisodeIds())) {
                 cleanupPartialFiles(episodeId, activeDownload.requests.toList())
             }
             throw e
         } catch (e: InterruptedException) {
-            if (!isQueued(episodeId)) {
+            if (shouldCleanupCancelledEpisode(episodeId, currentValidEpisodeIds())) {
                 cleanupPartialFiles(episodeId, activeDownload.requests.toList())
             }
             throw CancellationException("Download interrupted", e)
         } catch (e: Throwable) {
-            if (!isQueued(episodeId)) {
+            if (shouldCleanupCancelledEpisode(episodeId, currentValidEpisodeIds())) {
                 cleanupPartialFiles(episodeId, activeDownload.requests.toList())
                 return
             }
@@ -1648,12 +1756,20 @@ class AnimeDownloads(
             }
         }
         removeRequestsFromCache(meta.episodeId, reqs)
-        removeEpisodePrefixFromCache(meta.episodeId)
+        val removed = removeEpisodePrefixFromCache(meta.episodeId)
+        val c = cache
+        if ((reqs.isNotEmpty() || removed > 0) && !released && c != null) {
+            flushCacheIndex(c)
+        }
     }
 
     private fun cleanupPartialFiles(episodeId: Long, requests: List<DownloadRequest>) {
         if (requests.isNotEmpty()) removeRequestsFromCache(episodeId, requests)
-        removeEpisodePrefixFromCache(episodeId)
+        val removed = removeEpisodePrefixFromCache(episodeId)
+        val c = cache
+        if ((requests.isNotEmpty() || removed > 0) && !released && c != null) {
+            flushCacheIndex(c)
+        }
         episodeSubsDir(episodeId).deleteRecursively()
         tempMetaFile(episodeId).delete()
     }
@@ -1676,14 +1792,35 @@ class AnimeDownloads(
         }
     }
 
-    private fun removeEpisodePrefixFromCache(episodeId: Long) {
-        if (released || (cache == null && !cacheDir.exists())) return
-        runCatching {
+    private fun removeEpisodePrefixFromCache(episodeId: Long): Int {
+        if (released || (cache == null && !cacheDir.exists())) return 0
+        return runCatching {
             val c = downloadCache()
             val prefix = episodeCacheKeyPrefix(episodeId)
+            var removed = 0
             c.keys.filter { it.startsWith(prefix) }.toList().forEach { key ->
                 runCatching { c.removeResource(key) }
+                    .onSuccess { removed++ }
             }
+            removed
+        }.getOrDefault(0)
+    }
+
+    /**
+     * SimpleCache.removeResource deletes span files and queues index removals in memory without
+     * calling CachedContentIndex.store(). Applying empty metadata mutations via the public API
+     * flushes those pending deletions to SQLite immediately; when the cache is now empty, it uses
+     * the stable zero-byte [CACHE_INDEX_FLUSH_KEY] anchor (ignored by orphan scanning).
+     */
+    private fun flushCacheIndex(c: SimpleCache) {
+        if (released) return
+        val anchorPrefix = synchronized(queueLock) { _metas.value.keys.firstOrNull() }?.let(::episodeCacheKeyPrefix)
+        synchronized(c) {
+            val keys = runCatching { c.keys }.getOrNull() ?: return
+            val anchorKey = (if (anchorPrefix != null) keys.firstOrNull { it.startsWith(anchorPrefix) } else null)
+                ?: keys.firstOrNull()
+                ?: CACHE_INDEX_FLUSH_KEY
+            runCatching { c.applyContentMetadataMutations(anchorKey, ContentMetadataMutations()) }
         }
     }
 
@@ -1725,6 +1862,15 @@ class AnimeDownloads(
     }
 
     private fun isDownloadRunning(): Boolean = draining.get() > 0 || active.isNotEmpty()
+
+    private fun canCleanupGeneration(episodeId: Long, generation: Long): Boolean = synchronized(queueLock) {
+        shouldCleanupGeneration(
+            episodeId = episodeId,
+            cleanupGeneration = generation,
+            currentGeneration = episodeGenerations.current(episodeId),
+            validEpisodeIds = currentValidEpisodeIds(),
+        )
+    }
 
     private fun currentValidEpisodeIds(): Set<Long> = synchronized(queueLock) {
         val ids = HashSet<Long>(_metas.value.size + _queue.value.size)
@@ -1772,6 +1918,7 @@ class AnimeDownloads(
         }
         orphanCleanupDone.set(true)
         if (removed > 0) {
+            flushCacheIndex(c)
             Log.i(TAG, "Removed $removed orphan cache entries")
         }
     }
@@ -1779,14 +1926,17 @@ class AnimeDownloads(
     private fun episodeSubsDir(episodeId: Long) = File(subsDir, episodeId.toString())
     private fun tempMetaFile(episodeId: Long) = File(metaDir, "$episodeId.json.tmp")
 
-    @Synchronized
     fun release() {
-        if (released) return
-        released = true
-        cleanupScope.cancel()
-        active.values.forEach { it.cancelAll() }
-        activeJobs.forEach { it.cancel() }
-        val jobs = activeJobs.toList() + listOfNotNull(cleanupJob)
+        val jobs: List<Job>
+        synchronized(this) {
+            if (released) return
+            released = true
+            cleanupScope.cancel()
+            active.values.forEach { it.cancelAll() }
+            activeJobs.forEach { it.cancel() }
+            val cleanupChildren = cleanupScope.coroutineContext[Job]?.children?.toList().orEmpty()
+            jobs = (activeJobs.toList() + listOfNotNull(cleanupJob) + cleanupChildren).distinct()
+        }
         if (jobs.isNotEmpty()) {
             runBlocking {
                 withTimeoutOrNull(500L) {
@@ -1794,11 +1944,13 @@ class AnimeDownloads(
                 }
             }
         }
-        segmentExecutor.shutdown()
-        runCatching { cache?.release() }
-        cache = null
-        runCatching { dbProvider?.close() }
-        dbProvider = null
+        synchronized(this) {
+            segmentExecutor.shutdown()
+            runCatching { cache?.release() }
+            cache = null
+            runCatching { dbProvider?.close() }
+            dbProvider = null
+        }
     }
 
     private class ActiveDownload {
