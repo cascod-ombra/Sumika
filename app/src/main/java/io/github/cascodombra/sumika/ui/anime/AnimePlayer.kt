@@ -106,7 +106,10 @@ import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.anime.AutoResume
+import io.github.cascodombra.sumika.anime.FallbackStep
 import io.github.cascodombra.sumika.anime.PlaybackFailure
+import io.github.cascodombra.sumika.anime.ServerFallback
+import io.github.cascodombra.sumika.anime.serverOptions
 import io.github.cascodombra.sumika.anime.awaitInternet
 import io.github.cascodombra.sumika.anime.failure
 import io.github.cascodombra.sumika.anime.isConnectionProblem
@@ -281,6 +284,10 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var playAfterRetry by remember { mutableStateOf(true) }
     var resuming by remember { mutableStateOf(false) }
     val autoResume = remember(state.episode.id) { AutoResume() }
+    val fallback = remember(state.episode.id) { ServerFallback() }
+    // Whether the stream in use ever played: a server that never did is given up sooner.
+    var everPlayed by remember(state.episode.id, videoIndex) { mutableStateOf(false) }
+    val switchingText = stringResource(R.string.player_trying_other)
     // The server or quality in use, found again by name in a refreshed list.
     var wantedLabel by remember(state.episode.id) { mutableStateOf<String?>(null) }
     var controls by remember { mutableStateOf(true) }
@@ -324,7 +331,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     }
     fun togglePlay() {
         when {
-            error != null -> retry()
+            error != null -> { fallback.reset(); retry() }
             player.isPlaying -> player.pause()
             else -> { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }
         }
@@ -339,6 +346,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 buffering = s == Player.STATE_BUFFERING
                 if (s == Player.STATE_READY) {
                     playbackReady = true
+                    everPlayed = true
                     pendingProbeError = null
                     activeProbeJob?.cancel()
                     duration = player.duration.coerceAtLeast(0)
@@ -506,15 +514,38 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     }
 
     // The connection dropped: start again by itself when it is back, with the player on screen.
+    // The stream itself does not work: ask for new links, then go through the other servers.
     LaunchedEffect(error, failure) {
         resuming = false
-        if (error == null || failure != PlaybackFailure.NETWORK) return@LaunchedEffect
-        val wait = autoResume.nextDelayMs(player.currentPosition) ?: return@LaunchedEffect
-        resuming = true
-        awaitInternet(context)
-        delay(wait)
-        lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
-        retry(play = player.playWhenReady)
+        val why = failure
+        if (error == null || why == null) return@LaunchedEffect
+        if (why == PlaybackFailure.NETWORK) {
+            val wait = if (everPlayed) autoResume.nextDelayMs(player.currentPosition) else autoResume.nextDelayMs(player.currentPosition, limit = 1)
+            if (wait != null) {
+                resuming = true
+                awaitInternet(context)
+                delay(wait)
+                lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+                retry(play = player.playWhenReady)
+                return@LaunchedEffect
+            }
+        }
+        // Without a list there is nothing to choose from: the source itself did not answer.
+        if (streamVideos.isEmpty()) return@LaunchedEffect
+        when (val step = fallback.next(serverOptions(streamVideos), videoIndex, why, meteredCap)) {
+            FallbackStep.GiveUp -> {}
+            FallbackStep.Refresh -> {
+                lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+                retry(play = player.playWhenReady)
+            }
+            is FallbackStep.Switch -> {
+                lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+                playAfterRetry = player.playWhenReady
+                notice = switchingText.format(streamVideos[step.index].label)
+                videoIndex = step.index
+                retryTick++
+            }
+        }
     }
 
     // Position ticker, progress saving, watch time, and next-episode video-list prefetch.
@@ -652,7 +683,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             a = OverlayActions(
                 back = onBack,
                 playPause = ::togglePlay,
-                retry = { retry() },
+                retry = { fallback.reset(); retry() },
                 seekTo = { player.seekTo(it); position = it },
                 seekBy = { d ->
                     val t = (player.currentPosition + d).coerceIn(0L, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
@@ -678,7 +709,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 val all = sheetMode == SheetMode.ALL
                 if (all && streamVideos.isNotEmpty()) SheetLabel(stringResource(R.string.player_quality))
                 if (all && streamVideos.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    streamVideos.forEachIndexed { i, v -> PillChip(v.label, !playingOffline && i == videoIndex) { playingOffline = false; videoIndex = i; settings = false } }
+                    streamVideos.forEachIndexed { i, v -> PillChip(v.label, !playingOffline && i == videoIndex) { playingOffline = false; fallback.reset(); videoIndex = i; settings = false } }
                 }
                 // Resolutions inside an adaptive stream (HLS/DASH): Auto lets ExoPlayer adapt to the connection.
                 val resolutions = videoChoices(tracks)

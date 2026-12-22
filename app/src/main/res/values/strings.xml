@@ -446,6 +446,7 @@
     <string name="player_no_videos">This episode has no playable video.</string>
     <string name="player_error">Playback error: %1$s</string>
     <string name="player_no_connection">No connection. Playback goes on by itself when it is back.</string>
+    <string name="player_trying_other">This server is not working. Trying %1$s…</string>
     <string name="player_quality">Quality</string>
     <string name="player_resolution">Resolution</string>
     <string name="player_auto">Auto</string>

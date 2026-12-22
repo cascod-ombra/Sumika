@@ -49,7 +49,7 @@ internal class AutoResume(private val limit: Int = 4) {
     private var failedAtMs = Long.MIN_VALUE
 
     /** Pause before the next restart, or null when it is time to stop and ask. */
-    fun nextDelayMs(positionMs: Long): Long? {
+    fun nextDelayMs(positionMs: Long, limit: Int = this.limit): Long? {
         if (failedAtMs == Long.MIN_VALUE || kotlin.math.abs(positionMs - failedAtMs) > PROGRESS_MS) used = 0
         failedAtMs = positionMs
         if (used >= limit) return null

@@ -167,7 +167,10 @@ import io.github.cascodombra.sumika.data.MangaEntity
 import io.github.cascodombra.sumika.data.ReaderMode
 import io.github.cascodombra.sumika.designsystem.theme.DarkColors
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
+import io.github.cascodombra.sumika.net.NetworkCost
+import io.github.cascodombra.sumika.net.rememberNetworkCost
 import io.github.cascodombra.sumika.reader.PageLoader
+import io.github.cascodombra.sumika.reader.PreparedChapter
 import io.github.cascodombra.sumika.reader.PageState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -184,6 +187,9 @@ import kotlin.math.roundToInt
 /** Dopo quanto tempo senza girare pagina né toccare lo schermo si smette di contare il tempo di lettura. */
 private const val IDLE_AFTER_MS = 3 * 60 * 1000L
 private const val FLUSH_EVERY_MS = 15_000L
+/** The next chapter is prepared from this many pages before the end, if the reader stays there a moment. */
+private const val PREPARE_NEXT_PAGES = 5
+private const val PREPARE_NEXT_DELAY_MS = 1_500L
 /** Tempo minimo di pressione ferma prima che parta lo scorrimento continuo nella striscia. */
 private const val HOLD_SCROLL_DELAY_MS = 250L
 
@@ -197,6 +203,8 @@ fun ReaderScreen(startChapterId: Long, onBack: () -> Unit) {
     var loadedMangaId by remember { mutableStateOf<Long?>(null) }
     var seriesOrientation by remember { mutableStateOf<String?>(null) }
     var seriesBackground by remember { mutableStateOf<String?>(null) }
+    // The next chapter, prepared while the last pages of this one are being read.
+    val prepared = remember { PreparedChapter() }
     val effectiveOrientation = resolveReaderOrientation(seriesOrientation, settings.orientation)
     val effectiveBackground = resolveReaderBackground(seriesBackground, settings.background)
     // Full-size pages can otherwise occupy the shared image cache back on Home.
@@ -214,6 +222,7 @@ fun ReaderScreen(startChapterId: Long, onBack: () -> Unit) {
         key(chapterId) {
             ChapterReader(
                 chapterId = chapterId,
+                prepared = prepared,
                 onBack = onBack,
                 onOpenChapter = { chapterId = it },
                 seriesOrientation = seriesOrientation,
@@ -301,6 +310,7 @@ private sealed interface Load {
 @Composable
 private fun ChapterReader(
     chapterId: Long,
+    prepared: PreparedChapter,
     onBack: () -> Unit,
     onOpenChapter: (Long) -> Unit,
     seriesOrientation: String?,
@@ -343,7 +353,7 @@ private fun ChapterReader(
                 List(offline) { Page(it) } to downloads.chapterDir(manga.id, chapter.id)
             } else {
                 if (source == null) error(missingSource)
-                library.pages(chapter, manga, session) to
+                (prepared.take(chapterId).takeIf { attempt == 0 && session == null } ?: library.pages(chapter, manga, session)) to
                     (session?.resolve("pages") ?: PageLoader.chapterDir(context.cacheDir, chapterId))
             }
             if (pages.isEmpty()) error(noPages)
@@ -381,6 +391,7 @@ private fun ChapterReader(
         }
         is Load.Ready -> LoadedReader(
             state = l,
+            prepared = prepared,
             onBack = onBack,
             onOpenChapter = onOpenChapter,
             seriesOrientation = seriesOrientation,
@@ -421,6 +432,7 @@ private class IntRef(var value: Int)
 @Composable
 private fun LoadedReader(
     state: Load.Ready,
+    prepared: PreparedChapter,
     onBack: () -> Unit,
     onOpenChapter: (Long) -> Unit,
     seriesOrientation: String?,
@@ -492,8 +504,19 @@ private fun LoadedReader(
         }
     }
 
+    // Fewer pages in advance on mobile data; the next chapter only on a connection that costs nothing.
+    val network = rememberNetworkCost()
+    val nearEnd = count > 0 && current >= count - PREPARE_NEXT_PAGES
+    LaunchedEffect(nearEnd, network, state.next?.id) {
+        val next = state.next ?: return@LaunchedEffect
+        if (!nearEnd || network != NetworkCost.UNMETERED || privateReading) return@LaunchedEffect
+        delay(PREPARE_NEXT_DELAY_MS)
+        prepared.prepare(context.applicationContext as SumikaApplication, state.manga, next)
+    }
+
     // Avanzamento: salvato poco dopo ogni cambio di pagina.
-    LaunchedEffect(current, currentSpread) {
+    LaunchedEffect(current, currentSpread, network) {
+        loader.ahead = if (network == NetworkCost.METERED) PageLoader.AHEAD_METERED else PageLoader.AHEAD
         lastActivity = System.currentTimeMillis()
         val spread = currentSpread
         if (spread != null) loader.focus(spread.first, spread.last)

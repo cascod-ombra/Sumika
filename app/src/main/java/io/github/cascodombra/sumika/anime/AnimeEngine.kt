@@ -225,7 +225,11 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         .build()
 
     /** A player for one screen. Media sources are built per video (headers differ between hosters). */
-    fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(context)
+    fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(
+        context,
+        // If the phone's preferred decoder cannot start (busy, or refusing this video), the next one is tried.
+        androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true),
+    )
         .setLoadControl(buildLoadControl())
         .setSeekBackIncrementMs(SEEK_MS)
         .setSeekForwardIncrementMs(SEEK_MS)

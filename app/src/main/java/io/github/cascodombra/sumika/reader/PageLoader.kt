@@ -40,7 +40,7 @@ sealed interface PageState {
  * header, cookie e interceptor: alcuni siti ricompongono le immagini proprio lì). Dalla cache su
  * file l'immagine si può anche ingrandire a piena risoluzione senza tenerla tutta in memoria.
  *
- * Only the pages around the reader are wanted: the current one, [AHEAD] ahead and one behind, at most
+ * Only the pages around the reader are wanted: the current one, [ahead] ahead and one behind, at most
  * [PARALLEL] at a time and always the current one first. Jumping elsewhere in the chapter drops the
  * pages that are no longer near, so neither time nor data goes to pages nobody is looking at.
  * A page that fails for a passing reason is tried again by itself; an answer that is not an image
@@ -58,6 +58,10 @@ internal class PageLoader(
     private val validate: (File) -> ImageValidationResult = { validateImageFile(it, ::decodeImageBoundsValid) },
     private val retryDelayMs: (attempt: Int, retryAfter: String?) -> Long = { attempt, after -> computeRetryDelayMs(attempt, after) },
 ) {
+    /** Pages loaded in advance; fewer on a connection that costs. */
+    @Volatile
+    var ahead: Int = AHEAD
+
     private val states = List(pages.size) { MutableStateFlow<PageState>(PageState.Queued) }
 
     /** Guards everything below. */
@@ -83,7 +87,7 @@ internal class PageLoader(
         val hi = maxOf(first, last)
         val near = buildList {
             addAll(lo..hi)
-            addAll(hi + 1..hi + AHEAD)
+            addAll(hi + 1..hi + ahead)
             add(lo - 1)
             if (hi > lo) add(lo - 2)
         }.filter { it in pages.indices }
@@ -223,6 +227,8 @@ internal class PageLoader(
 
     companion object {
         const val AHEAD = 4
+        /** On mobile data: a page left unread is money spent, and two are enough to turn without waiting. */
+        const val AHEAD_METERED = 2
         const val PARALLEL = 3
         const val MAX_ATTEMPTS = 4
 
@@ -230,6 +236,9 @@ internal class PageLoader(
         const val MAX_SILENT_WAIT_MS = 15_000L
         private const val PART = ".part"
         private val partCounter = AtomicLong(System.currentTimeMillis())
+
+        /** Where the pages of a chapter being read are kept, if it was opened lately (nothing is created). */
+        fun existingChapterDir(cacheDir: File, chapterId: Long): File = File(cacheDir, "reader/$chapterId")
 
         /** Cartella dei capitoli in lettura; restano solo gli ultimi [keep] aperti. */
         fun chapterDir(cacheDir: File, chapterId: Long, keep: Int = 3): File {
