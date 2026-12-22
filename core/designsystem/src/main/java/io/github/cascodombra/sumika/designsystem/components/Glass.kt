@@ -80,7 +80,7 @@ val LocalGlassSource = compositionLocalOf<HazeState?> { null }
 /** What round buttons over a header picture blur: that picture. The page under them would include the buttons themselves. */
 val LocalButtonGlass = compositionLocalOf<HazeState?> { null }
 
-private val Vivid = HazeColorEffect.colorFilter(ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.5f) }))
+private val Vivid = HazeColorEffect.colorFilter(ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.9f) }))
 
 /**
  * Floating glass (tab bar, menus, round buttons). The blur is computed at half size: under blurred glass
