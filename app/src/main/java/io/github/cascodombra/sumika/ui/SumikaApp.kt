@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.layout.asPaddingValues
 import io.github.cascodombra.sumika.designsystem.components.TrackWindowBlur
 import io.github.cascodombra.sumika.designsystem.components.LocalGlassSource
@@ -50,15 +51,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.filled.CollectionsBookmark
-import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -98,10 +90,10 @@ import kotlinx.coroutines.launch
 
 /** Schede in basso: icona a contorno, piena quando la scheda è aperta. */
 enum class Tab(val label: Int, val icon: ImageVector, val selectedIcon: ImageVector) {
-    HOME(R.string.tab_home, Icons.Outlined.Home, Icons.Filled.Home),
-    EXPLORE(R.string.tab_explore, Icons.Outlined.Explore, Icons.Filled.Explore),
-    LIBRARY(R.string.tab_library, Icons.Outlined.CollectionsBookmark, Icons.Filled.CollectionsBookmark),
-    SETTINGS(R.string.tab_settings, Icons.Outlined.Settings, Icons.Filled.Settings),
+    HOME(R.string.tab_home, SumikaIcons.Home, SumikaIcons.HomeSolid),
+    EXPLORE(R.string.tab_explore, SumikaIcons.Explore, SumikaIcons.ExploreSolid),
+    LIBRARY(R.string.tab_library, SumikaIcons.Library, SumikaIcons.LibrarySolid),
+    SETTINGS(R.string.tab_settings, SumikaIcons.Settings, SumikaIcons.SettingsSolid),
 }
 
 /** One screen of the tab bar in one mode. */

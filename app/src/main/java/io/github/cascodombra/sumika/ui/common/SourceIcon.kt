@@ -1,11 +1,10 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,7 +28,7 @@ fun SourceIcon(icon: String?) {
         contentAlignment = Alignment.Center,
     ) {
         if (icon == null || failed) {
-            Icon(Icons.Outlined.Public, null, tint = SumikaColors.textPrimary, modifier = Modifier.size(22.dp))
+            Icon(SumikaIcons.Puzzle, null, tint = SumikaColors.textPrimary, modifier = Modifier.size(22.dp))
         } else {
             AsyncImage(model = icon, contentDescription = null, onError = { failed = true }, modifier = Modifier.size(32.dp))
         }

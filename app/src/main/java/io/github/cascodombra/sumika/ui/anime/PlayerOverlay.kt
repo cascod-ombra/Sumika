@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
@@ -34,27 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.AspectRatio
-import androidx.compose.material.icons.outlined.ClosedCaption
-import androidx.compose.material.icons.outlined.PictureInPictureAlt
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.BrightnessMedium
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -237,7 +217,7 @@ internal fun PlayerOverlay(
                 Text(stringResource(R.string.player_error, it), color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp)
                 if (s.canChooseQuality) {
                     Spacer(Modifier.height(12.dp))
-                    ActionPill(Icons.Outlined.Tune, stringResource(R.string.player_try_other), accent = true) { a.sheet(SheetMode.ALL) }
+                    ActionPill(SumikaIcons.Sliders, stringResource(R.string.player_try_other), accent = true) { a.sheet(SheetMode.ALL) }
                 }
             }
         }
@@ -248,7 +228,7 @@ internal fun PlayerOverlay(
                 Modifier.padding(start = 28.dp).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
                     .clickable { locked = false; lockHint = false; onControls(true) },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.LockOpen, stringResource(R.string.player_unlock), tint = Color.White) }
+            ) { Icon(SumikaIcons.Unlock, stringResource(R.string.player_unlock), tint = Color.White) }
         }
 
         AnimatedVisibility(
@@ -278,7 +258,7 @@ internal fun PlayerOverlay(
                     )
                 } else {
                     Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-                        PlainControl(Icons.Rounded.Replay10, stringResource(R.string.player_rewind)) { a.seekBy(-s.seekSeconds * 1000L) }
+                        PlainControl(SumikaIcons.Back10, stringResource(R.string.player_rewind)) { a.seekBy(-s.seekSeconds * 1000L) }
                         Box(
                             Modifier.size(76.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
                                 .clickable(onClick = a.playPause),
@@ -288,13 +268,13 @@ internal fun PlayerOverlay(
                                 CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(44.dp))
                             } else {
                                 Icon(
-                                    if (s.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    if (s.isPlaying) SumikaIcons.Pause else SumikaIcons.Play,
                                     stringResource(if (s.isPlaying) R.string.player_pause else R.string.player_play),
                                     tint = Color.White, modifier = Modifier.size(50.dp),
                                 )
                             }
                         }
-                        PlainControl(Icons.Rounded.Forward10, stringResource(R.string.player_forward)) { a.seekBy(s.seekSeconds * 1000L) }
+                        PlainControl(SumikaIcons.Forward10, stringResource(R.string.player_forward)) { a.seekBy(s.seekSeconds * 1000L) }
                     }
                 }
 
@@ -316,17 +296,17 @@ internal fun PlayerOverlay(
                         onSeek = a.seekTo,
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionPill(Icons.Rounded.Lock, stringResource(R.string.player_lock)) { locked = true; lockHint = true; onControls(false) }
-                        ActionPill(Icons.Rounded.Speed, formatSpeed(s.speed)) { a.sheet(SheetMode.SPEED) }
-                        ActionPill(Icons.Outlined.AspectRatio, stringResource(R.string.player_resize_short), onClick = a.toggleFill)
-                        if (s.skip == null) ActionPill(Icons.Rounded.FastForward, "+${s.introSeconds}s") { a.seekBy(s.introSeconds * 1000L) }
-                        if (s.sleeping) Icon(Icons.Rounded.Bedtime, stringResource(R.string.player_sleep), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                        ActionPill(SumikaIcons.Lock, stringResource(R.string.player_lock)) { locked = true; lockHint = true; onControls(false) }
+                        ActionPill(SumikaIcons.Speed, formatSpeed(s.speed)) { a.sheet(SheetMode.SPEED) }
+                        ActionPill(SumikaIcons.Aspect, stringResource(R.string.player_resize_short), onClick = a.toggleFill)
+                        if (s.skip == null) ActionPill(SumikaIcons.FastForward, "+${s.introSeconds}s") { a.seekBy(s.introSeconds * 1000L) }
+                        if (s.sleeping) Icon(SumikaIcons.Moon, stringResource(R.string.player_sleep), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
                         Spacer(Modifier.weight(1f))
                         if (s.hasPrev) {
-                            IconButton(onClick = a.prev) { Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.player_previous), tint = Color.White) }
+                            IconButton(onClick = a.prev) { Icon(SumikaIcons.PreviousSolid, stringResource(R.string.player_previous), tint = Color.White) }
                         }
                         if (s.nextName != null) {
-                            ActionPill(Icons.Rounded.SkipNext, stringResource(R.string.player_next), accent = true, onClick = a.next)
+                            ActionPill(SumikaIcons.NextSolid, stringResource(R.string.player_next), accent = true, onClick = a.next)
                         }
                     }
                 }
@@ -346,7 +326,7 @@ internal fun PlayerOverlay(
                     .padding(horizontal = 18.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.SkipNext, null, tint = Color.Black, modifier = Modifier.size(20.dp))
+                Icon(SumikaIcons.NextSolid, null, tint = Color.Black, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(if (seg != null) skipLabel(seg) else "", color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
@@ -374,7 +354,7 @@ internal fun PlayerOverlay(
 @Composable
 private fun TopBar(s: OverlayState, a: OverlayActions) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = a.back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = Color.White) }
+        IconButton(onClick = a.back) { Icon(SumikaIcons.Back, stringResource(R.string.back), tint = Color.White) }
         Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f)) {
             Text(s.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -392,10 +372,10 @@ private fun TopBar(s: OverlayState, a: OverlayActions) {
                 }
             }
         }
-        IconButton(onClick = { a.sheet(SheetMode.EPISODES) }) { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, stringResource(R.string.player_episodes), tint = Color.White) }
-        IconButton(onClick = { a.sheet(SheetMode.SUBTITLES) }) { Icon(Icons.Outlined.ClosedCaption, stringResource(R.string.player_subtitles), tint = Color.White) }
-        a.pip?.let { pip -> IconButton(onClick = pip) { Icon(Icons.Outlined.PictureInPictureAlt, stringResource(R.string.player_pip), tint = Color.White) } }
-        IconButton(onClick = { a.sheet(SheetMode.ALL) }) { Icon(Icons.Outlined.Tune, stringResource(R.string.player_settings), tint = Color.White) }
+        IconButton(onClick = { a.sheet(SheetMode.EPISODES) }) { Icon(SumikaIcons.Episodes, stringResource(R.string.player_episodes), tint = Color.White) }
+        IconButton(onClick = { a.sheet(SheetMode.SUBTITLES) }) { Icon(SumikaIcons.Subtitles, stringResource(R.string.player_subtitles), tint = Color.White) }
+        a.pip?.let { pip -> IconButton(onClick = pip) { Icon(SumikaIcons.Pip, stringResource(R.string.player_pip), tint = Color.White) } }
+        IconButton(onClick = { a.sheet(SheetMode.ALL) }) { Icon(SumikaIcons.Sliders, stringResource(R.string.player_settings), tint = Color.White) }
     }
 }
 
@@ -481,7 +461,7 @@ private fun SeekFeedback(side: Int, seconds: Int) {
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(if (side < 0) Icons.Rounded.FastRewind else Icons.Rounded.FastForward, null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    Icon(if (side < 0) SumikaIcons.Rewind else SumikaIcons.FastForward, null, tint = Color.White, modifier = Modifier.size(36.dp))
                     Text(stringResource(R.string.player_seconds, seconds), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -529,7 +509,7 @@ private fun GestureIndicator(kind: GestureKind, level: Float) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(
-                if (kind == GestureKind.BRIGHTNESS) Icons.Rounded.BrightnessMedium else Icons.AutoMirrored.Rounded.VolumeUp,
+                if (kind == GestureKind.BRIGHTNESS) SumikaIcons.Brightness else SumikaIcons.Volume,
                 stringResource(if (kind == GestureKind.BRIGHTNESS) R.string.player_brightness else R.string.player_volume),
                 tint = Color.White, modifier = Modifier.size(22.dp),
             )
@@ -564,7 +544,7 @@ private fun UpNextCard(name: String, onPlay: () -> Unit, onCancel: () -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionPill(Icons.Rounded.PlayArrow, stringResource(R.string.player_play_now), accent = true, onClick = onPlay)
+            ActionPill(SumikaIcons.Play, stringResource(R.string.player_play_now), accent = true, onClick = onPlay)
             ActionPill(null, stringResource(R.string.cancel), onClick = onCancel)
         }
     }

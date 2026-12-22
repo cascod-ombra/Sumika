@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.home
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
@@ -16,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -243,7 +241,7 @@ fun MangaHome(
         val nothingYet = visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true
         if (nothingYet) {
             item {
-                EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = Icons.Outlined.AutoStories)
+                EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = SumikaIcons.Book)
             }
         }
         // Only once the page has its content (alone it flashed as a different screen), and never under the empty-page message.
@@ -317,7 +315,7 @@ private fun IncognitoToggle() {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painterResource(R.drawable.ic_incognito), contentDescription = null,
+                SumikaIcons.Incognito, contentDescription = null,
                 tint = if (incognito) SumikaColors.onAccent else SumikaColors.textSecondary, modifier = Modifier.size(23.dp),
             )
         }

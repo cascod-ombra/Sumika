@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.sumikaGlass
 import dev.chrisbanes.haze.HazeState
 import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
@@ -28,10 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,7 +64,7 @@ fun RowMenu(actions: List<ListAction>) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = SumikaColors.textSecondary)
+            Icon(SumikaIcons.More, stringResource(R.string.more_options), tint = SumikaColors.textSecondary)
         }
         GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             actions.forEach { a ->
@@ -97,7 +94,7 @@ fun SelectTick(visible: Boolean, checked: Boolean, accent: Color, onAccent: Colo
                 contentAlignment = Alignment.Center,
             ) {
                 androidx.compose.animation.AnimatedVisibility(checked, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
-                    Icon(Icons.Rounded.Check, null, tint = onAccent, modifier = Modifier.size(16.dp))
+                    Icon(SumikaIcons.Done, null, tint = onAccent, modifier = Modifier.size(16.dp))
                 }
             }
             Spacer(Modifier.width(14.dp))
@@ -129,7 +126,7 @@ fun SelectionBar(
         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).sumikaGlass(glass, GlassPopupShape)) {
             Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.close), tint = SumikaColors.textPrimary) }
+                    IconButton(onClick = onClose) { Icon(SumikaIcons.Close, stringResource(R.string.close), tint = SumikaColors.textPrimary) }
                     Text(
                         pluralStringResource(R.plurals.selection_count, count, count),
                         color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,

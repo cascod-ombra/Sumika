@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.stats
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.SegmentedSwitch
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
@@ -27,8 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -110,7 +109,7 @@ fun AnalyticsPage(onBack: () -> Unit) {
                 Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SumikaColors.accent) }
             }
             s == null -> item(key = "empty") {
-                EmptyState(stringResource(R.string.analytics_empty_title), stringResource(R.string.analytics_empty_stats), icon = Icons.Outlined.Insights)
+                EmptyState(stringResource(R.string.analytics_empty_title), stringResource(R.string.analytics_empty_stats), icon = SumikaIcons.Chart)
             }
             else -> statsItems(s, now.anime) { t ->
                 val cover = io.github.cascodombra.sumika.image.effectiveCover(t)

@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.library
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.ui.semantics.Role
@@ -31,20 +32,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -155,7 +142,7 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
         onBack = onBack,
         actions = {
             IconButton(enabled = !progress.running, onClick = { scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) } }) {
-                Icon(Icons.Outlined.Refresh, stringResource(R.string.library_check_updates), tint = SumikaColors.textPrimary)
+                Icon(SumikaIcons.Refresh, stringResource(R.string.library_check_updates), tint = SumikaColors.textPrimary)
             }
         },
     ) {
@@ -186,7 +173,7 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
         }
         val list = visibleUpdates
         if (list != null && list.isEmpty() && !progress.running) {
-            item { EmptyState(stringResource(R.string.updates_empty_title), stringResource(R.string.updates_empty_body), icon = Icons.Outlined.NewReleases) }
+            item { EmptyState(stringResource(R.string.updates_empty_title), stringResource(R.string.updates_empty_body), icon = SumikaIcons.Updates) }
         }
         var lastDay: String? = null
         list.orEmpty().forEach { u ->
@@ -210,7 +197,7 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
                     onClick = { onRead(u.chapter.id) },
                 ) {
                     IconButton(onClick = { onOpenManga(u.chapter.mangaId) }) {
-                        Icon(Icons.Outlined.Info, stringResource(R.string.updates_open_series), tint = SumikaColors.textSecondary)
+                        Icon(SumikaIcons.Info, stringResource(R.string.updates_open_series), tint = SumikaColors.textSecondary)
                     }
                 }
             }
@@ -243,7 +230,7 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
             item { Text(stringResource(R.string.history_incognito), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
         }
         if (visibleHistory?.isEmpty() == true) {
-            item { EmptyState(stringResource(R.string.history_empty_title), stringResource(R.string.history_empty_body), icon = Icons.Outlined.History) }
+            item { EmptyState(stringResource(R.string.history_empty_title), stringResource(R.string.history_empty_body), icon = SumikaIcons.History) }
         }
         var lastDay: String? = null
         visibleHistory.orEmpty().forEach { h ->
@@ -272,7 +259,7 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
                     onClick = { h.chapterId?.let(onRead) ?: onOpenManga(h.manga.id) },
                 ) {
                     IconButton(onClick = { pendingClear = h.manga.id to h.manga.title }) {
-                        Icon(Icons.Outlined.Close, stringResource(R.string.history_remove), tint = SumikaColors.textSecondary)
+                        Icon(SumikaIcons.Close, stringResource(R.string.history_remove), tint = SumikaColors.textSecondary)
                     }
                 }
             }
@@ -316,7 +303,7 @@ fun DownloadsPage(onBack: () -> Unit) {
             )
         }
         if (queue.isEmpty()) {
-            item { EmptyState(stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body), icon = Icons.Rounded.Download) }
+            item { EmptyState(stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body), icon = SumikaIcons.Download) }
         }
         if (queue.any { it.error == null }) {
             item(key = "network-banner") {
@@ -346,7 +333,7 @@ fun DownloadsPage(onBack: () -> Unit) {
                     }
                 }
                 IconButton(onClick = { app.downloads.cancel(d.chapterId) }) {
-                    Icon(Icons.Outlined.Close, stringResource(R.string.downloads_cancel), tint = SumikaColors.textSecondary)
+                    Icon(SumikaIcons.Close, stringResource(R.string.downloads_cancel), tint = SumikaColors.textSecondary)
                 }
             }
         }
@@ -367,7 +354,7 @@ fun DownloadWaitingBanner(wifiOnly: Boolean, onAllowMetered: () -> Unit) {
         else -> return
     }
     SoftCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = SumikaColors.accent, modifier = Modifier.size(22.dp))
+        Icon(SumikaIcons.Warning, contentDescription = null, tint = SumikaColors.accent, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(text, color = SumikaColors.textSecondary, fontSize = 13.sp)
@@ -384,7 +371,7 @@ fun DownloadWaitingBanner(wifiOnly: Boolean, onAllowMetered: () -> Unit) {
 @Composable
 fun NoLockWarningBanner() {
     SoftCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = SumikaColors.accent, modifier = Modifier.size(22.dp))
+        Icon(SumikaIcons.Warning, contentDescription = null, tint = SumikaColors.accent, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Text(stringResource(R.string.categories_hidden_no_lock_warning), color = SumikaColors.textSecondary, fontSize = 13.sp)
     }
@@ -440,10 +427,10 @@ fun CategoryManageRow(
                     fontSize = 13.sp,
                 )
             }
-            Icon(Icons.Outlined.Edit, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
+            Icon(SumikaIcons.Edit, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             IconButton(onClick = { confirm = true }) {
-                Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.categories_delete), tint = SumikaColors.danger)
+                Icon(SumikaIcons.Delete, stringResource(R.string.categories_delete), tint = SumikaColors.danger)
             }
         }
         Row(
@@ -451,7 +438,7 @@ fun CategoryManageRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                if (hidden) SumikaIcons.Hide else SumikaIcons.Show,
                 contentDescription = null,
                 tint = if (hidden) SumikaColors.accent else SumikaColors.textSecondary,
                 modifier = Modifier.size(18.dp),
@@ -489,13 +476,13 @@ fun CategoriesPage(onBack: () -> Unit) {
     SubPage(
         title = stringResource(R.string.library_categories),
         onBack = onBack,
-        actions = { IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary) } },
+        actions = { IconButton(onClick = { creating = true }) { Icon(SumikaIcons.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary) } },
     ) {
         if (!lockAvailable) {
             item(key = "no-lock-warning") { NoLockWarningBanner() }
         }
         if (categories.isEmpty()) {
-            item { EmptyState(stringResource(R.string.categories_empty_title), stringResource(R.string.categories_empty_body), icon = Icons.Outlined.Category) }
+            item { EmptyState(stringResource(R.string.categories_empty_title), stringResource(R.string.categories_empty_body), icon = SumikaIcons.Tag) }
         }
         items(categories, key = { it.id }) { c ->
             val count = links.count { it.categoryId == c.id }
@@ -621,7 +608,7 @@ fun CategoryPickDialog(
                     }
                 }
                 TextButton(onClick = { creating = true }) {
-                    Icon(Icons.Outlined.Add, null, tint = SumikaColors.accent, modifier = Modifier.size(20.dp))
+                    Icon(SumikaIcons.Add, null, tint = SumikaColors.accent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.categories_add), color = SumikaColors.accent)
                 }

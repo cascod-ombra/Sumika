@@ -1,6 +1,6 @@
 package io.github.cascodombra.sumika.ui.anime
 
-import androidx.compose.material.icons.outlined.SwapVert
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import dev.chrisbanes.haze.rememberHazeState
 import dev.chrisbanes.haze.hazeSource
 import io.github.cascodombra.sumika.designsystem.components.GlassIconButton
@@ -19,19 +19,12 @@ import io.github.cascodombra.sumika.data.hiddenSeriesKeys
 import io.github.cascodombra.sumika.data.visibleCategories
 import io.github.cascodombra.sumika.security.AppLock
 import io.github.cascodombra.sumika.security.findFragmentActivity
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import io.github.cascodombra.sumika.ui.common.DownloadState
 import io.github.cascodombra.sumika.ui.common.ItemDownload
 import io.github.cascodombra.sumika.ui.common.ListAction
 import io.github.cascodombra.sumika.anime.download.EpisodeDownload
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.rounded.Download
 import io.github.cascodombra.sumika.designsystem.components.GroupTitle
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.ui.draw.alpha
-import androidx.compose.material.icons.outlined.Done
 import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -58,21 +51,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.RemoveDone
-import androidx.compose.material.icons.outlined.DoneAll
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -109,12 +87,6 @@ import coil3.toBitmap
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import io.github.cascodombra.sumika.AppPrefs
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.HideImage
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.DeleteOutline
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
@@ -356,7 +328,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
         val nothingYet = visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true
         if (nothingYet) {
             item {
-                EmptyState(stringResource(R.string.anime_home_empty_title), stringResource(R.string.anime_home_empty_body), icon = Icons.Outlined.Movie)
+                EmptyState(stringResource(R.string.anime_home_empty_title), stringResource(R.string.anime_home_empty_body), icon = SumikaIcons.Player)
             }
         }
         // Only once the page has its content (alone it flashed as a different screen), and never under the empty-page message.
@@ -480,21 +452,21 @@ fun AnimeLibrary() {
     val fresh = visibleRows.orEmpty().sumOf { it.fresh }
     val menuEntries = buildList {
         add(
-            LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), fresh) {
+            LibraryMenuEntry(SumikaIcons.Updates, stringResource(R.string.library_updates), fresh) {
                 if (!progress.running) scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) }
                 AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
             },
         )
-        add(LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { AnimeNav.libraryPage = AnimeLibraryPage.DOWNLOADS })
-        add(LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES })
-        if (!visibleRows.isNullOrEmpty()) add(LibraryMenuEntry(Icons.Outlined.SwapHoriz, stringResource(R.string.bulk_menu)) { bulkMigrating = true })
+        add(LibraryMenuEntry(SumikaIcons.Download, stringResource(R.string.library_downloads)) { AnimeNav.libraryPage = AnimeLibraryPage.DOWNLOADS })
+        add(LibraryMenuEntry(SumikaIcons.Tag, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES })
+        if (!visibleRows.isNullOrEmpty()) add(LibraryMenuEntry(SumikaIcons.Migrate, stringResource(R.string.bulk_menu)) { bulkMigrating = true })
         if (hiddenIds.isNotEmpty() || hiddenRevealed) {
             if (hiddenRevealed) {
-                add(LibraryMenuEntry(Icons.Outlined.VisibilityOff, stringResource(R.string.library_hide_hidden)) {
+                add(LibraryMenuEntry(SumikaIcons.Hide, stringResource(R.string.library_hide_hidden)) {
                     AppLock.setHiddenRevealed(false)
                 })
             } else {
-                add(LibraryMenuEntry(Icons.Outlined.Visibility, stringResource(R.string.library_show_hidden)) {
+                add(LibraryMenuEntry(SumikaIcons.Show, stringResource(R.string.library_show_hidden)) {
                     if (AppLock.canAuthenticate(context)) {
                         val activity = context.findFragmentActivity() ?: return@LibraryMenuEntry
                         AppLock.authenticate(
@@ -556,7 +528,7 @@ fun AnimeLibrary() {
                 EmptyState(
                     title = stringResource(R.string.library_empty_title),
                     body = stringResource(if (visibleRows.isEmpty()) R.string.anime_library_empty_body else R.string.library_empty_filtered),
-                    icon = Icons.Outlined.Movie,
+                    icon = SumikaIcons.Player,
                 )
             }
         } else if (shown.isNotEmpty()) {
@@ -707,7 +679,7 @@ private fun AnimeDownloadsPage() {
                 EmptyState(
                     stringResource(R.string.downloads_empty_title),
                     stringResource(R.string.anime_downloads_empty_body),
-                    icon = Icons.Rounded.Download,
+                    icon = SumikaIcons.Download,
                 )
             }
         }
@@ -775,11 +747,11 @@ private fun AnimeDownloadsPage() {
                 }
                 if (err != null) {
                     IconButton(onClick = { downloads.retry(q.episodeId) }) {
-                        Icon(Icons.Outlined.Refresh, stringResource(R.string.update_retry), tint = SumikaColors.accent)
+                        Icon(SumikaIcons.Refresh, stringResource(R.string.update_retry), tint = SumikaColors.accent)
                     }
                 }
                 IconButton(onClick = { downloads.cancel(q.episodeId) }) {
-                    Icon(Icons.Outlined.Close, stringResource(R.string.downloads_cancel), tint = SumikaColors.textSecondary)
+                    Icon(SumikaIcons.Close, stringResource(R.string.downloads_cancel), tint = SumikaColors.textSecondary)
                 }
             }
         }
@@ -806,7 +778,7 @@ private fun AnimeDownloadsPage() {
                             )
                         }
                         IconButton(onClick = { downloads.deleteAnime(group.animeId) }) {
-                            Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.anime_downloads_delete_all), tint = SumikaColors.textSecondary)
+                            Icon(SumikaIcons.Delete, stringResource(R.string.anime_downloads_delete_all), tint = SumikaColors.textSecondary)
                         }
                     }
                 }
@@ -826,7 +798,7 @@ private fun AnimeDownloadsPage() {
                             )
                         }
                         IconButton(onClick = { downloads.delete(listOf(ep.episodeId)) }) {
-                            Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.download_delete), tint = SumikaColors.textSecondary)
+                            Icon(SumikaIcons.Delete, stringResource(R.string.download_delete), tint = SumikaColors.textSecondary)
                         }
                     }
                 }
@@ -852,13 +824,13 @@ private fun AnimeCategoriesPage() {
     io.github.cascodombra.sumika.ui.library.SubPage(
         title = stringResource(R.string.library_categories),
         onBack = { AnimeNav.libraryPage = null },
-        actions = { IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary) } },
+        actions = { IconButton(onClick = { creating = true }) { Icon(SumikaIcons.Add, stringResource(R.string.categories_add), tint = SumikaColors.textPrimary) } },
     ) {
         if (!lockAvailable) {
             item(key = "no-lock-warning") { NoLockWarningBanner() }
         }
         if (categories.isEmpty()) {
-            item { EmptyState(stringResource(R.string.categories_empty_title), stringResource(R.string.categories_empty_body), icon = Icons.Outlined.Category) }
+            item { EmptyState(stringResource(R.string.categories_empty_title), stringResource(R.string.categories_empty_body), icon = SumikaIcons.Tag) }
         }
         items(categories.size, key = { categories[it].id }) { i ->
             val c = categories[i]
@@ -952,7 +924,7 @@ private fun AnimeUpdatesPage() {
                 CircularProgressIndicator(color = SumikaColors.textPrimary, strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(22.dp))
             } else {
                 IconButton(onClick = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }) {
-                    Icon(Icons.Outlined.Refresh, stringResource(R.string.anime_check_updates), tint = SumikaColors.textPrimary)
+                    Icon(SumikaIcons.Refresh, stringResource(R.string.anime_check_updates), tint = SumikaColors.textPrimary)
                 }
             }
         },
@@ -978,7 +950,7 @@ private fun AnimeUpdatesPage() {
                 onClick = { AnimeNav.play(engine, u.episode.id) },
                 trailing = {
                     IconButton(onClick = { AnimeNav.openAnime = u.episode.animeId }) {
-                        Icon(Icons.Outlined.Movie, stringResource(R.string.updates_open_series), tint = SumikaColors.textSecondary)
+                        Icon(SumikaIcons.Info, stringResource(R.string.updates_open_series), tint = SumikaColors.textSecondary)
                     }
                 },
             )
@@ -1009,7 +981,7 @@ private fun AnimeHistoryPage() {
         }
         val list = visibleHistory.orEmpty()
         if (visibleHistory != null && list.isEmpty()) item {
-            EmptyState(stringResource(R.string.anime_history_empty_title), stringResource(R.string.anime_history_empty_body), icon = Icons.Outlined.History)
+            EmptyState(stringResource(R.string.anime_history_empty_title), stringResource(R.string.anime_history_empty_body), icon = SumikaIcons.History)
         }
         items(list, key = { it.anime.id }) { h ->
             MediaListRow(
@@ -1020,7 +992,7 @@ private fun AnimeHistoryPage() {
                 onClick = { AnimeNav.openAnime = h.anime.id },
                 trailing = {
                     IconButton(onClick = { pendingClear = h.anime.id to h.anime.title }) {
-                        Icon(Icons.Outlined.Close, stringResource(R.string.history_remove), tint = SumikaColors.textSecondary)
+                        Icon(SumikaIcons.Close, stringResource(R.string.history_remove), tint = SumikaColors.textSecondary)
                     }
                 },
             )
@@ -1234,7 +1206,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 add(status)
                 if (a.watchMillis > 0) add(
                     io.github.cascodombra.sumika.ui.common.HeaderLine(
-                        Icons.Outlined.Schedule,
+                        SumikaIcons.Clock,
                         stringResource(R.string.anime_watch_stats, TimeFormat.duration(res, a.watchMillis), TimeFormat.ago(res, a.lastWatchedAt)),
                     ),
                 )
@@ -1245,14 +1217,14 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 backdrop = backdrop,
                 lines = lines, onGlobalSearch = { onGlobalSearch(a.title) },
             ) {
-                GlassIconButton(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) { AnimeNav.openAnime = null }
+                GlassIconButton(SumikaIcons.Back, stringResource(R.string.back)) { AnimeNav.openAnime = null }
                 Spacer(Modifier.weight(1f))
                 if (refreshing) {
                     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = SumikaColors.textPrimary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     }
                 } else {
-                    GlassIconButton(Icons.Outlined.Refresh, stringResource(R.string.manga_refresh)) { refreshTick++ }
+                    GlassIconButton(SumikaIcons.Refresh, stringResource(R.string.manga_refresh)) { refreshTick++ }
                 }
                 Spacer(Modifier.width(4.dp))
                 AnimeMenu(
@@ -1286,7 +1258,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 io.github.cascodombra.sumika.ui.common.PublicScores("anime", a.anilistId, a.anilistScore, a.malId, a.malScore)
                 Spacer(Modifier.height(12.dp))
                 io.github.cascodombra.sumika.ui.common.SeriesActions(
-                    icon = Icons.Rounded.PlayArrow,
+                    icon = SumikaIcons.Play,
                     label = stringResource(if (next != null && next.lastWatchedAt > 0 && !next.seen) R.string.series_continue else R.string.series_start_watching),
                     item = next?.name,
                     accent = accent, onAccent = onAccent,
@@ -1328,10 +1300,10 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                     fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SumikaColors.textPrimary, modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { downloads.enqueue(a.id, episodes.filter { !it.seen }.map { it.id }.asReversed()) }) {
-                    Icon(Icons.Rounded.Download, stringResource(R.string.anime_download_unwatched), tint = SumikaColors.textSecondary)
+                    Icon(SumikaIcons.Download, stringResource(R.string.anime_download_unwatched), tint = SumikaColors.textSecondary)
                 }
                 TextButton(onClick = { newestFirst = !newestFirst }) {
-                    Icon(Icons.Outlined.SwapVert, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
+                    Icon(SumikaIcons.Sort, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
                         stringResource(if (newestFirst) R.string.manga_sort_newest else R.string.manga_sort_oldest),
@@ -1346,7 +1318,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             }
             episodes.isEmpty() && error != null -> item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = Icons.Outlined.CloudOff)
+                    EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = SumikaIcons.Offline)
                     TextButton(onClick = { refreshTick++ }) { Text(stringResource(R.string.update_retry), color = accent, fontWeight = FontWeight.Bold) }
                 }
             }
@@ -1381,18 +1353,18 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                         },
                         download = dlState,
                         menu = buildList {
-                            if (ep.seen) add(ListAction(Icons.Outlined.RemoveDone, res.getString(R.string.anime_mark_unseen)) { scope.launch { library.setSeen(listOf(ep.id), false) } })
-                            else add(ListAction(Icons.Outlined.Done, res.getString(R.string.anime_mark_seen)) { scope.launch { library.setSeen(listOf(ep.id), true) } })
+                            if (ep.seen) add(ListAction(SumikaIcons.Undo, res.getString(R.string.anime_mark_unseen)) { scope.launch { library.setSeen(listOf(ep.id), false) } })
+                            else add(ListAction(SumikaIcons.Done, res.getString(R.string.anime_mark_seen)) { scope.launch { library.setSeen(listOf(ep.id), true) } })
                             // Episodes come newest first: the ones after this are the earlier ones.
                             val earlier = episodes.dropWhile { it.id != ep.id }.drop(1)
-                            if (earlier.isNotEmpty()) add(ListAction(Icons.Outlined.DoneAll, res.getString(R.string.anime_mark_previous_seen)) { scope.launch { library.setSeen(earlier.map { it.id }, true) } })
+                            if (earlier.isNotEmpty()) add(ListAction(SumikaIcons.DoneAll, res.getString(R.string.anime_mark_previous_seen)) { scope.launch { library.setSeen(earlier.map { it.id }, true) } })
                             when (dlState) {
-                                ItemDownload.Done -> add(ListAction(Icons.Outlined.Delete, res.getString(R.string.download_delete)) { downloads.delete(listOf(ep.id)) })
+                                ItemDownload.Done -> add(ListAction(SumikaIcons.Delete, res.getString(R.string.download_delete)) { downloads.delete(listOf(ep.id)) })
                                 is ItemDownload.Queued -> {
-                                    if (dlState.error != null) add(ListAction(Icons.Outlined.Refresh, res.getString(R.string.update_retry)) { downloads.retry(ep.id) })
-                                    add(ListAction(Icons.Outlined.Close, res.getString(R.string.download_cancel)) { downloads.cancel(ep.id) })
+                                    if (dlState.error != null) add(ListAction(SumikaIcons.Refresh, res.getString(R.string.update_retry)) { downloads.retry(ep.id) })
+                                    add(ListAction(SumikaIcons.Close, res.getString(R.string.download_cancel)) { downloads.cancel(ep.id) })
                                 }
-                                ItemDownload.None -> add(ListAction(Icons.Rounded.Download, res.getString(R.string.manga_download)) { downloads.enqueue(a.id, listOf(ep.id)) })
+                                ItemDownload.None -> add(ListAction(SumikaIcons.Download, res.getString(R.string.manga_download)) { downloads.enqueue(a.id, listOf(ep.id)) })
                             }
                         },
                     )
@@ -1409,13 +1381,13 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         onToggleAll = { if (selected.size == episodes.size) selected.clear() else { selected.clear(); selected.addAll(episodes.map { it.id }) } },
         onClose = { endSelection() },
         actions = listOf(
-            ListAction(Icons.Rounded.Download, stringResource(R.string.manga_download)) {
+            ListAction(SumikaIcons.Download, stringResource(R.string.manga_download)) {
                 val ids = episodes.filter { it.id in selected && downloadState[it.id] == null }.map { it.id }.asReversed()
                 downloads.enqueue(a.id, ids)
                 endSelection()
             },
-            ListAction(Icons.Outlined.DoneAll, stringResource(R.string.selection_watched)) { val ids = selected.toList(); scope.launch { library.setSeen(ids, true) }; endSelection() },
-            ListAction(Icons.Outlined.RemoveDone, stringResource(R.string.selection_unwatched)) { val ids = selected.toList(); scope.launch { library.setSeen(ids, false) }; endSelection() },
+            ListAction(SumikaIcons.DoneAll, stringResource(R.string.selection_watched)) { val ids = selected.toList(); scope.launch { library.setSeen(ids, true) }; endSelection() },
+            ListAction(SumikaIcons.Undo, stringResource(R.string.selection_unwatched)) { val ids = selected.toList(); scope.launch { library.setSeen(ids, false) }; endSelection() },
         ),
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarInset.current + 8.dp),
     )
@@ -1486,7 +1458,7 @@ private fun EpisodeRow(
         }
         if (ep.seen) {
             Spacer(Modifier.width(8.dp))
-            Icon(Icons.Outlined.CheckCircle, stringResource(R.string.anime_mark_seen), tint = accent, modifier = Modifier.size(18.dp))
+            Icon(SumikaIcons.CheckCircle, stringResource(R.string.anime_mark_seen), tint = accent, modifier = Modifier.size(18.dp))
         }
         if (download != ItemDownload.None) {
             Spacer(Modifier.width(8.dp))
@@ -1531,7 +1503,7 @@ private fun AnimeMenu(
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
-        GlassIconButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
+        GlassIconButton(SumikaIcons.More, stringResource(R.string.more_options)) { open = true }
         GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             @Composable
             fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
@@ -1540,18 +1512,18 @@ private fun AnimeMenu(
                     leadingIcon = { Icon(icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { open = false; action() },
                 )
-            item(R.string.series_note_edit, Icons.Outlined.EditNote, onEditNote)
-            item(R.string.series_cover_change, Icons.Outlined.Image, onChangeCover)
-            if (hasCustomCover) item(R.string.series_cover_reset, Icons.Outlined.HideImage, onResetCover)
-            item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)
-            item(R.string.series_mark_all_seen, Icons.Outlined.DoneAll, onAllSeen)
-            item(R.string.series_mark_all_unseen, Icons.Outlined.RemoveDone, onAllUnseen)
-            item(R.string.series_clear_watch_history, Icons.Outlined.History, onClearHistory)
+            item(R.string.series_note_edit, SumikaIcons.Edit, onEditNote)
+            item(R.string.series_cover_change, SumikaIcons.Image, onChangeCover)
+            if (hasCustomCover) item(R.string.series_cover_reset, SumikaIcons.ImageOff, onResetCover)
+            item(R.string.migrate_title, SumikaIcons.Migrate, onMigrate)
+            item(R.string.series_mark_all_seen, SumikaIcons.DoneAll, onAllSeen)
+            item(R.string.series_mark_all_unseen, SumikaIcons.Undo, onAllUnseen)
+            item(R.string.series_clear_watch_history, SumikaIcons.History, onClearHistory)
             if (webUrl != null) {
-                item(R.string.series_open_web, Icons.Outlined.OpenInBrowser) {
+                item(R.string.series_open_web, SumikaIcons.OpenWeb) {
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(webUrl))) }
                 }
-                item(R.string.series_share, Icons.Outlined.Share) {
+                item(R.string.series_share, SumikaIcons.Share) {
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(android.content.Intent.EXTRA_TEXT, "$title\n$webUrl")
                     context.startActivity(android.content.Intent.createChooser(send, null))

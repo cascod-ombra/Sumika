@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.reader
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.sumikaGlass
 import io.github.cascodombra.sumika.designsystem.components.GlassDark
 import androidx.compose.animation.core.MutableTransitionState
@@ -24,12 +25,8 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.withFrameNanos
@@ -99,11 +96,6 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1267,7 +1259,7 @@ private fun ReaderBars(
                 .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = Color.White) }
+            IconButton(onClick = onBack) { Icon(SumikaIcons.Back, stringResource(R.string.back), tint = Color.White) }
             // Tap the titles to open the chapter list.
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onChapters).padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1279,19 +1271,19 @@ private fun ReaderBars(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Icon(
-                        androidx.compose.material.icons.Icons.Rounded.KeyboardArrowDown, stringResource(R.string.reader_chapters),
+                        SumikaIcons.Down, stringResource(R.string.reader_chapters),
                         tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp),
                     )
                 }
             }
             IconButton(onClick = onAuto) {
                 Icon(
-                    if (autoRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    if (autoRunning) SumikaIcons.Pause else SumikaIcons.Play,
                     stringResource(if (autoRunning) R.string.reader_auto_pause else R.string.reader_auto_play),
                     tint = Color.White,
                 )
             }
-            IconButton(onClick = onOptions) { Icon(Icons.Outlined.Tune, stringResource(R.string.ropt_title), tint = Color.White) }
+            IconButton(onClick = onOptions) { Icon(SumikaIcons.Sliders, stringResource(R.string.ropt_title), tint = Color.White) }
         }
         // Floating page bar: chapter buttons at the ends, page numbers around a slider with a mark per page.
         var dragging by remember { mutableStateOf<Float?>(null) }
@@ -1324,7 +1316,7 @@ private fun ReaderBars(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ChapterButton(
-                        if (rtl) Icons.Outlined.SkipNext else Icons.Outlined.SkipPrevious,
+                        if (rtl) SumikaIcons.Next else SumikaIcons.Previous,
                         stringResource(R.string.reader_previous_chapter), hasPrevious, onPrevious,
                     )
                     Text(
@@ -1344,7 +1336,7 @@ private fun ReaderBars(
                     )
                     Text("$count", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
                     ChapterButton(
-                        if (rtl) Icons.Outlined.SkipPrevious else Icons.Outlined.SkipNext,
+                        if (rtl) SumikaIcons.Previous else SumikaIcons.Next,
                         stringResource(R.string.reader_next_chapter), hasNext, onNext,
                     )
                 }

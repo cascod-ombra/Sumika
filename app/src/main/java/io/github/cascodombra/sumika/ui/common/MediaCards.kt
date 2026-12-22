@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,8 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,7 +100,7 @@ fun SectionHeader(title: String, action: String? = null, onAction: (() -> Unit)?
     ) {
         Text(title, color = SumikaColors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (action != null) Text(action, color = SumikaColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        if (onAction != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = SumikaColors.textSecondary)
+        if (onAction != null) Icon(SumikaIcons.Chevron, null, tint = SumikaColors.textSecondary)
     }
 }
 

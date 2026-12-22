@@ -19,11 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -97,7 +92,7 @@ fun PageHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = backLabel, tint = SumikaColors.textPrimary)
+            Icon(SumikaIcons.Back, contentDescription = backLabel, tint = SumikaColors.textPrimary)
         }
         Spacer(Modifier.width(4.dp))
         Text(
@@ -203,7 +198,7 @@ fun NavigationRow(
             Text(title, color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             if (!subtitle.isNullOrEmpty()) Text(subtitle, color = SumikaColors.textSecondary, fontSize = 13.sp)
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = SumikaColors.textSecondary)
+        Icon(SumikaIcons.Chevron, contentDescription = null, tint = SumikaColors.textSecondary)
     }
 }
 
@@ -266,7 +261,7 @@ fun SearchField(
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.Search, contentDescription = null, tint = SumikaColors.textSecondary, modifier = Modifier.size(22.dp))
+        Icon(SumikaIcons.Search, contentDescription = null, tint = SumikaColors.textSecondary, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, color = SumikaColors.textSecondary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -283,7 +278,7 @@ fun SearchField(
         }
         if (value.isNotEmpty()) {
             androidx.compose.material3.IconButton(onClick = { onValueChange(""); onClear() }) {
-                Icon(Icons.Filled.Close, contentDescription = "Clear", tint = SumikaColors.textPrimary)
+                Icon(SumikaIcons.Close, contentDescription = "Clear", tint = SumikaColors.textPrimary)
             }
         }
     }

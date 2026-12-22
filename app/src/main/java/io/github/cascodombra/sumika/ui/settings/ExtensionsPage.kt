@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.settings
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,12 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -329,7 +324,7 @@ private fun RefreshButton(spinning: Boolean, onClick: () -> Unit) {
     if (spinning) {
         Spinner()
     } else {
-        IconButton(onClick = onClick) { Icon(Icons.Outlined.Refresh, stringResource(R.string.ext_refresh), tint = SumikaColors.textPrimary) }
+        IconButton(onClick = onClick) { Icon(SumikaIcons.Refresh, stringResource(R.string.ext_refresh), tint = SumikaColors.textPrimary) }
     }
 }
 
@@ -343,9 +338,9 @@ private fun ExtIcon(url: String?, failed: Boolean = false) {
         contentAlignment = Alignment.Center,
     ) {
         if (failed) {
-            Icon(Icons.Outlined.WarningAmber, null, tint = SumikaColors.accent)
+            Icon(SumikaIcons.Warning, null, tint = SumikaColors.accent)
         } else if (url.isNullOrBlank()) {
-            Icon(Icons.Outlined.Extension, null, tint = SumikaColors.textPrimary)
+            Icon(SumikaIcons.Puzzle, null, tint = SumikaColors.textPrimary)
         } else {
             AsyncImage(model = url, contentDescription = null, modifier = Modifier.size(40.dp))
         }
@@ -365,11 +360,11 @@ private fun RowTexts(title: String, detail: String, extra: String? = null, modif
 private fun StoreRow(store: Store, error: String?, onRemove: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(SumikaColors.cardSurface), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Storefront, null, tint = SumikaColors.textPrimary)
+            Icon(SumikaIcons.Repository, null, tint = SumikaColors.textPrimary)
         }
         Spacer(Modifier.width(14.dp))
         RowTexts(store.name, store.indexUrl.substringAfter("://").substringBefore("/"), error, Modifier.weight(1f))
-        IconButton(onClick = onRemove) { Icon(Icons.Outlined.Delete, stringResource(R.string.ext_remove), tint = SumikaColors.textSecondary) }
+        IconButton(onClick = onRemove) { Icon(SumikaIcons.Delete, stringResource(R.string.ext_remove), tint = SumikaColors.textSecondary) }
     }
 }
 
@@ -391,7 +386,7 @@ private fun InstalledRow(
             busy -> Spinner()
             updateLabel != null -> TextButton(onClick = onUpdate) { Text(updateLabel, color = SumikaColors.accent, fontWeight = FontWeight.Bold) }
         }
-        IconButton(onClick = onRemove) { Icon(Icons.Outlined.Delete, stringResource(R.string.ext_remove), tint = SumikaColors.textSecondary) }
+        IconButton(onClick = onRemove) { Icon(SumikaIcons.Delete, stringResource(R.string.ext_remove), tint = SumikaColors.textSecondary) }
     }
 }
 
@@ -435,7 +430,7 @@ private fun AddStoreDialog(onCancel: () -> Unit, onRead: (String) -> Unit) {
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(SumikaColors.cardSurface).padding(12.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Icon(Icons.Outlined.WarningAmber, null, tint = SumikaColors.accent, modifier = Modifier.size(20.dp))
+                    Icon(SumikaIcons.Warning, null, tint = SumikaColors.accent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(stringResource(R.string.ext_repo_trust_warning), color = SumikaColors.textPrimary, fontSize = 13.sp)
                 }

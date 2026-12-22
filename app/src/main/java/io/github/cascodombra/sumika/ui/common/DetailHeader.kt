@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.LocalButtonGlass
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.RowScope
@@ -18,8 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -125,7 +124,7 @@ fun DetailHeader(
                             .padding(vertical = 6.dp, horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Outlined.Search, null, tint = SumikaColors.textPrimary.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+                        Icon(SumikaIcons.Search, null, tint = SumikaColors.textPrimary.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.series_global_search), color = SumikaColors.textPrimary.copy(alpha = 0.85f), fontSize = 15.sp)
                     }

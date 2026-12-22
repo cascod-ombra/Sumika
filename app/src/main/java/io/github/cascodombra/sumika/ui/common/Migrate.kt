@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -24,9 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,7 +93,7 @@ fun <S, T> MigrateScreen(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(SumikaColors.background).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = SumikaColors.textPrimary) }
+                IconButton(onClick = onDismiss) { Icon(SumikaIcons.Back, stringResource(R.string.back), tint = SumikaColors.textPrimary) }
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.migrate_title), color = SumikaColors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Black)
                     Text(stringResource(R.string.migrate_from, fromSource), color = SumikaColors.textSecondary, fontSize = 13.sp)
@@ -105,7 +103,7 @@ fun <S, T> MigrateScreen(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
-                leadingIcon = { Icon(Icons.Outlined.Search, null, tint = SumikaColors.textSecondary) },
+                leadingIcon = { Icon(SumikaIcons.Search, null, tint = SumikaColors.textSecondary) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) searched = query.trim() }),
                 shape = RoundedCornerShape(50),

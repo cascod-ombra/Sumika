@@ -1,11 +1,10 @@
 package io.github.cascodombra.sumika.tracking
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.GlassSheet
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,7 +24,7 @@ import kotlinx.coroutines.withContext
 fun TrackingButton(id: Long, kind: String, title: String) {
     var open by remember(id) { mutableStateOf(false) }
     IconButton(onClick = { open = true }) {
-        Icon(Icons.Outlined.Sync, "Tracking", tint = SumikaColors.textPrimary)
+        Icon(SumikaIcons.Tracking, "Tracking", tint = SumikaColors.textPrimary)
     }
     if (!open) return
     val app = LocalContext.current.applicationContext as SumikaApplication
@@ -85,7 +84,7 @@ fun TrackingButton(id: Long, kind: String, title: String) {
                         Text(message)
                         LazyColumn(Modifier.weight(1f, fill = false)) {
                             items(results) { result ->
-                                NavigationRow(Icons.Outlined.Sync, result.title, "${service.label} #${result.remoteId}") {
+                                NavigationRow(SumikaIcons.Tracking, result.title, "${service.label} #${result.remoteId}") {
                                     scope.launch { dao.link(result) }
                                 }
                             }

@@ -19,9 +19,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -94,7 +91,7 @@ fun ValueRow(title: String, value: String, hint: String? = null, enabled: Boolea
             value, color = p.textSecondary, fontSize = 15.sp, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = 150.dp),
         )
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(22.dp))
+        Icon(SumikaIcons.Chevron, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -149,7 +146,7 @@ fun OptionRow(label: String, selected: Boolean, trailing: (@Composable () -> Uni
             modifier = Modifier.weight(1f),
         )
         if (selected) {
-            if (trailing != null) trailing() else Icon(Icons.Filled.Check, contentDescription = null, tint = p.accent, modifier = Modifier.size(22.dp))
+            if (trailing != null) trailing() else Icon(SumikaIcons.Done, contentDescription = null, tint = p.accent, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -213,6 +210,6 @@ fun LinkRow(icon: ImageVector, title: String, value: String? = null, onClick: ()
                 modifier = Modifier.widthIn(max = 170.dp),
             )
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(22.dp))
+        Icon(SumikaIcons.Chevron, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(22.dp))
     }
 }

@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.settings
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,22 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.Backup
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,19 +70,19 @@ import io.github.cascodombra.sumika.ui.stats.AnalyticsPage
 
 /** Settings pages: the list shows them in three groups, each opens its own page. */
 enum class SettingsPage(val title: Int, val icon: ImageVector, val group: Int) {
-    READER(R.string.settings_reader, Icons.Outlined.AutoStories, R.string.settings_group_reading),
-    PLAYER(R.string.settings_player, Icons.Outlined.SmartDisplay, R.string.settings_group_reading),
-    DOWNLOADS(R.string.settings_downloads, Icons.Rounded.Download, R.string.settings_group_reading),
-    ANALYTICS(R.string.analytics_stats, Icons.Outlined.Insights, R.string.settings_group_reading),
-    LIBRARY(R.string.settings_library, Icons.Outlined.CollectionsBookmark, R.string.settings_group_library),
-    TRACKING(R.string.settings_tracking, Icons.Outlined.Sync, R.string.settings_group_library),
-    BACKUP(R.string.settings_backup, Icons.Outlined.Backup, R.string.settings_group_library),
-    STORAGE(R.string.settings_storage, Icons.Outlined.Storage, R.string.settings_group_library),
-    APPEARANCE(R.string.settings_appearance, Icons.Outlined.Palette, R.string.settings_group_app),
-    LANGUAGE(R.string.settings_language, Icons.Outlined.Language, R.string.settings_group_app),
-    EXTENSIONS(R.string.settings_extensions, Icons.Outlined.Extension, R.string.settings_group_app),
-    SECURITY(R.string.settings_security, Icons.Outlined.Security, R.string.settings_group_app),
-    ABOUT(R.string.settings_about, Icons.Outlined.Info, R.string.settings_group_app),
+    READER(R.string.settings_reader, SumikaIcons.Book, R.string.settings_group_reading),
+    PLAYER(R.string.settings_player, SumikaIcons.Player, R.string.settings_group_reading),
+    DOWNLOADS(R.string.settings_downloads, SumikaIcons.Download, R.string.settings_group_reading),
+    ANALYTICS(R.string.analytics_stats, SumikaIcons.Chart, R.string.settings_group_reading),
+    LIBRARY(R.string.settings_library, SumikaIcons.Library, R.string.settings_group_library),
+    TRACKING(R.string.settings_tracking, SumikaIcons.Tracking, R.string.settings_group_library),
+    BACKUP(R.string.settings_backup, SumikaIcons.Backup, R.string.settings_group_library),
+    STORAGE(R.string.settings_storage, SumikaIcons.Storage, R.string.settings_group_library),
+    APPEARANCE(R.string.settings_appearance, SumikaIcons.Theme, R.string.settings_group_app),
+    LANGUAGE(R.string.settings_language, SumikaIcons.Globe, R.string.settings_group_app),
+    EXTENSIONS(R.string.settings_extensions, SumikaIcons.Puzzle, R.string.settings_group_app),
+    SECURITY(R.string.settings_security, SumikaIcons.Shield, R.string.settings_group_app),
+    ABOUT(R.string.settings_about, SumikaIcons.Info, R.string.settings_group_app),
 }
 
 @Composable
@@ -176,7 +161,7 @@ const val KOFI_URL = "https://ko-fi.com/cascodombra"
 @Composable
 private fun KofiRow() {
     val uri = LocalUriHandler.current
-    LinkRow(Icons.Outlined.FavoriteBorder, stringResource(R.string.kofi_group), "Ko-fi") {
+    LinkRow(SumikaIcons.Cup, stringResource(R.string.kofi_group), "Ko-fi") {
         try {
             uri.openUri(KOFI_URL)
         } catch (_: IllegalArgumentException) {
@@ -300,7 +285,7 @@ private fun ThemePreview(theme: ThemeChoice, selected: Boolean) {
         }
         if (selected) Box(
             Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(p.accent), contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Outlined.Check, contentDescription = null, tint = p.onAccent, modifier = Modifier.size(15.dp)) }
+        ) { Icon(SumikaIcons.Done, contentDescription = null, tint = p.onAccent, modifier = Modifier.size(15.dp)) }
     }
 }
 
