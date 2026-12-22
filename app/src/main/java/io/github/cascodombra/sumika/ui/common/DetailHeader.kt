@@ -72,8 +72,8 @@ fun DetailHeader(
         Box(
             Modifier.matchParentSize().background(
                 Brush.verticalGradient(
-                    0f to SumikaColors.background.copy(alpha = 0.50f),
-                    0.30f to SumikaColors.background.copy(alpha = 0.64f),
+                    // Three stops, not more: with four the software renderer of the emulator crashes when the page opens.
+                    0f to SumikaColors.background.copy(alpha = 0.54f),
                     0.70f to SumikaColors.background.copy(alpha = 0.76f),
                     1f to SumikaColors.background,
                 ),

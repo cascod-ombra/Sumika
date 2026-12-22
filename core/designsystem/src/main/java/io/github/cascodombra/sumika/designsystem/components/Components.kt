@@ -224,14 +224,14 @@ fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, icon:
     }
 }
 
-/** Card a pieno colore tenue (scheda dell'app nelle impostazioni, avvisi). */
+/** One card on its own (the app in the settings, notices), same look as a [CardGroup]. */
 @Composable
 fun SoftCard(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SumikaColors.textPrimary.copy(alpha = 0.07f))
+            .clip(RoundedCornerShape(20.dp))
+            .background(SumikaColors.cardSurface)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,

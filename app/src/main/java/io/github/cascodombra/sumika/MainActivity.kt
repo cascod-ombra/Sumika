@@ -146,6 +146,17 @@ class MainActivity : FragmentActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         ThemeState.systemDark = nightMode(newConfig)
+        // After a rotation (the player turns the phone) Android goes back to the bar icons of the theme the
+        // activity started with: white on a light page if the theme was changed in the meantime. Setting the
+        // value it already has is ignored, so it goes through the opposite one, once the rotation is applied.
+        window.decorView.post {
+            androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).run {
+                isAppearanceLightStatusBars = !ThemeState.light
+                isAppearanceLightNavigationBars = !ThemeState.light
+                isAppearanceLightStatusBars = ThemeState.light
+                isAppearanceLightNavigationBars = ThemeState.light
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -182,7 +182,14 @@ class LocalSource(private val context: Context) : CatalogueSource, PageStreamSou
             DocumentsContract.Document.COLUMN_SIZE,
         )
         val out = mutableListOf<Doc>()
-        resolver.query(uri, cols, null, null, null)?.use { c ->
+        val rows = try {
+            resolver.query(uri, cols, null, null, null)
+        } catch (e: SecurityException) {
+            // The grant is gone (app reinstalled, folder removed). The cause is left out: screens show the
+            // deepest message, and the one of the system is a stack trace.
+            throw java.io.IOException("Sumika can no longer open the folder of your local files. Choose it again in Settings › Data and storage.")
+        }
+        rows?.use { c ->
             while (c.moveToNext()) {
                 out += Doc(
                     id = c.getString(0),
