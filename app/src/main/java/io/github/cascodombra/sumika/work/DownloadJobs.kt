@@ -72,15 +72,19 @@ internal object DownloadJobs {
             val justEnded = endedAt[kind]?.let { SystemClock.elapsedRealtime() - it < JUST_ENDED_MS } == true
             val listed = jobs.getPendingJob(kind.jobId)?.takeIf { kind in running || !justEnded }
             // Asking again for a job that is running would stop it: it sees by itself what was added.
+            // One that only waits is asked for again: after a few lost connections Android makes it wait
+            // for hours, and a new request starts over.
+            val executing = kind in running || jobs.getPendingJobReason(kind.jobId) == JobScheduler.PENDING_JOB_REASON_EXECUTING
             @Suppress("DEPRECATION")
-            if (!restartRunning && listed != null && listed.networkType == network) return true
-            val job = JobInfo.Builder(kind.jobId, ComponentName(context, DownloadJobService::class.java))
+            if (!restartRunning && listed != null && executing && listed.networkType == network) return true
+            fun job() = JobInfo.Builder(kind.jobId, ComponentName(context, DownloadJobService::class.java))
                 .setUserInitiated(true)
                 .setRequiredNetworkType(network)
                 .setPersisted(true)
+                .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_LINEAR)
                 .setExtras(PersistableBundle().apply { putString(KIND, kind.name) })
                 .build()
-            val accepted = runCatching { jobs.schedule(job) == JobScheduler.RESULT_SUCCESS }
+            val accepted = runCatching { jobs.schedule(job()) == JobScheduler.RESULT_SUCCESS }
                 .onFailure { Log.w(TAG, "Not accepted: ${it.message}") }
                 .getOrDefault(false)
             return accepted || listed != null

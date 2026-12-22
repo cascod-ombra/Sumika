@@ -120,7 +120,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         val details = if (askDetails) update.manga() else sManga
         val chapters = update.chapters()
         val now = System.currentTimeMillis()
-        if (!askDetails) mangaDao.setLastRefresh(mangaId, now) else mangaDao.update(
+        if (askDetails) mangaDao.update(
             entity.copy(
                 title = details.title.ifBlank { entity.title },
                 author = details.author ?: entity.author,
@@ -131,7 +131,6 @@ class Library(private val context: Context, private val extensions: ExtensionMan
                 thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
                 initialized = true,
                 sourceReadingMode = runCatching { details.readingMode?.name }.getOrNull() ?: entity.sourceReadingMode,
-                lastRefresh = now,
                 // Copertina cambiata: il colore va ricalcolato.
                 coverColorDone = entity.coverColorDone && (details.thumbnail_url == null || details.thumbnail_url == entity.thumbnailUrl),
             ),
@@ -151,6 +150,8 @@ class Library(private val context: Context, private val extensions: ExtensionMan
             )
         }.distinctBy { it.url }
         chapterDao.sync(mangaId, fresh)
+        // Last: a check cut short before this point has not been done.
+        mangaDao.setLastRefresh(mangaId, now)
     }
 
     /**

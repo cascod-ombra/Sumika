@@ -38,6 +38,7 @@ class CloudflareInterceptor(
 
         val passed = checks.pass(
             site = request.url.host,
+            page = request.method + request.url.encodedPath,
             sent = sent,
             cookie = { cookieValue(url) },
             canceled = { chain.call().isCanceled() },

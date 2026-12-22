@@ -32,7 +32,7 @@ data class UpdateProgress(
  * interruption only what was left.
  */
 class LibraryUpdater(private val library: Library, context: android.content.Context) {
-    private val halfway = UpdateRun(context, "manga")
+    private val halfway = UpdateRun(context, UpdateRun.MANGA)
     private val mutex = Mutex()
     private val _progress = MutableStateFlow(UpdateProgress())
     val progress: StateFlow<UpdateProgress> = _progress.asStateFlow()
@@ -47,41 +47,52 @@ class LibraryUpdater(private val library: Library, context: android.content.Cont
         val plan = if (!background) UpdatePlan(all, now) else {
             backgroundPlan(all, { it.id }, { it.lastRefresh }, library.newestReleases(now), quietLessOften, halfway.interrupted(now), now)
         }
-        val started = plan.since
+        val started = plan.startedAt
         val series = plan.series
+        val trouble = SourceTrouble(enabled = background)
         if (background) halfway.begin(started)
         _progress.value = UpdateProgress(running = true, total = series.size, lastRunAt = _progress.value.lastRunAt)
-        val failed = java.util.Collections.synchronizedList(ArrayList<String>())
-        // Three at a time: fast enough, and gentle with the sites.
-        val gate = Semaphore(3)
-        coroutineScope {
-            series.map { manga ->
-                async {
-                    gate.withPermit {
-                        try {
-                            library.refresh(manga.id, withDetails = !background || detailsDue(manga.id, manga.lastRefresh, now))
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            failed += manga.title
-                        } finally {
-                            _progress.update { it.copy(done = it.done + 1) }
+        try {
+            val failed = java.util.Collections.synchronizedList(ArrayList<String>())
+            // Three at a time: fast enough, and gentle with the sites.
+            val gate = Semaphore(3)
+            coroutineScope {
+                series.map { manga ->
+                    async {
+                        gate.withPermit {
+                            try {
+                                if (trouble.givenUp(manga.source)) throw java.io.IOException("Site not answering")
+                                library.refresh(manga.id, withDetails = !background || detailsDue(manga.id, manga.lastRefresh, now))
+                                trouble.worked(manga.source)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                failed += manga.title
+                                trouble.failed(manga.source)
+                            } finally {
+                                _progress.update { it.copy(done = it.done + 1) }
+                            }
                         }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
+            val result = UpdateProgress(
+                running = false,
+                done = series.size,
+                total = series.size,
+                lastRunAt = started,
+                found = library.foundSince(if (background) halfway.announceFrom(started) else started),
+                failed = failed.toList(),
+            )
+            halfway.end()
+            // Checked by hand: the user has the result on screen. In the background the job announces it.
+            if (!background) halfway.announced()
+            _progress.value = result
+            result
+        } finally {
+            // Cut short: without this the button would stay disabled until the app is restarted.
+            _progress.update { if (it.running) it.copy(running = false) else it }
         }
-        val result = UpdateProgress(
-            running = false,
-            done = series.size,
-            total = series.size,
-            lastRunAt = started,
-            found = library.foundSince(started),
-            failed = failed.toList(),
-        )
-        halfway.end()
-        _progress.value = result
-        result
     }
 
     private companion object {

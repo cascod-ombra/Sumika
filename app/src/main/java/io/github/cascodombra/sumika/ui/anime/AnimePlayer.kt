@@ -261,12 +261,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var videoIndex by remember(state.episode.id) {
         mutableIntStateOf(selectInitialVideoIndex(streamChoices(state.videos), meteredCap))
     }
-    var playbackReady by remember(state.episode.id, videoIndex, playingOffline) { mutableStateOf(false) }
-    var probedMimeOverride by remember(state.episode.id, videoIndex) { mutableStateOf<String?>(null) }
+    // About the stream in use, and cleared by useStream. Not keyed on videoIndex: the player's listener
+    // lives as long as the player and would go on writing to the values of the first stream.
+    var playbackReady by remember(state.episode.id) { mutableStateOf(false) }
+    var probedMimeOverride by remember(state.episode.id) { mutableStateOf<String?>(null) }
     // Format of each external audio track whose link does not say it (url -> mime, null = not HLS/DASH).
-    var probedAudioMimes by remember(state.episode.id, videoIndex) { mutableStateOf<Map<String, String?>?>(null) }
-    var fallbackProbeDone by remember(state.episode.id, videoIndex) { mutableStateOf(false) }
-    var pendingProbeError by remember(state.episode.id, videoIndex) { mutableStateOf<String?>(null) }
+    var probedAudioMimes by remember(state.episode.id) { mutableStateOf<Map<String, String?>?>(null) }
+    var fallbackProbeDone by remember(state.episode.id) { mutableStateOf(false) }
+    var pendingProbeError by remember(state.episode.id) { mutableStateOf<String?>(null) }
     var activeProbeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val noVideos = stringResource(R.string.player_no_videos)
     val offlineLabel = stringResource(R.string.player_offline)
@@ -285,8 +287,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var resuming by remember { mutableStateOf(false) }
     val autoResume = remember(state.episode.id) { AutoResume() }
     val fallback = remember(state.episode.id) { ServerFallback() }
-    // Whether the stream in use ever played: a server that never did is given up sooner.
-    var everPlayed by remember(state.episode.id, videoIndex) { mutableStateOf(false) }
+    // Whether the stream in use ever played.
+    var everPlayed by remember(state.episode.id) { mutableStateOf(false) }
     val switchingText = stringResource(R.string.player_trying_other)
     // The server or quality in use, found again by name in a refreshed list.
     var wantedLabel by remember(state.episode.id) { mutableStateOf<String?>(null) }
@@ -314,6 +316,22 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val lifecycleOwner = LocalLifecycleOwner.current
     val next by rememberUpdatedState(state.next)
 
+    fun forgetProbes() {
+        activeProbeJob?.cancel()
+        probedMimeOverride = null
+        probedAudioMimes = null
+        fallbackProbeDone = false
+        pendingProbeError = null
+    }
+    fun useStream(index: Int) {
+        if (index == videoIndex) return
+        // What was found out about one stream says nothing about another.
+        forgetProbes()
+        playbackReady = false
+        everPlayed = false
+        autoResume.reset()
+        videoIndex = index
+    }
     fun retry(play: Boolean = true) {
         playAfterRetry = play
         // Without a list, or with a link the server refuses, the source is asked again.
@@ -321,11 +339,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             streamVideos.getOrNull(videoIndex)?.let { wantedLabel = it.label }
             engine.invalidateVideos(episode.id)
             streamVideos = emptyList()
-            // What was found out about the old links says nothing about the new ones.
-            probedMimeOverride = null
-            probedAudioMimes = null
-            fallbackProbeDone = false
-            pendingProbeError = null
+            forgetProbes()
         }
         retryTick++
     }
@@ -454,7 +468,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                         val preferred = loaded.indexOfFirst { it.label == wantedLabel }.takeIf { it >= 0 }
                             ?: selectInitialVideoIndex(streamChoices(loaded), meteredCap)
                         if (preferred != videoIndex) {
-                            videoIndex = preferred
+                            useStream(preferred)
                             return@LaunchedEffect
                         }
                     }
@@ -520,7 +534,9 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         val why = failure
         if (error == null || why == null) return@LaunchedEffect
         if (why == PlaybackFailure.NETWORK) {
-            val wait = if (everPlayed) autoResume.nextDelayMs(player.currentPosition) else autoResume.nextDelayMs(player.currentPosition, limit = 1)
+            // A server that never played, with others to choose from, is given up sooner.
+            val patient = everPlayed || streamVideos.size < 2
+            val wait = if (patient) autoResume.nextDelayMs(player.currentPosition) else autoResume.nextDelayMs(player.currentPosition, limit = 1)
             if (wait != null) {
                 resuming = true
                 awaitInternet(context)
@@ -542,7 +558,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
                 playAfterRetry = player.playWhenReady
                 notice = switchingText.format(streamVideos[step.index].label)
-                videoIndex = step.index
+                useStream(step.index)
                 retryTick++
             }
         }
@@ -554,6 +570,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         var lastSave = 0L
         var lastTick = System.currentTimeMillis()
         var prefetchedNext = false
+        var playedWell = 0L
         while (isActive) {
             // Controls on screen: smooth seek bar. Hidden: one tick a second is enough for skip
             // buttons, prefetch and saving, and halves the screen's recompositions while watching.
@@ -563,7 +580,13 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             position = player.currentPosition
             if (uiVisible) buffered = player.bufferedPosition
             if (player.duration > 0) duration = player.duration
-            if (player.isPlaying) watched += now - lastTick
+            if (player.isPlaying) {
+                watched += now - lastTick
+                playedWell += now - lastTick
+                // It works again: a problem later on is a new one, with new links and all servers to try.
+                if (playedWell > 30_000) { fallback.reset(); playedWell = 0L }
+            }
+            if (error != null) playedWell = 0L
             lastTick = now
             if (!prefetchedNext && shouldPrefetchNextEpisode(position, duration)) {
                 next?.let { nextEp ->
@@ -709,7 +732,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 val all = sheetMode == SheetMode.ALL
                 if (all && streamVideos.isNotEmpty()) SheetLabel(stringResource(R.string.player_quality))
                 if (all && streamVideos.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    streamVideos.forEachIndexed { i, v -> PillChip(v.label, !playingOffline && i == videoIndex) { playingOffline = false; fallback.reset(); videoIndex = i; settings = false } }
+                    streamVideos.forEachIndexed { i, v -> PillChip(v.label, !playingOffline && i == videoIndex) { playingOffline = false; fallback.reset(); useStream(i); settings = false } }
                 }
                 // Resolutions inside an adaptive stream (HLS/DASH): Auto lets ExoPlayer adapt to the connection.
                 val resolutions = videoChoices(tracks)

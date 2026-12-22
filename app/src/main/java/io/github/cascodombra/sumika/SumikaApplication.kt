@@ -183,6 +183,28 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         extensions.start()
         UpdateScheduler.apply(this)
         io.github.cascodombra.sumika.backup.AutoBackup.schedule(this, replace = false)
+        if (!stoppedByUser()) resumeDownloads()
+    }
+
+    /**
+     * "Stop" in the system's list of active apps ends the process without a word. Downloads must not
+     * start again by themselves the next time a background job wakes the app: only when it is opened.
+     */
+    private fun stoppedByUser(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false
+        val prefs = getSharedPreferences("app_exit", MODE_PRIVATE)
+        val last = runCatching {
+            getSystemService(android.app.ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
+        }.getOrNull()
+        if (last?.reason == android.app.ApplicationExitInfo.REASON_USER_REQUESTED && last.timestamp > prefs.getLong("seen", 0L)) {
+            prefs.edit().putLong("seen", last.timestamp).putBoolean("stopped", true).apply()
+        }
+        return prefs.getBoolean("stopped", false)
+    }
+
+    /** The app is on screen again. */
+    fun onOpened() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) getSharedPreferences("app_exit", MODE_PRIVATE).edit().remove("stopped").apply()
         resumeDownloads()
     }
 

@@ -98,8 +98,10 @@ class AnimeLibrary(
         if (id > 0) id else animeDao.find(source.id, anime.url)!!.id
     }
 
-    /** Downloads details and episodes from the source and saves them. Errors reach the caller. */
-    /** Without [withDetails] only the episode list is asked for (one request instead of two for most sources). */
+    /**
+     * Downloads details and episodes from the source and saves them. Errors reach the caller.
+     * Without [withDetails] only the episode list is asked for (one request instead of two for most sources).
+     */
     suspend fun refresh(animeId: Long, withDetails: Boolean = true) = withContext(Dispatchers.IO) {
         val entity = animeDao.get(animeId) ?: error("Anime not found")
         val source = source(entity.source) ?: throw MissingSourceException()
@@ -109,7 +111,7 @@ class AnimeLibrary(
         val update = source.getAnimeEpisodeUpdate(sAnime, existing, fetchDetails = askDetails, fetchEpisodes = true)
         val details = if (askDetails) update.anime else sAnime
         val now = System.currentTimeMillis()
-        if (!askDetails) animeDao.setLastRefresh(animeId, now) else animeDao.update(
+        if (askDetails) animeDao.update(
             entity.copy(
                 title = details.title.ifBlank { entity.title },
                 author = details.author ?: entity.author,
@@ -120,7 +122,6 @@ class AnimeLibrary(
                 thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
                 backgroundUrl = runCatching { details.background_url }.getOrNull() ?: entity.backgroundUrl,
                 initialized = true,
-                lastRefresh = now,
                 coverColorDone = entity.coverColorDone && (details.thumbnail_url == null || details.thumbnail_url == entity.thumbnailUrl),
             ),
         )
@@ -141,6 +142,8 @@ class AnimeLibrary(
             )
         }.distinctBy { it.url }
         episodeDao.sync(animeId, fresh)
+        // Last: a check cut short before this point has not been done.
+        animeDao.setLastRefresh(animeId, now)
     }
 
     /** Moves an anime to another source, carrying watched episodes, positions and watch time. Returns the new id. */

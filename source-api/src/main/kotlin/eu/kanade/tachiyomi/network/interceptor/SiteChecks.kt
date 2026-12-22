@@ -15,8 +15,9 @@ internal class SiteChecks(
 ) {
     private class Site {
         val lock = ReentrantLock()
-        var failedAt: Long? = null
+        var failedAt = 0L
         var failedWith: String? = null
+        val failedPages = HashSet<String>()
     }
 
     private val sites = ConcurrentHashMap<String, Site>()
@@ -24,10 +25,12 @@ internal class SiteChecks(
     /**
      * Returns true when the request can be sent again. [sent] is the cookie it was refused with: if
      * [cookie] is another one by now, someone else has passed the check in the meantime. A check that
-     * did not succeed is not repeated for a while, unless the cookie changes (the user passed it by hand).
+     * did not succeed on a [page] is not repeated for a while, unless the cookie changes; after two pages
+     * the whole site waits (one alone may be special: an address that only answers to the site's own code).
      */
     fun pass(
         site: String,
+        page: String,
         sent: String?,
         cookie: () -> String?,
         canceled: () -> Boolean,
@@ -39,14 +42,15 @@ internal class SiteChecks(
             if (canceled()) throw IOException("Canceled")
             val now = cookie()
             if (now != null && now != sent) return true
-            val failedAt = state.failedAt
-            if (failedAt != null && state.failedWith == now && clock() - failedAt < failedForMs) return false
+            if (state.failedWith != now || clock() - state.failedAt >= failedForMs) state.failedPages.clear()
+            if (page in state.failedPages || state.failedPages.size >= 2) return false
             val solved = solve(now)
             if (solved) {
-                state.failedAt = null
+                state.failedPages.clear()
             } else if (!canceled()) {
                 state.failedAt = clock()
                 state.failedWith = now
+                state.failedPages += page
             }
             return solved
         } finally {

@@ -46,7 +46,7 @@ internal class PreparedChapter {
         }
         val list = pages
         coroutineScope {
-            val loader = PageLoader(source, list, PageLoader.chapterDir(app.cacheDir, next.id), this)
+            val loader = PageLoader(source, list, PageLoader.chapterDir(app.cacheDir, next.id).also { PageLoader.noteList(it, list) }, this)
             loader.ahead = PAGES - 1
             loader.focus(if (next.read) 0 else next.lastPage.coerceIn(0, list.size - 1))
             awaitCancellation()

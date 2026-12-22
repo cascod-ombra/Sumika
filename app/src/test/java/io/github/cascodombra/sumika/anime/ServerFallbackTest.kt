@@ -35,6 +35,11 @@ class ServerFallbackTest {
         assertEquals(listOf("A 720p", "B 480p", "B 1080p"), order(options, 0, cap = 720))
     }
 
+    @Test fun twoServersWithTheSameLabelAreBothTried() {
+        val options = listOf(option("1080p", "a", 1080), option("1080p", "b", 1080), option("1080p", "c", 1080))
+        assertEquals(3, order(options, 0).size)
+    }
+
     @Test fun everyStreamIsTriedOnceAndNotForever() {
         val many = (1..30).map { option("S$it x", "h$it") }
         assertEquals(9, order(many, 0).size)

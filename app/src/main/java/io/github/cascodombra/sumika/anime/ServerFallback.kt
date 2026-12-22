@@ -3,7 +3,10 @@ package io.github.cascodombra.sumika.anime
 import io.github.cascodombra.sumika.anime.download.QualitySelector
 
 /** What the choice of another server needs to know about one stream of the list. */
-internal data class ServerOption(val label: String, val host: String, val height: Int?)
+internal data class ServerOption(val label: String, val host: String, val height: Int?) {
+    /** Two servers may both call their stream "1080p". */
+    val name: String get() = "$label $host"
+}
 
 internal fun serverOptions(videos: List<VideoOption>): List<ServerOption> = videos.map {
     ServerOption(
@@ -47,11 +50,11 @@ internal class ServerFallback(private val maxSwitches: Int = 8) {
         }
         val broken = options.getOrNull(current) ?: return FallbackStep.GiveUp
         // By name, not by position: the list may have been loaded again in the meantime.
-        failed += broken.label
+        failed += broken.name
         if (broken.host.isNotEmpty()) failedHosts += broken.host
         if (switches >= maxSwitches) return FallbackStep.GiveUp
         val kind = streamKind(broken.label)
-        val best = options.indices.filter { options[it].label !in failed }.minWithOrNull(
+        val best = options.indices.filter { options[it].name !in failed }.minWithOrNull(
             // The same version first (a dub never takes the place of a sub if there is another sub),
             // then another server, then within the data-saving limit, then the closest quality.
             compareBy<Int> { streamKind(options[it].label) != kind }

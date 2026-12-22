@@ -12,8 +12,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.util.UriUtil
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.UriUtil
 import androidx.media3.common.util.Util
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
@@ -47,6 +47,19 @@ import io.github.cascodombra.sumika.anime.PlayerSettings
 import io.github.cascodombra.sumika.anime.VideoOption
 import io.github.cascodombra.sumika.data.MissingSourceException
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -77,19 +90,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.IOException
-import java.util.Base64
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /** Summary passed to [AnimeDownloadWorker] to update the foreground progress notification. */
 data class DownloadProgressSummary(
@@ -373,7 +373,7 @@ class AnimeDownloads(
 
     fun meta(episodeId: Long): EpisodeDownloadMeta? = _metas.value[episodeId]
 
-    fun hasPendingWork(): Boolean = _queue.value.any { it.error == null }
+    fun hasPendingWork(): Boolean = !released && _queue.value.any { it.error == null }
 
     fun downloadedIds(animeId: Long): Flow<Set<Long>> =
         _metas.map { metas ->
@@ -626,12 +626,14 @@ class AnimeDownloads(
         try {
             jobs.forEach { it.join() }
         } finally {
-            activeJobs.removeAll(jobs.toSet())
-            progressTrigger.close()
-            reporter.cancelAndJoin()
-            onProgress(null)
-            if (draining.decrementAndGet() == 0 && cache != null) {
-                maybeCleanupOrphans()
+            // Also when the job was stopped, or this would count as downloading forever.
+            withContext(NonCancellable) {
+                activeJobs.removeAll(jobs.toSet())
+                progressTrigger.close()
+                reporter.cancelAndJoin()
+                val last = draining.decrementAndGet() == 0
+                runCatching { onProgress(null) }
+                if (last && cache != null) maybeCleanupOrphans()
             }
         }
         offline.get()
@@ -677,7 +679,7 @@ class AnimeDownloads(
                 ensureStillQueued(episodeId)
                 try {
                     phase = "resolve video"
-                    val videos = engine.awaitVideos(episode, anime, forceRefresh = urlRefreshes > 0)
+                    val videos = io.github.cascodombra.sumika.download.timeoutsAsErrors { engine.awaitVideos(episode, anime, forceRefresh = urlRefreshes > 0) }
                     if (videos.isEmpty()) error("No playable video found")
 
                     val chosen = selectDownloadVideo(videos, preferredQuality, failedUrls)

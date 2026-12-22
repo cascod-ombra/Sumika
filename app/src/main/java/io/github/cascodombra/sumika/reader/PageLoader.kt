@@ -240,6 +240,20 @@ internal class PageLoader(
         /** Where the pages of a chapter being read are kept, if it was opened lately (nothing is created). */
         fun existingChapterDir(cacheDir: File, chapterId: Long): File = File(cacheDir, "reader/$chapterId")
 
+        /** File in a chapter's folder saying which list its pages belong to. */
+        const val LIST = "list"
+
+        /** Tells one version of a chapter from another. Without what follows "?", which often changes every time. */
+        fun signature(pages: List<Page>): String =
+            pages.joinToString("\n") { it.url.ifEmpty { it.imageUrl.orEmpty() }.substringBefore('?') }.hashCode().toString() + "/" + pages.size
+
+        /** Notes in [dir] which list is being read; pages saved before the list changed are older than the note. */
+        fun noteList(dir: File, pages: List<Page>) {
+            val note = File(dir, LIST)
+            val now = signature(pages)
+            runCatching { if (!note.exists() || note.readText() != now) note.writeText(now) }
+        }
+
         /** Cartella dei capitoli in lettura; restano solo gli ultimi [keep] aperti. */
         fun chapterDir(cacheDir: File, chapterId: Long, keep: Int = 3): File {
             val root = File(cacheDir, "reader").apply { mkdirs() }

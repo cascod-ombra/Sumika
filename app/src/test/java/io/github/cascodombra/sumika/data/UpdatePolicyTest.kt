@@ -45,6 +45,20 @@ class UpdatePolicyTest {
         assertTrue(detailsDue(3, now - 7 * day, now))
     }
 
+    @Test fun aDeadSiteIsLeftAloneAfterThreeFailuresInARow() {
+        val trouble = SourceTrouble(enabled = true)
+        repeat(2) { trouble.failed(1) }
+        trouble.worked(1)
+        repeat(2) { trouble.failed(1) }
+        assertFalse(trouble.givenUp(1))
+        trouble.failed(1)
+        assertTrue(trouble.givenUp(1))
+        assertFalse("other sites go on", trouble.givenUp(2))
+        val byHand = SourceTrouble(enabled = false)
+        repeat(9) { byHand.failed(1) }
+        assertFalse("asked by hand: everything is tried", byHand.givenUp(1))
+    }
+
     private data class S(val id: Long, val last: Long)
     private fun plan(series: List<S>, quiet: Boolean = true, interrupted: Long? = null, newest: Map<Long, NewestRelease> = emptyMap()) =
         backgroundPlan(series, { it.id }, { it.last }, newest, quiet, interrupted, now)
@@ -53,7 +67,7 @@ class UpdatePolicyTest {
         val started = now - hour
         val plan = plan(listOf(S(1, started + 5), S(2, started - 2 * day), S(3, started - 3 * day)), interrupted = started)
         assertEquals(listOf(3L, 2L), plan.series.map { it.id })
-        assertEquals("finds of the first half still count", started, plan.since)
+        assertEquals("still the same check", started, plan.startedAt)
     }
 
     @Test fun quietSeriesAreSkippedOnlyIfWanted() {

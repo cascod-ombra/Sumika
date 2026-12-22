@@ -34,6 +34,7 @@ class TestVideosSource : AnimeHttpSource() {
 
     override suspend fun getEpisodeList(anime: SAnime): List<SEpisode> = when (anime.url) {
         "/bbb" -> listOf(
+            episode("/bbb/5", "Episode 5 · First three servers do not work", 5f),
             // Added in version 14.3, to test "new episodes" in Sumika's library check.
             episode("/bbb/4", "Episode 4 · MP4 (new)", 4f).also { it.date_upload = 1_766_100_000_000L },
             episode("/bbb/3", "Episode 3 · DASH", 3f),
@@ -63,6 +64,13 @@ class TestVideosSource : AnimeHttpSource() {
             Hoster(hosterUrl = "lazy", hosterName = "Google (lazy)", videoList = null),
         )
         "/bbb/4" -> listOf(
+            Hoster(hosterName = "Google test media", videoList = listOf(Video(videoUrl = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4", videoTitle = "180p"))),
+        )
+        // Each of the first three fails in its own way: link refused, not a video, address that does not exist.
+        "/bbb/5" -> listOf(
+            Hoster(hosterName = "Refused", videoList = listOf(Video(videoUrl = "https://storage.googleapis.com/exoplayer-test-media-0/missing.mp4", videoTitle = "720p"))),
+            Hoster(hosterName = "Web page", videoList = listOf(Video(videoUrl = "https://example.com/video.mp4", videoTitle = "720p"))),
+            Hoster(hosterName = "No such host", videoList = listOf(Video(videoUrl = "https://cdn.example.invalid/video.mp4", videoTitle = "480p"))),
             Hoster(hosterName = "Google test media", videoList = listOf(Video(videoUrl = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4", videoTitle = "180p"))),
         )
         "/bbb/3" -> listOf(

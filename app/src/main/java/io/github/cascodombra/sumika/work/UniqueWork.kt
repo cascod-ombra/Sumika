@@ -70,11 +70,13 @@ internal object UniqueWork {
         }
     }
 
-    fun cancel(context: Context, kind: DownloadKind) {
+    /** Stops the job of [kind], unless something [stillNeeded] was added by the time the call runs. */
+    fun cancel(context: Context, kind: DownloadKind, stillNeeded: () -> Boolean) {
         val app = context.applicationContext
         // In line with the requests above, so that an older one cannot come after the cancellation.
         executor.execute {
             runCatching {
+                if (stillNeeded()) return@runCatching
                 DownloadJobs.cancel(app, kind)
                 WorkManager.getInstance(app).cancelUniqueWork(kind.work).result.get()
             }.onFailure { Log.w(TAG, "Could not cancel ${kind.work}", it) }

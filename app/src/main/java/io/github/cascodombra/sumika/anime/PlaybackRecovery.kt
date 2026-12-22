@@ -56,6 +56,12 @@ internal class AutoResume(private val limit: Int = 4) {
         return 1_000L shl used++
     }
 
+    /** Another stream starts with a clean slate. */
+    fun reset() {
+        used = 0
+        failedAtMs = Long.MIN_VALUE
+    }
+
     private companion object { const val PROGRESS_MS = 10_000L }
 }
 

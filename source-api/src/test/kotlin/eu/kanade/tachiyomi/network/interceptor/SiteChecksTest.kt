@@ -18,8 +18,8 @@ class SiteChecksTest {
     private val solved = AtomicInteger()
     private val checks = SiteChecks(failedForMs = 60_000L, clock = { now })
 
-    private fun pass(site: String = "a", sent: String? = null, canceled: () -> Boolean = { false }, solve: (String?) -> Boolean) =
-        checks.pass(site, sent, { cookie }, canceled) { solved.incrementAndGet(); solve(it) }
+    private fun pass(site: String = "a", page: String = "/", sent: String? = null, canceled: () -> Boolean = { false }, solve: (String?) -> Boolean) =
+        checks.pass(site, page, sent, { cookie }, canceled) { solved.incrementAndGet(); solve(it) }
 
     @Test fun manyRequestsAtOnceShareOneCheck() {
         val pool = Executors.newFixedThreadPool(12)
@@ -50,6 +50,16 @@ class SiteChecksTest {
         now = 61_000
         assertTrue(pass { true })
         assertEquals(2, solved.get())
+    }
+
+    @Test fun onePageThatCannotPassDoesNotBlockTheSiteButTwoDo() {
+        assertFalse(pass(page = "/api") { false })
+        assertTrue(pass(page = "/list") { true })
+        assertFalse(pass(page = "/a") { false })
+        assertFalse(pass(page = "/b") { false })
+        assertFalse(pass(page = "/c") { error("not needed") })
+        now = 61_000
+        assertTrue(pass(page = "/c") { true })
     }
 
     @Test fun passingItByHandWorksAtOnce() {

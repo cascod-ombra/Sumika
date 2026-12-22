@@ -55,7 +55,8 @@ object AnimeDownloadScheduler {
     }
 
     fun cancelWork(context: Context) {
-        UniqueWork.cancel(context, DownloadKind.ANIME)
+        val app = context.applicationContext
+        UniqueWork.cancel(app, DownloadKind.ANIME, stillNeeded = { loadQueue(app).any { it.error == null } })
     }
 
     /** Schedules the worker on app startup only if there are queued items without errors. */

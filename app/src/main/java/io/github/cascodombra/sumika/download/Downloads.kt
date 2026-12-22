@@ -15,25 +15,31 @@ import androidx.work.WorkerParameters
 import eu.kanade.tachiyomi.source.online.HttpSource
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.BuildConfig
+import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.net.hasInternet
 import io.github.cascodombra.sumika.reader.PageLoader
 import io.github.cascodombra.sumika.work.DownloadKind
 import io.github.cascodombra.sumika.work.DownloadRun
 import io.github.cascodombra.sumika.work.ForegroundRefused
 import io.github.cascodombra.sumika.work.UniqueWork
-import io.github.cascodombra.sumika.work.downloadConstraints
-import io.github.cascodombra.sumika.work.tryForeground
-import io.github.cascodombra.sumika.R
-import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.work.UpdateWorker
 import io.github.cascodombra.sumika.work.UpdateWorker.Companion.hideTitlesWhenLocked
+import io.github.cascodombra.sumika.work.downloadConstraints
+import io.github.cascodombra.sumika.work.tryForeground
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,9 +52,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.File
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val MAX_CHAPTERS_PER_SOURCE = 2
 
@@ -157,12 +160,29 @@ internal fun decodeImageBoundsValid(file: File): Boolean = runCatching {
 /** Reader pages older than this are fetched again: the site may have replaced the chapter since. */
 private const val REUSE_WITHIN_MS = 24 * 60 * 60_000L
 
-/** Copies into [to] the pages of [count] that the reader saved in [from] a short while ago. */
-internal fun reuseReadPages(from: File, to: File, count: Int, now: Long = System.currentTimeMillis()) {
+/**
+ * An extension's own time limit running out looks like a cancelled download: without this the chapter
+ * would stay in the queue without an error and be started again at once, forever.
+ */
+internal suspend fun <T> timeoutsAsErrors(block: suspend () -> T): T = try {
+    block()
+} catch (e: TimeoutCancellationException) {
+    currentCoroutineContext().ensureActive()
+    throw java.io.IOException("Timed out", e)
+}
+
+/**
+ * Copies into [to] the pages of [count] that the reader saved in [from] a short while ago, if it was
+ * reading this same list of pages ([signature]) and not an earlier version of the chapter.
+ */
+internal fun reuseReadPages(from: File, to: File, signature: String, count: Int, now: Long = System.currentTimeMillis()) {
+    val list = File(from, PageLoader.LIST)
+    if (runCatching { list.readText() }.getOrNull() != signature) return
+    val since = list.lastModified()
     for (i in 0 until count) {
         val read = File(from, i.toString())
         val page = File(to, i.toString())
-        if (page.exists() || read.length() == 0L || now - read.lastModified() !in 0..REUSE_WITHIN_MS) continue
+        if (page.exists() || read.length() == 0L || read.lastModified() < since || now - read.lastModified() !in 0..REUSE_WITHIN_MS) continue
         val tmp = File(to, "$i.copy")
         try {
             read.copyTo(tmp, overwrite = true)
@@ -233,7 +253,7 @@ class Downloads(private val context: Context) {
         }
         jobs.forEach { it.cancel(CancellationException(CANCELLED)) }
         queueChanged.trySend(Unit)
-        UniqueWork.cancel(context, DownloadKind.MANGA)
+        UniqueWork.cancel(context, DownloadKind.MANGA, stillNeeded = { _queue.value.any { it.error == null } })
     }
 
     fun delete(mangaId: Long, chapterId: Long) {
@@ -444,20 +464,20 @@ class Downloads(private val context: Context) {
             }
             val source = any as? HttpSource
                 ?: throw PermanentChapterError("The extension for this series is not installed")
-            val pages = app.library.pages(chapter, manga)
+            val pages = timeoutsAsErrors { app.library.pages(chapter, manga) }
             if (pages.isEmpty()) throw PermanentChapterError("No pages")
             val dir = chapterDir(item.mangaId, item.chapterId).apply { mkdirs() }
             // Pages just read need not be downloaded a second time (they are checked like the others below).
-            reuseReadPages(PageLoader.existingChapterDir(context.cacheDir, item.chapterId), dir, pages.size)
+            reuseReadPages(PageLoader.existingChapterDir(context.cacheDir, item.chapterId), dir, PageLoader.signature(pages), pages.size)
             val initialProgress = AtomicBoolean(true)
             val stats = downloadChapterPages(
                 dir = dir,
                 pageCount = pages.size,
                 initialImageUrl = { i -> pages[i].imageUrl },
-                resolveImageUrl = { i -> source.getImageUrl(pages[i]).also { pages[i].imageUrl = it } },
+                resolveImageUrl = { i -> timeoutsAsErrors { source.getImageUrl(pages[i]) }.also { pages[i].imageUrl = it } },
                 fetchImage = { i, url, onStream ->
                     pages[i].imageUrl = url
-                    source.getImage(pages[i], existingSize = 0L).use { response ->
+                    timeoutsAsErrors { source.getImage(pages[i], existingSize = 0L) }.use { response ->
                         onStream(response.body.byteStream())
                     }
                 },

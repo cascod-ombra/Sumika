@@ -357,6 +357,7 @@ private fun ChapterReader(
                     (session?.resolve("pages") ?: PageLoader.chapterDir(context.cacheDir, chapterId))
             }
             if (pages.isEmpty()) error(noPages)
+            if (session == null && (offline == null || offline <= 0)) withContext(Dispatchers.IO) { PageLoader.noteList(dir, pages) }
             val (next, previous) = library.neighbours(chapter)
             Load.Ready(manga, chapter, PageLoader(source, pages, dir, scope, session, stored = offline != null && offline > 0), next, previous)
         } catch (e: CancellationException) {

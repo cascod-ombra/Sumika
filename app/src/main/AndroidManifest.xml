@@ -142,6 +142,7 @@
 
         <service
             android:name=".work.DownloadJobService"
+            tools:targetApi="34"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 

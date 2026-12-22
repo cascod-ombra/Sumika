@@ -24,6 +24,7 @@ import io.github.cascodombra.sumika.MainActivity
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.mode.ModeStore
 import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.data.UpdateRun
 import io.github.cascodombra.sumika.data.hiddenOnlySeries
 import java.util.concurrent.TimeUnit
 
@@ -75,6 +76,9 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         if (newItems > 0) notifyNew(newItems, titles.toList())
+        // Only now: if Android had stopped the job before this point, the next one would announce them.
+        if (ContentMode.MANGA in modes) UpdateRun(applicationContext, UpdateRun.MANGA).announced()
+        if (ContentMode.ANIME in modes) UpdateRun(applicationContext, UpdateRun.ANIME).announced()
         return Result.success()
     }
 

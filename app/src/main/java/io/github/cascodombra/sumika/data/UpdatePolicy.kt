@@ -21,6 +21,21 @@ private const val DAY_MS = 24 * HOUR_MS
 /** A background check that was cut short is picked up again within this time; later it starts over. */
 private const val RESUME_WITHIN_MS = 3 * HOUR_MS
 
+/** Finds older than this are no news any more. */
+private const val ANNOUNCE_WITHIN_MS = 3 * DAY_MS
+
+/**
+ * A site that does not answer must not use up the time and battery of a background check: after three
+ * failures in a row its other series wait for the next one.
+ */
+internal class SourceTrouble(private val enabled: Boolean, private val limit: Int = 3) {
+    private val inARow = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+
+    fun givenUp(source: Long): Boolean = enabled && (inARow[source] ?: 0) >= limit
+    fun worked(source: Long) { inARow.remove(source) }
+    fun failed(source: Long) { inARow.merge(source, 1, Int::plus) }
+}
+
 /** How long a series may go unchecked in the background: longer the longer nothing came out. */
 internal fun quietInterval(newestAt: Long, now: Long): Long = when {
     newestAt <= 0 -> 0
@@ -49,21 +64,43 @@ internal fun detailsDue(id: Long, lastRefresh: Long, now: Long): Boolean {
     return (from + 1..to).any { (it + id) % 7 == 0L }
 }
 
-/** What a check has to do: [series] still to ask about, and since when a find counts as part of it. */
-internal class UpdatePlan<T>(val series: List<T>, val since: Long)
+/** What a check has to do: [series] still to ask about, and when it first [startedAt]. */
+internal class UpdatePlan<T>(val series: List<T>, val startedAt: Long)
 
 /**
  * Remembers when a background check started until it ends. Android may stop one halfway (about ten
  * minutes are allowed); the next attempt goes on with the series not reached yet, instead of asking
  * the first ones again and never getting to the last.
+ *
+ * Separately it remembers since when finds have not been announced to the user yet, which may span
+ * more than one attempt.
  */
 internal class UpdateRun(context: Context, private val key: String) {
     private val prefs = context.getSharedPreferences("update_runs", Context.MODE_PRIVATE)
 
     /** Start time of a check left halfway a short while ago, or null. */
     fun interrupted(now: Long): Long? = prefs.getLong(key, 0L).takeIf { it in (now - RESUME_WITHIN_MS)..now }
-    fun begin(at: Long) = prefs.edit().putLong(key, at).apply()
+
+    fun begin(at: Long) {
+        val edit = prefs.edit().putLong(key, at)
+        if (announceFrom(at) == at) edit.putLong(unannounced, at)
+        edit.apply()
+    }
+
     fun end() = prefs.edit().remove(key).apply()
+
+    /** Finds from this time on have not been announced; [startedAt] if there are no older ones. */
+    fun announceFrom(startedAt: Long): Long =
+        prefs.getLong(unannounced, 0L).takeIf { it in (startedAt - ANNOUNCE_WITHIN_MS)..startedAt } ?: startedAt
+
+    fun announced() = prefs.edit().remove(unannounced).apply()
+
+    private val unannounced get() = "$key-unannounced"
+
+    companion object {
+        const val MANGA = "manga"
+        const val ANIME = "anime"
+    }
 }
 
 /** The series a background check asks about; [quiet] = skip for now those with nothing new for a long time. */

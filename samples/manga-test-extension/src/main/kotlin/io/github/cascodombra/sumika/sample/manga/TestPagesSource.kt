@@ -53,14 +53,16 @@ class TestPagesSource : HttpSource() {
         "html" to "First answer of every page is an HTML error page",
         "dead" to "Page 3 never loads",
         "slow" to "Slow server, 1.5 s a page",
+        "crawl" to "Very slow server, 55 s a page (over ten minutes in all)",
     )
 
     override suspend fun getPopularManga(page: Int) = MangasPage(listOf(manga()), false)
     override suspend fun getLatestUpdates(page: Int) = MangasPage(emptyList(), false)
     override suspend fun getSearchManga(page: Int, query: String, filters: FilterList) = MangasPage(listOf(manga()), false)
 
-    override suspend fun getMangaUpdate(manga: SManga, chapters: List<SChapter>, fetchDetails: Boolean, fetchChapters: Boolean) =
-        SMangaUpdate(
+    override suspend fun getMangaUpdate(manga: SManga, chapters: List<SChapter>, fetchDetails: Boolean, fetchChapters: Boolean): SMangaUpdate {
+        Log.i("TestPages", "update details=$fetchDetails chapters=$fetchChapters")
+        return SMangaUpdate(
             manga(),
             this.chapters.mapIndexed { i, (key, label) ->
                 SChapter.create().also {
@@ -70,6 +72,7 @@ class TestPagesSource : HttpSource() {
                 }
             }.reversed(),
         )
+    }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> =
         List(40) { Page(it, imageUrl = "$baseUrl${chapter.url}/$it") }
@@ -79,7 +82,7 @@ class TestPagesSource : HttpSource() {
         val (kind, page) = request.url.pathSegments
         val hit = hits.getOrPut("$kind/$page") { AtomicInteger() }.incrementAndGet()
         Log.i("TestPages", "$kind/$page hit=$hit total=${total.incrementAndGet()}")
-        Thread.sleep(if (kind == "slow") 1500 else 200)
+        Thread.sleep(when (kind) { "slow" -> 1_500L; "crawl" -> 55_000L; else -> 200L })
         if (kind == "hiccup" && hit == 1) throw IOException("scripted network error")
         if (kind == "dead" && page == "2") throw IOException("scripted dead page")
         val builder = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
