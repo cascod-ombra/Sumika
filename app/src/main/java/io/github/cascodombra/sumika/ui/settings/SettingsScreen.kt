@@ -79,6 +79,7 @@ enum class SettingsPage(val title: Int, val icon: ImageVector, val group: Int) {
     BACKUP(R.string.settings_backup, SumikaIcons.Backup, R.string.settings_group_library),
     STORAGE(R.string.settings_storage, SumikaIcons.Storage, R.string.settings_group_library),
     APPEARANCE(R.string.settings_appearance, SumikaIcons.Theme, R.string.settings_group_app),
+    HOME(R.string.tab_home, SumikaIcons.Home, R.string.settings_group_app),
     LANGUAGE(R.string.settings_language, SumikaIcons.Globe, R.string.settings_group_app),
     EXTENSIONS(R.string.settings_extensions, SumikaIcons.Puzzle, R.string.settings_group_app),
     SECURITY(R.string.settings_security, SumikaIcons.Shield, R.string.settings_group_app),
@@ -121,6 +122,7 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
             Spacer(Modifier.height(8.dp))
             when (page) {
                 SettingsPage.APPEARANCE -> AppearancePage()
+                SettingsPage.HOME -> HomeSettingsPage()
                 SettingsPage.LANGUAGE -> LanguagePage()
                 SettingsPage.ABOUT -> AboutPage()
                 SettingsPage.READER -> {

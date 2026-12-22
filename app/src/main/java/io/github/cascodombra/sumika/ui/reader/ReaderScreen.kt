@@ -154,6 +154,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.data.Incognito
 import io.github.cascodombra.sumika.data.ChapterEntity
 import io.github.cascodombra.sumika.data.MangaEntity
 import io.github.cascodombra.sumika.data.ReaderMode
@@ -315,7 +316,7 @@ private fun ChapterReader(
     val library = (context.applicationContext as SumikaApplication).library
     val scope = rememberCoroutineScope()
     val app = context.applicationContext as SumikaApplication
-    val privateReading = remember { AppPrefs.incognito(context) }
+    val privateReading = remember { Incognito.on }
     val session = remember(chapterId, privateReading) {
         if (privateReading) java.io.File(context.cacheDir, "private-reader/${java.util.UUID.randomUUID()}") else null
     }
@@ -468,7 +469,7 @@ private fun LoadedReader(
     var jumpSeq by remember { mutableLongStateOf(0L) }
     var jumpToSpread by remember { mutableStateOf<SpreadJump?>(null) }
     val focus = remember { FocusRequester() }
-    val privateReading = AppPrefs.incognito(context)
+    val privateReading = remember { Incognito.on }
     val look = PageLook(settings.scale, pageColorFilter(settings), settings.cropBorders && !privateReading, settings.stripGap, settings.stripSidePadding)
     val currentSpread: Spread? = if (mode == ReaderMode.LONG_STRIP || atEnd || current >= count) null
         else spreads.getOrNull(findSpreadIndex(spreads, anchorPage))
@@ -516,7 +517,7 @@ private fun LoadedReader(
         // The strip says by itself which pages are on screen: with short ones there are many.
         else if (mode != ReaderMode.LONG_STRIP) loader.focus(current.coerceAtMost(count - 1))
         delay(400)
-        library.saveProgress(state.chapter.id, current.coerceAtMost(count - 1), count)
+        library.saveProgress(state.chapter.id, current.coerceAtMost(count - 1), count, privateReading)
     }
 
     // "Delete after reading": a downloaded chapter read to the end is deleted when the reader leaves it
@@ -526,9 +527,7 @@ private fun LoadedReader(
     val appContext = LocalContext.current.applicationContext
     androidx.compose.runtime.DisposableEffect(state.chapter.id) {
         onDispose {
-            if (finishedState.value && io.github.cascodombra.sumika.AppPrefs.deleteAfterRead(appContext) &&
-                !io.github.cascodombra.sumika.AppPrefs.incognito(appContext)
-            ) {
+            if (finishedState.value && io.github.cascodombra.sumika.AppPrefs.deleteAfterRead(appContext) && !privateReading) {
                 (appContext as SumikaApplication).downloads.delete(state.manga.id, state.chapter.id)
             }
         }
@@ -545,12 +544,12 @@ private fun LoadedReader(
                     delay(1000)
                     if (autoRunning || System.currentTimeMillis() - lastActivity < IDLE_AFTER_MS) pending += 1000
                     if (pending >= FLUSH_EVERY_MS) {
-                        library.addReadTime(state.chapter.id, state.manga.id, pending)
+                        library.addReadTime(state.chapter.id, state.manga.id, pending, privateReading)
                         pending = 0
                     }
                 }
             } finally {
-                if (pending > 0) withContext(NonCancellable) { library.addReadTime(state.chapter.id, state.manga.id, pending) }
+                if (pending > 0) withContext(NonCancellable) { library.addReadTime(state.chapter.id, state.manga.id, pending, privateReading) }
             }
         }
     }

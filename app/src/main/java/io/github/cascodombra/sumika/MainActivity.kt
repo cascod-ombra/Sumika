@@ -15,6 +15,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaTheme
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
+import io.github.cascodombra.sumika.data.Incognito
 import io.github.cascodombra.sumika.security.AppLock
 import io.github.cascodombra.sumika.ui.SumikaApp
 import io.github.cascodombra.sumika.ui.security.LockScreen
@@ -24,7 +25,10 @@ class MainActivity : FragmentActivity() {
     /** Set when the "new chapters" notification is tapped: the app opens the Updates page. */
     private val openUpdates = mutableStateOf(false)
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(state: Bundle?) {
+        if (AppPrefs.takeOldIncognito(this)) Incognito.set(true)
+        // Android closed the app during an incognito session: the pages left open belong to it and must not come back.
+        val savedInstanceState = state?.takeUnless { it.getBoolean(STATE_INCOGNITO) && !Incognito.on }
         ThemeState.systemDark = nightMode(resources.configuration)
         AppPrefs.loadTheme(this)
         applySystemBars()
@@ -114,7 +118,14 @@ class MainActivity : FragmentActivity() {
         AppLock.onWindowFocusChanged(hasFocus)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_INCOGNITO, Incognito.on)
+    }
+
     override fun onDestroy() {
+        // Closed for good (swiped away or left with Back) while a download or a job keeps the process alive.
+        if (isFinishing) Incognito.set(false)
         AppLock.onActivityDestroyed(isChangingConfigurations)
         super.onDestroy()
     }
@@ -174,5 +185,6 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_OPEN_UPDATES = "open_updates"
+        private const val STATE_INCOGNITO = "incognito"
     }
 }

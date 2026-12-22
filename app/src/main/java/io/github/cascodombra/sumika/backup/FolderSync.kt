@@ -69,7 +69,7 @@ object FolderSync {
     /** Reads the shared file (if any), merges it, writes the merged library back. Null when no folder is set. */
     suspend fun run(c: Context): Result? = lock.withLock {
         withContext(Dispatchers.IO) {
-            if (io.github.cascodombra.sumika.AppPrefs.incognito(c)) return@withContext null
+            if (io.github.cascodombra.sumika.data.Incognito.on) return@withContext null
             val tree = folder(c) ?: return@withContext null
             val db = (c.applicationContext as SumikaApplication).library.db
             var merged = 0
@@ -93,7 +93,7 @@ object FolderSync {
 
     /** Runs a sync in the background (app opened or left); a sync already waiting is replaced. */
     fun schedule(c: Context) {
-        if (io.github.cascodombra.sumika.AppPrefs.incognito(c) || folder(c) == null) return
+        if (io.github.cascodombra.sumika.data.Incognito.on || folder(c) == null) return
         WorkManager.getInstance(c).enqueueUniqueWork("folder-sync", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<SyncWorker>().build())
     }
 }

@@ -124,9 +124,18 @@ object AppPrefs {
     fun appLockTimeout(context: Context): String = prefs(context).getString("app_lock_timeout", "immediately") ?: "immediately"
     fun setAppLockTimeout(context: Context, key: String) = prefs(context).edit().putString("app_lock_timeout", key).apply()
 
-    /** Incognito: reading saves no history, progress or read time. */
-    fun incognito(context: Context): Boolean = prefs(context).getBoolean("incognito", false)
-    fun setIncognito(context: Context, on: Boolean) = prefs(context).edit().putBoolean("incognito", on).apply()
+    /**
+     * Up to 0.06 incognito was a setting that stayed on after closing the app. True once if it was on, so that
+     * the first start after the update opens in incognito instead of quietly recording again.
+     */
+    fun takeOldIncognito(context: Context): Boolean {
+        val p = prefs(context)
+        if (!p.contains("incognito")) return false
+        return p.getBoolean("incognito", false).also { p.edit().remove("incognito").apply() }
+    }
+
+    fun coverColorVersion(context: Context): Int = prefs(context).getInt("migration_cover_color", 1)
+    fun setCoverColorVersion(context: Context, version: Int) = prefs(context).edit().putInt("migration_cover_color", version).apply()
 
     /** Per-series toggle: skip duplicate chapter numbers using scanlator priority. */
     private const val PREFIX_SKIP_DUPLICATES = "skip_duplicates_"

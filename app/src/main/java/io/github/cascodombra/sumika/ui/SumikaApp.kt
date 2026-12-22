@@ -17,6 +17,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cascodombra.sumika.ContentMode
 import io.github.cascodombra.sumika.designsystem.components.SegmentedSwitch
 import io.github.cascodombra.sumika.mode.ModeStore
+import io.github.cascodombra.sumika.designsystem.components.BeatVeil
+import io.github.cascodombra.sumika.designsystem.components.VEIL_BEAT_MS
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import io.github.cascodombra.sumika.ui.anime.AnimeDetailOverlay
 import io.github.cascodombra.sumika.ui.anime.AnimeExplore
 import io.github.cascodombra.sumika.ui.anime.AnimeNav
@@ -25,6 +34,8 @@ import io.github.cascodombra.sumika.ui.anime.AnimeLibrary
 import io.github.cascodombra.sumika.ui.anime.AnimeOverlays
 import io.github.cascodombra.sumika.ui.explore.ExploreRequest
 import io.github.cascodombra.sumika.ui.home.HomeHeader
+import io.github.cascodombra.sumika.ui.home.HomeHeaderHeight
+import io.github.cascodombra.sumika.ui.home.HomePrefs
 import io.github.cascodombra.sumika.ui.home.MangaHome
 import io.github.cascodombra.sumika.ui.library.CategoriesPage
 import io.github.cascodombra.sumika.ui.library.DownloadsPage
@@ -106,6 +117,9 @@ private data class ScreenKey(val tab: Tab, val anime: Boolean)
 private val TabBarHeight = 60.dp
 private val TabBarMargin = 12.dp
 
+/** Time the thumb of the Manga | Anime switch takes to slide. */
+private const val SWITCH_SLIDE_MS = 260L
+
 @Composable
 fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened: () -> Unit = {}) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
@@ -128,12 +142,27 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         scope.launch { openManga = library.open(source, manga) }
     }
 
+    // The side on screen: it follows [mode], but only once what it needs is ready.
+    var shown by remember { mutableStateOf<ContentMode?>(null) }
+    var beating by remember { mutableStateOf(false) }
+
     // The anime engine sleeps in manga mode: created on the first switch to Anime, released on the way back.
+    // The first time a side is opened its page takes a few tenths of a second to build. The logo beats meanwhile:
+    // first the switch slides, then the engine is made in the background, and only then the page is built.
     LaunchedEffect(mode) {
-        when (mode) {
-            ContentMode.ANIME -> { app.cancelAnimeEngineRelease(); app.animeEngine() }
-            ContentMode.MANGA -> { AnimeNav.reset(); app.releaseAnimeEngineLater() }
-            null -> Unit
+        val next = mode ?: return@LaunchedEffect
+        val anime = next == ContentMode.ANIME
+        if (anime) app.cancelAnimeEngineRelease() else { AnimeNav.reset(); app.releaseAnimeEngineLater() }
+        val first = shown != null && shown != next && ScreenKey(tab, anime) !in visited
+        beating = first
+        val start = System.nanoTime()
+        if (first) delay(SWITCH_SLIDE_MS)
+        if (anime) withContext(Dispatchers.Default) { app.animeEngine() }
+        shown = next
+        if (first) {
+            repeat(3) { withFrameNanos { } }
+            delay((VEIL_BEAT_MS - (System.nanoTime() - start) / 1_000_000).coerceAtLeast(0))
+            beating = false
         }
     }
 
@@ -155,18 +184,23 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
     BackHandler(enabled = libraryPage != null && openManga == null && openChapter == null) { libraryPage = null }
     BackHandler(enabled = openManga != null && openChapter == null) { openManga = null }
 
+    val switchMode: (ContentMode) -> Unit = { next ->
+        libraryPage = null
+        openManga = null
+        AnimeNav.reset()
+        scope.launch { ModeStore.set(context, next) }
+    }
+    // "Manga only" and "Anime only" in Settings › Home: the other side is left at once, wherever the choice came from.
+    val only = HomePrefs.rememberSwitch().only
+    LaunchedEffect(only, mode) { if (only != null && mode != null && mode != only) switchMode(only) }
+
     val modeSwitch: @Composable () -> Unit = {
         SegmentedSwitch(
             options = listOf(stringResource(R.string.mode_manga), stringResource(R.string.mode_anime)),
             selected = if (mode == ContentMode.ANIME) 1 else 0,
             onSelect = { i ->
                 val next = if (i == 1) ContentMode.ANIME else ContentMode.MANGA
-                if (next != mode) {
-                    libraryPage = null
-                    openManga = null
-                    AnimeNav.reset()
-                    scope.launch { ModeStore.set(context, next) }
-                }
+                if (next != mode) switchMode(next)
             },
             modifier = Modifier.width(196.dp),
         )
@@ -185,16 +219,16 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                     .background(SumikaColors.background)
                     .statusBarsPadding(),
             ) {
-                val anime = mode == ContentMode.ANIME
+                val anime = shown == ContentMode.ANIME
                 // Screens already visited stay asleep instead of being rebuilt on every tab or mode switch;
                 // anime ones go when the anime engine is released.
                 val here = ScreenKey(tab, anime)
-                if (mode != null && here !in visited) visited += here
+                if (shown != null && here !in visited) visited += here
                 LaunchedEffect(animeAlive) { if (!animeAlive && !anime) visited.removeAll { it.anime } }
-                if (mode != null) KeepAliveHost(here, visited.toList()) { (screenTab, screenAnime) -> when (screenTab) {
+                if (shown != null) KeepAliveHost(here, visited.toList()) { (screenTab, screenAnime) -> when (screenTab) {
                     Tab.HOME -> if (screenAnime) {
                         AnimeHome(header = { HomeHeader(modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE }, onOpenLibrary = { tab = Tab.LIBRARY })
-                    } else if (mode != null) {
+                    } else if (shown != null) {
                         MangaHome(
                             header = { HomeHeader(modeSwitch) },
                             onOpenManga = { openManga = it },
@@ -223,8 +257,13 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                     }
                     Tab.SETTINGS -> SettingsScreen(page = settingsPage, onPage = { settingsPage = it })
                 } }
+                // Under the header, where the switch goes on sliding.
+                androidx.compose.animation.AnimatedVisibility(
+                    beating && tab == Tab.HOME, Modifier.fillMaxSize().padding(top = HomeHeaderHeight),
+                    enter = fadeIn(tween(120)), exit = fadeOut(tween(180)),
+                ) { BeatVeil(Modifier.fillMaxSize()) }
             }
-            if (tab == Tab.LIBRARY && mode == ContentMode.MANGA) {
+            if (tab == Tab.LIBRARY && shown == ContentMode.MANGA) {
                 libraryPage?.let { page ->
                     Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
                         val back = { libraryPage = null }
@@ -238,7 +277,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 }
             }
         }
-        if (mode == ContentMode.ANIME && AnimeNav.openAnime != null) {
+        if (shown == ContentMode.ANIME && AnimeNav.openAnime != null) {
             Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
                 AnimeDetailOverlay(
                     onGlobalSearch = { AnimeNav.openAnime = null; AnimeNav.pendingSearch = it; tab = Tab.EXPLORE },
@@ -273,7 +312,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 .sumikaGlass(hazeState),
         )
         openChapter?.let { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } }
-        if (mode == ContentMode.ANIME) AnimeOverlays()
+        if (shown == ContentMode.ANIME) AnimeOverlays()
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })
     }

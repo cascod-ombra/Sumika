@@ -108,6 +108,9 @@ fun AnalyticsPage(onBack: () -> Unit) {
             now == null -> item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SumikaColors.accent) }
             }
+            s == null && io.github.cascodombra.sumika.data.Incognito.on -> item(key = "incognito") {
+                EmptyState(stringResource(R.string.stats_incognito_title), stringResource(R.string.stats_incognito_body), icon = SumikaIcons.Incognito)
+            }
             s == null -> item(key = "empty") {
                 EmptyState(stringResource(R.string.analytics_empty_title), stringResource(R.string.analytics_empty_stats), icon = SumikaIcons.Chart)
             }

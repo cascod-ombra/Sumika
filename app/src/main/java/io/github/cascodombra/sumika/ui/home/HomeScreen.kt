@@ -21,8 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +38,10 @@ import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SManga
 import io.github.cascodombra.sumika.AppPrefs
+import io.github.cascodombra.sumika.ContentMode
+import io.github.cascodombra.sumika.data.Incognito
+import io.github.cascodombra.sumika.image.CoverColorEffect
+import io.github.cascodombra.sumika.image.coverRequestBuilder
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.HistoryRow
@@ -80,6 +82,7 @@ fun MangaHome(
     val app = context.applicationContext as SumikaApplication
     val library = app.library
     val res = context.resources
+    val shownRows = HomePrefs.rememberRows(anime = false).filter { it.on }.map { it.row }
     val history by rememberHomeFeed("manga.history", library) { library.history() }
     val updatesState by rememberHomeFeed("manga.updates", library) { library.updates() }
     val rowsState by rememberHomeFeed("manga.library", library) { library.library() }
@@ -123,7 +126,7 @@ fun MangaHome(
     val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
     val extensions by app.extensions.extensions.collectAsStateWithLifecycle()
     val favorites = remember(extensions) { AppPrefs.favoriteSources(context, false).mapNotNull { library.source(it) as? CatalogueSource } }
-    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("MANGA", hiddenKeys)
+    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("MANGA", hiddenKeys, shownRows)
     val becauseOf = discovery.source
     val because = discovery.because
     val recs = discovery.recommended
@@ -136,116 +139,140 @@ fun MangaHome(
         item { header() }
         val list = visibleHistory.orEmpty()
         val cont = list.firstOrNull()
-        if (cont != null) {
-            item(key = "continue") {
-                val source = library.source(cont.manga.source)
-                val color = ThemeState.coverAccent(cont.manga.coverColor)
-                Column {
-                    SectionHeader(stringResource(R.string.home_continue))
-                    ContinueCard(
-                        cover = coverRequest(context, source, effectiveCover(cont.manga)),
-                        color = color,
-                        title = cont.manga.title,
-                        line1 = continueLine(cont),
-                        line2 = res.getString(R.string.history_time, TimeFormat.duration(res, cont.manga.readMillis), TimeFormat.ago(res, cont.manga.lastReadAt)),
-                    ) { cont.chapterId?.let(onRead) ?: onOpenManga(cont.manga.id) }
-                }
-            }
-        }
-        if (list.isNotEmpty()) {
-            item(key = "history") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_recent), stringResource(R.string.home_see_all), onSeeHistory)
-                    CoverRow(list, key = { it.manga.id }) { h ->
-                        CoverCard(
-                            title = h.manga.title,
-                            cover = coverRequest(context, library.source(h.manga.source), effectiveCover(h.manga)),
-                            subtitle = TimeFormat.duration(res, h.manga.readMillis) + " · " + TimeFormat.ago(res, h.manga.lastReadAt),
-                        ) { onOpenManga(h.manga.id) }
+        for (row in shownRows) when (row) {
+            HomeRow.CONTINUE -> {
+                if (cont != null) {
+                    item(key = "continue") {
+                        val source = library.source(cont.manga.source)
+                        val color = ThemeState.coverAccent(cont.manga.coverColor)
+                        val cover = effectiveCover(cont.manga)
+                        CoverColorEffect(cover, cont.manga.id, cont.manga.coverColorDone, { coverRequestBuilder(it, source, cover) }) { library.setCoverColor(cont.manga.id, it) }
+                        Column {
+                            SectionHeader(stringResource(R.string.home_continue))
+                            ContinueCard(
+                                cover = coverRequest(context, source, cover),
+                                color = color,
+                                title = cont.manga.title,
+                                line1 = continueLine(cont),
+                                line2 = res.getString(R.string.history_time, TimeFormat.duration(res, cont.manga.readMillis), TimeFormat.ago(res, cont.manga.lastReadAt)),
+                            ) { cont.chapterId?.let(onRead) ?: onOpenManga(cont.manga.id) }
+                        }
                     }
                 }
             }
-        }
-        val newChapters = visibleUpdates.orEmpty()
-        if (newChapters.isNotEmpty()) {
-            item(key = "updates") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_new_chapters), stringResource(R.string.home_see_all), onSeeUpdates)
-                    CoverRow(newChapters, key = { it.chapter.id }) { u ->
-                        CoverCard(
-                            title = u.mangaTitle,
-                            cover = coverRequest(context, library.source(u.mangaSource), effectiveCover(u)),
-                            subtitle = u.chapter.name,
-                            badge = if (u.chapter.dateUpload > 0) TimeFormat.ago(res, u.chapter.dateUpload) else null,
-                            badgeAccent = true,
-                        ) { onRead(u.chapter.id) }
+            HomeRow.HISTORY -> {
+                if (list.isNotEmpty()) {
+                    item(key = "history") {
+                        Column {
+                            SectionHeader(stringResource(R.string.home_recent), stringResource(R.string.home_see_all), onSeeHistory)
+                            CoverRow(list, key = { it.manga.id }) { h ->
+                                CoverCard(
+                                    title = h.manga.title,
+                                    cover = coverRequest(context, library.source(h.manga.source), effectiveCover(h.manga)),
+                                    subtitle = TimeFormat.duration(res, h.manga.readMillis) + " · " + TimeFormat.ago(res, h.manga.lastReadAt),
+                                ) { onOpenManga(h.manga.id) }
+                            }
+                        }
                     }
                 }
             }
-        }
-        favorites.forEach { src ->
-            item(key = "popular-${src.id}") {
-                PopularSection(
-                    sourceId = src.id,
-                    sourceName = src.name,
-                    options = remember(src) {
-                        PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), src.supportsLatest, PopularSort.mangaSortValues(src))
-                    },
-                    load = { PopularSort.loadManga(src, it) },
-                    key = { it.url },
-                    onSeeAll = { onBrowseSource(src.id) },
-                ) { m -> CoverCard(title = m.title, cover = coverRequest(context, src, resolveEffectiveCover(customCovers[src.id to m.url], m.thumbnail_url))) { onOpenCatalogManga(src, m) } }
-            }
-        }
-        if (becauseOf != null && because.isNotEmpty()) {
-            item(key = "because") { AniListRow(stringResource(R.string.home_because_read, becauseOf), because) { onSearch(it.title) } }
-        }
-        if (recs.isNotEmpty()) {
-            item(key = "recs") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_recommended))
-                    CoverRow(recs, key = { it.anilistId }) { r ->
-                        CoverCard(title = r.title, cover = r.cover) { onSearch(r.title) }
+            HomeRow.UPDATES -> {
+                val newChapters = visibleUpdates.orEmpty()
+                if (newChapters.isNotEmpty()) {
+                    item(key = "updates") {
+                        Column {
+                            SectionHeader(stringResource(R.string.home_new_chapters), stringResource(R.string.home_see_all), onSeeUpdates)
+                            CoverRow(newChapters, key = { it.chapter.id }) { u ->
+                                CoverCard(
+                                    title = u.mangaTitle,
+                                    cover = coverRequest(context, library.source(u.mangaSource), effectiveCover(u)),
+                                    subtitle = u.chapter.name,
+                                    badge = if (u.chapter.dateUpload > 0) TimeFormat.ago(res, u.chapter.dateUpload) else null,
+                                    badgeAccent = true,
+                                ) { onRead(u.chapter.id) }
+                            }
+                        }
                     }
                 }
             }
-        }
-        val trendingNew = discovery.trending
-        if (trendingNew.isNotEmpty()) {
-            item(key = "trending") { AniListRow(stringResource(R.string.home_trending_manga), trendingNew) { onSearch(it.title) } }
-        }
-        if (left.isNotEmpty()) {
-            item(key = "unfinished") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_unfinished))
-                    CoverRow(left, key = { it.manga.id }) { r ->
-                        CoverCard(
-                            title = r.manga.title,
-                            cover = coverRequest(context, library.source(r.manga.source), effectiveCover(r.manga)),
-                            subtitle = res.getString(R.string.home_unfinished_sub, r.unread, TimeFormat.ago(res, r.manga.lastReadAt)),
-                        ) { onOpenManga(r.manga.id) }
+            HomeRow.POPULAR -> {
+                favorites.forEach { src ->
+                    item(key = "popular-${src.id}") {
+                        PopularSection(
+                            sourceId = src.id,
+                            sourceName = src.name,
+                            options = remember(src) {
+                                PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), src.supportsLatest, PopularSort.mangaSortValues(src))
+                            },
+                            load = { PopularSort.loadManga(src, it) },
+                            key = { it.url },
+                            onSeeAll = { onBrowseSource(src.id) },
+                        ) { m -> CoverCard(title = m.title, cover = coverRequest(context, src, resolveEffectiveCover(customCovers[src.id to m.url], m.thumbnail_url))) { onOpenCatalogManga(src, m) } }
                     }
                 }
             }
-        }
-        if (pick.isNotEmpty()) {
-            item(key = "pick") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_from_library))
-                    CoverRow(pick, key = { it.manga.id }) { r ->
-                        CoverCard(title = r.manga.title, cover = coverRequest(context, library.source(r.manga.source), effectiveCover(r.manga))) { onOpenManga(r.manga.id) }
+            HomeRow.BECAUSE -> {
+                if (becauseOf != null && because.isNotEmpty()) {
+                    item(key = "because") { AniListRow(stringResource(R.string.home_because_read, becauseOf), because) { onSearch(it.title) } }
+                }
+            }
+            HomeRow.RECOMMENDED -> {
+                if (recs.isNotEmpty()) {
+                    item(key = "recs") {
+                        Column {
+                            SectionHeader(stringResource(R.string.home_recommended))
+                            CoverRow(recs, key = { it.anilistId }) { r ->
+                                CoverCard(title = r.title, cover = r.cover) { onSearch(r.title) }
+                            }
+                        }
+                    }
+                }
+            }
+            HomeRow.TRENDING -> {
+                val trendingNew = discovery.trending
+                if (trendingNew.isNotEmpty()) {
+                    item(key = "trending") { AniListRow(stringResource(R.string.home_trending_manga), trendingNew) { onSearch(it.title) } }
+                }
+            }
+            HomeRow.UNFINISHED -> {
+                if (left.isNotEmpty()) {
+                    item(key = "unfinished") {
+                        Column {
+                            SectionHeader(stringResource(R.string.home_unfinished))
+                            CoverRow(left, key = { it.manga.id }) { r ->
+                                CoverCard(
+                                    title = r.manga.title,
+                                    cover = coverRequest(context, library.source(r.manga.source), effectiveCover(r.manga)),
+                                    subtitle = res.getString(R.string.home_unfinished_sub, r.unread, TimeFormat.ago(res, r.manga.lastReadAt)),
+                                ) { onOpenManga(r.manga.id) }
+                            }
+                        }
+                    }
+                }
+            }
+            HomeRow.LIBRARY -> {
+                if (pick.isNotEmpty()) {
+                    item(key = "pick") {
+                        Column {
+                            SectionHeader(stringResource(R.string.home_from_library))
+                            CoverRow(pick, key = { it.manga.id }) { r ->
+                                CoverCard(title = r.manga.title, cover = coverRequest(context, library.source(r.manga.source), effectiveCover(r.manga))) { onOpenManga(r.manga.id) }
+                            }
+                        }
                     }
                 }
             }
         }
         val nothingYet = visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true
-        if (nothingYet) {
+        if (shownRows.isEmpty()) {
+            item { EmptyState(stringResource(R.string.home_no_rows_title), stringResource(R.string.home_no_rows_body), icon = SumikaIcons.Home) }
+        } else if (nothingYet) {
             item {
                 EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = SumikaIcons.Book)
             }
         }
         // Only once the page has its content (alone it flashed as a different screen), and never under the empty-page message.
-        if (!nothingYet && favorites.isEmpty() && visibleHistory != null && visibleRows != null) {
+        if (!nothingYet && HomeRow.POPULAR in shownRows && favorites.isEmpty() && visibleHistory != null && visibleRows != null) {
             item(key = "popular-hint") {
                 HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
             }
@@ -281,15 +308,26 @@ fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
     }
 }
 
-/** Logo, the mode switch in the exact centre, and incognito: the two sides are equally wide. */
+/** The header with its margins. */
+internal val HomeHeaderHeight = 68.dp
+
+/** Logo, the mode switch (or a plain title when it is turned off) in the exact centre, and incognito: the two sides are equally wide. */
 @Composable
 fun HomeHeader(switch: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).height(56.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).height(HomeHeaderHeight - 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterStart) { SumikaLogo(34.dp) }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { switch() }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            when (val choice = HomePrefs.rememberSwitch()) {
+                HomeSwitch.BOTH -> switch()
+                else -> Text(
+                    stringResource(when (choice.only) { ContentMode.MANGA -> R.string.mode_manga; ContentMode.ANIME -> R.string.mode_anime; null -> R.string.tab_home }),
+                    color = SumikaColors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                )
+            }
+        }
         IncognitoToggle()
     }
 }
@@ -297,26 +335,23 @@ fun HomeHeader(switch: @Composable () -> Unit) {
 /** Quiet while off; filled with the accent while on, so it is noticed when it matters. */
 @Composable
 private fun IncognitoToggle() {
-    val context = LocalContext.current
-    var incognito by remember(context) { mutableStateOf(AppPrefs.incognito(context)) }
+    val session by Incognito.session.collectAsStateWithLifecycle()
+    val on = session != null
     val title = stringResource(R.string.settings_incognito)
     Box(
         modifier = Modifier.size(48.dp)
             .clip(CircleShape)
-            .toggleable(value = incognito, role = Role.Switch) {
-                AppPrefs.setIncognito(context, it)
-                incognito = it
-            }
+            .toggleable(value = on, role = Role.Switch) { Incognito.set(it) }
             .semantics { contentDescription = title },
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(42.dp).clip(CircleShape).background(if (incognito) SumikaColors.accent else SumikaColors.cardSurface),
+            Modifier.size(42.dp).clip(CircleShape).background(if (on) SumikaColors.accent else SumikaColors.cardSurface),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 SumikaIcons.Incognito, contentDescription = null,
-                tint = if (incognito) SumikaColors.onAccent else SumikaColors.textSecondary, modifier = Modifier.size(23.dp),
+                tint = if (on) SumikaColors.onAccent else SumikaColors.textSecondary, modifier = Modifier.size(23.dp),
             )
         }
     }

@@ -12,6 +12,8 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val SUGGESTED = setOf(HomeRow.BECAUSE, HomeRow.RECOMMENDED, HomeRow.TRENDING)
+
 private data class Snapshot<T>(val data: T, val at: Long = System.currentTimeMillis()) {
     fun fresh() = System.currentTimeMillis() - at in 0 until HomeRowCache.TTL
 }
@@ -30,11 +32,16 @@ private suspend fun <T> fetch(load: () -> T): T? = try {
     null
 }
 
+/** Rows from AniList. Nothing is asked when none of them is shown; in incognito only the ones that say nothing about the user stay. */
 @Composable
 internal fun rememberSuggestions(
     type: String,
     hiddenKeys: HiddenSeriesKeys? = HiddenSeriesKeys(),
+    rows: List<HomeRow> = HomeRow.entries,
 ): Suggestions {
+    val session by Incognito.session.collectAsStateWithLifecycle()
+    val private = session != null
+    if (rows.none { it in SUGGESTED }) return Suggestions()
     val app = LocalContext.current.applicationContext as SumikaApplication
     val db = app.library.db
     val local by rememberHomeFeed("interests.$type", db) {
@@ -44,7 +51,8 @@ internal fun rememberSuggestions(
     val localProfile = remember(local, keys) {
         local?.let { filterHiddenInterests(it, keys) }
     } ?: return Suggestions()
-    val connected by app.tracking.connected.collectAsStateWithLifecycle()
+    val accounts by app.tracking.connected.collectAsStateWithLifecycle()
+    val connected = if (private) emptySet() else accounts
     val remote by key(type, connected) {
         produceState(remoteInterests[type]?.takeIf { it.first == connected }?.second?.data.orEmpty(), type, connected) {
             val cached = remoteInterests[type]?.takeIf { it.first == connected }?.second
@@ -81,6 +89,7 @@ internal fun rememberSuggestions(
             }
         }
     }
+    if (private) return Suggestions(emptyList(), emptyList(), catalogue?.trending.orEmpty().take(20), null)
     val seeds = remember(profile) { seedsFor(profile) }
     val ids = seeds.map { it.anilistId to it.malId }
     val related by key(type, ids) {

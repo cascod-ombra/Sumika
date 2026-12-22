@@ -174,6 +174,24 @@ interface AnimeDao {
     )
     fun library(): Flow<List<AnimeLibraryRow>>
 
+    /** The same rows as if nothing had ever been watched, for an incognito session. */
+    @Query(
+        """SELECT anime.*,
+            (SELECT COUNT(*) FROM episode e WHERE e.anime_id = anime.id) AS total,
+            (SELECT COUNT(*) FROM episode e WHERE e.anime_id = anime.id) AS unseen,
+            (SELECT COUNT(*) FROM episode e WHERE e.anime_id = anime.id AND e.date_fetch > anime.date_added) AS fresh,
+            (SELECT MAX(e.date_upload) FROM episode e WHERE e.anime_id = anime.id) AS latest_upload
+        FROM anime WHERE favorite = 1""",
+    )
+    fun libraryUnseen(): Flow<List<AnimeLibraryRow>>
+
+    @Query("SELECT * FROM anime WHERE id IN (:ids)")
+    fun byIds(ids: List<Long>): Flow<List<AnimeEntity>>
+
+    /** Colours chosen by an older version are worked out again when the series is next shown. */
+    @Query("UPDATE anime SET cover_color = NULL, cover_color_done = 0")
+    suspend fun forgetCoverColors()
+
     @Query(
         """SELECT anime.*, e.id AS episode_id, e.name AS episode_name, e.position_ms AS episode_position,
             e.duration_ms AS episode_duration, e.seen AS episode_seen
@@ -197,6 +215,9 @@ interface EpisodeDao {
 
     @Query("SELECT * FROM episode WHERE id = :id")
     suspend fun get(id: Long): EpisodeEntity?
+
+    @Query("SELECT * FROM episode WHERE id IN (:ids)")
+    suspend fun byIds(ids: List<Long>): List<EpisodeEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(episodes: List<EpisodeEntity>)

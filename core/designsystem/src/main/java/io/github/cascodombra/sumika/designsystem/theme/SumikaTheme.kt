@@ -166,7 +166,10 @@ fun tuneCoverColor(rgb: Int): Color? {
         else -> 60f * ((r - g) / d + 4f)
     }.let { if (it < 0f) it + 360f else it }
     // Abbastanza saturo da sembrare voluto, abbastanza chiaro da leggersi sul nero.
-    return Color.hsl(h, s.coerceIn(0.45f, 0.85f), l.coerceIn(0.5f, 0.66f))
+    // Un colore scuro schiarito tanto diventerebbe fluorescente: più sale, meno resta saturo.
+    val light = l.coerceIn(0.5f, 0.66f)
+    val calm = 1f - (light - l).coerceAtLeast(0f) * 1.1f
+    return Color.hsl(h, (s * calm).coerceIn(0.38f, 0.85f), light)
 }
 
 /**

@@ -18,6 +18,8 @@ import io.github.cascodombra.sumika.image.saveCustomCover
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -25,6 +27,7 @@ import kotlinx.coroutines.withContext
 enum class ReaderMode { RIGHT_TO_LEFT, LEFT_TO_RIGHT, VERTICAL, LONG_STRIP }
 
 /** Serie, capitoli e avanzamento: il ponte tra il database e le sorgenti delle estensioni. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class Library(private val context: Context, private val extensions: ExtensionManager) {
 
     /** Built-in source for files on the device. */
@@ -41,12 +44,30 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     fun source(id: Long): Source? =
         if (id == io.github.cascodombra.sumika.local.LocalSource.ID) local else extensions.source(id)
 
-    fun manga(id: Long): Flow<MangaEntity?> = mangaDao.observe(id)
-    fun chapters(mangaId: Long): Flow<List<ChapterEntity>> = chapterDao.observe(mangaId)
+    // During an incognito session everything the pages read shows the session's progress instead of the real one (see Incognito).
+    private val shelf get() = Incognito.session.value?.manga
+
+    fun manga(id: Long): Flow<MangaEntity?> = combine(mangaDao.observe(id), Incognito.manga) { m, s -> m?.seenIn(s) }
+    fun chapters(mangaId: Long): Flow<List<ChapterEntity>> =
+        combine(chapterDao.observe(mangaId), Incognito.manga) { list, s -> if (s == null) list else list.map { it.seenIn(s) } }
     fun favorites(): Flow<List<MangaEntity>> = mangaDao.favorites()
-    fun library(): Flow<List<LibraryRow>> = mangaDao.library()
-    fun history(limit: Int = 200): Flow<List<HistoryRow>> = mangaDao.history(limit)
-    fun updates(limit: Int = 300): Flow<List<UpdateRow>> = chapterDao.updates(limit)
+    fun library(): Flow<List<LibraryRow>> = Incognito.manga.map { it != null }.distinctUntilChanged().flatMapLatest { private ->
+        if (!private) mangaDao.library()
+        else combine(mangaDao.libraryUnread(), Incognito.manga) { rows, s -> rows.map { it.seenIn(s ?: Shelf()) } }
+    }
+    fun history(limit: Int = 200): Flow<List<HistoryRow>> = Incognito.manga.flatMapLatest { s ->
+        if (s == null) return@flatMapLatest mangaDao.history(limit)
+        val order = s.recent(limit)
+        mangaDao.byIds(order).map { found ->
+            val byId = found.associateBy { it.id }
+            order.mapNotNull { id ->
+                val last = s.lastItem(id)?.let { chapterDao.get(it.key) }?.seenIn(s)
+                byId[id]?.let { HistoryRow(it.seenIn(s), last?.id, last?.name, last?.lastPage, last?.pageCount, last?.read) }
+            }
+        }
+    }
+    fun updates(limit: Int = 300): Flow<List<UpdateRow>> =
+        combine(chapterDao.updates(limit), Incognito.manga) { rows, s -> if (s == null) rows else rows.map { it.copy(chapter = it.chapter.seenIn(s)) } }
     fun customCovers(): Flow<Map<Pair<Long, String>, String>> =
         mangaDao.customCovers().map { list -> list.associate { (it.source to it.url) to it.customCover } }
     fun categories(): Flow<List<CategoryEntity>> = categoryDao.all()
@@ -69,7 +90,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
 
     /** Chapters of a series with duplicate chapter numbers filtered out when "Skip duplicates" is enabled. */
     fun visibleChapters(mangaId: Long): Flow<List<ChapterEntity>> = combine(
-        chapterDao.observe(mangaId),
+        chapters(mangaId),
         scanlatorDao.observe(mangaId),
         AppPrefs.skipDuplicatesFlow(context, mangaId),
     ) { chapters, priorities, skip ->
@@ -77,14 +98,18 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     }
 
     /** Removes a series from the history: its read time and last-read dates go back to zero. */
-    suspend fun clearHistory(mangaId: Long, markUnread: Boolean = false) = db.withTransaction {
+    suspend fun clearHistory(mangaId: Long, markUnread: Boolean = false) {
+        if (Incognito.on) Incognito.updateManga { it.clear(mangaId, markUnread) } else clearRealHistory(mangaId, markUnread)
+    }
+
+    private suspend fun clearRealHistory(mangaId: Long, markUnread: Boolean = false) = db.withTransaction {
         mangaDao.clearHistory(mangaId)
         if (markUnread) chapterDao.clearHistoryAndUnread(mangaId) else chapterDao.clearHistory(mangaId)
     }
 
-    suspend fun mangaOnce(id: Long): MangaEntity? = mangaDao.get(id)
-    suspend fun chapter(id: Long): ChapterEntity? = chapterDao.get(id)
-    suspend fun chaptersOnce(mangaId: Long): List<ChapterEntity> = chapterDao.list(mangaId)
+    suspend fun mangaOnce(id: Long): MangaEntity? = mangaDao.get(id)?.seenIn(shelf)
+    suspend fun chapter(id: Long): ChapterEntity? = chapterDao.get(id)?.seenIn(shelf)
+    suspend fun chaptersOnce(mangaId: Long): List<ChapterEntity> = chapterDao.list(mangaId).map { it.seenIn(shelf) }
 
     /** La serie toccata in un catalogo: la crea nel database se è nuova e ne restituisce l'id. */
     suspend fun open(source: Source, manga: SManga): Long = withContext(Dispatchers.IO) {
@@ -189,7 +214,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         )
         // Time is moved, not copied: counted once in stats even if the original stays or comes back later.
         if (options.chapters) {
-            clearHistory(fromId)
+            clearRealHistory(fromId)
             activityDao.moveSeries(ActivityEntity.KIND_MANGA, fromId, toId)
         }
         if (options.categories) categoryDao.setCategories(toId, categoryDao.categoriesOf(fromId))
@@ -232,7 +257,10 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     suspend fun setCoverColor(mangaId: Long, color: Int?) = mangaDao.setCoverColor(mangaId, color)
     // In chunks: Android 8-11 allow at most 999 values in one query, and long series have more chapters.
     suspend fun setRead(ids: List<Long>, read: Boolean) {
-        if (AppPrefs.incognito(context)) return
+        if (Incognito.on) {
+            val blanks = ids.chunked(500).flatMap { chapterDao.byIds(it) }.associate { it.id to it.blank() }
+            return Incognito.updateManga { it.setDone(blanks, read) }
+        }
         ids.chunked(500).forEach { batch ->
             recordCompletion(context, db, "manga", batch, read) {
                 chapterDao.setRead(batch, read)
@@ -240,22 +268,32 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         }
     }
 
-    suspend fun saveProgress(chapterId: Long, page: Int, count: Int) {
-        if (AppPrefs.incognito(context)) return
+    /** [private]: the page was opened in incognito. Then it never reaches the database, even if the session has just ended. */
+    suspend fun saveProgress(chapterId: Long, page: Int, count: Int, private: Boolean) {
         // Ultima pagina vista = capitolo letto.
-        recordCompletion(context, db, "manga", listOf(chapterId), count > 0 && page >= count - 1) {
-            chapterDao.saveProgress(chapterId, page, count, read = count > 0 && page >= count - 1, now = System.currentTimeMillis())
+        val read = count > 0 && page >= count - 1
+        val now = System.currentTimeMillis()
+        if (private) {
+            val blank = chapterDao.get(chapterId)?.blank() ?: return
+            return Incognito.updateManga { it.progress(chapterId, blank, page.toLong(), count.toLong(), read, now) }
+        }
+        recordCompletion(context, db, "manga", listOf(chapterId), read) {
+            chapterDao.saveProgress(chapterId, page, count, read = read, now = now)
         }
     }
 
     /** All-time statistics; null when nothing was read yet. */
-    suspend fun stats(): io.github.cascodombra.sumika.data.Stats? = withContext(Dispatchers.IO) {
+    suspend fun stats(): io.github.cascodombra.sumika.data.Stats? = if (Incognito.on) null else withContext(Dispatchers.IO) {
         io.github.cascodombra.sumika.data.computeStats(activityDao.manga(Int.MIN_VALUE, Int.MAX_VALUE), ActivityEntity.KIND_MANGA)
     }
 
-    suspend fun addReadTime(chapterId: Long, mangaId: Long, ms: Long) {
-        if (ms <= 0 || AppPrefs.incognito(context)) return
+    suspend fun addReadTime(chapterId: Long, mangaId: Long, ms: Long, private: Boolean) {
+        if (ms <= 0) return
         val now = System.currentTimeMillis()
+        if (private) {
+            val blank = chapterDao.get(chapterId)?.blank() ?: return
+            return Incognito.updateManga { it.addTime(chapterId, blank, ms, now) }
+        }
         chapterDao.addReadTime(chapterId, ms, now)
         mangaDao.addReadTime(mangaId, ms, now)
         val local = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
@@ -281,7 +319,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
 
     /** Capitolo seguente e precedente nell'ordine di lettura (il contrario dell'elenco della sorgente). */
     suspend fun neighbours(chapter: ChapterEntity): Pair<ChapterEntity?, ChapterEntity?> {
-        val list = chapterDao.list(chapter.mangaId)
+        val list = chaptersOnce(chapter.mangaId)
         val skip = AppPrefs.skipDuplicates(context, chapter.mangaId)
         if (!skip) return chapterNeighbours(list, chapter.id, emptyMap(), false)
         val ranks = priorityRankMap(scanlatorDao.list(chapter.mangaId))

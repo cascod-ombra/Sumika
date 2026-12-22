@@ -174,6 +174,24 @@ interface MangaDao {
     )
     fun library(): Flow<List<LibraryRow>>
 
+    /** The same rows as if nothing had ever been read, for an incognito session. */
+    @Query(
+        """SELECT manga.*,
+            (SELECT COUNT(*) FROM chapter c WHERE c.manga_id = manga.id) AS total,
+            (SELECT COUNT(*) FROM chapter c WHERE c.manga_id = manga.id) AS unread,
+            (SELECT COUNT(*) FROM chapter c WHERE c.manga_id = manga.id AND c.date_fetch > manga.date_added) AS fresh,
+            (SELECT MAX(c.date_upload) FROM chapter c WHERE c.manga_id = manga.id) AS latest_upload
+        FROM manga WHERE favorite = 1""",
+    )
+    fun libraryUnread(): Flow<List<LibraryRow>>
+
+    @Query("SELECT * FROM manga WHERE id IN (:ids)")
+    fun byIds(ids: List<Long>): Flow<List<MangaEntity>>
+
+    /** Colours chosen by an older version are worked out again when the series is next shown. */
+    @Query("UPDATE manga SET cover_color = NULL, cover_color_done = 0")
+    suspend fun forgetCoverColors()
+
     /** Series read at least once, newest first, with the chapter read last. */
     @Query(
         """SELECT manga.*, c.id AS chapter_id, c.name AS chapter_name, c.last_page AS chapter_page,
@@ -198,6 +216,9 @@ interface ChapterDao {
 
     @Query("SELECT * FROM chapter WHERE id = :id")
     suspend fun get(id: Long): ChapterEntity?
+
+    @Query("SELECT * FROM chapter WHERE id IN (:ids)")
+    suspend fun byIds(ids: List<Long>): List<ChapterEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(chapters: List<ChapterEntity>)

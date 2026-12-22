@@ -163,14 +163,21 @@ fun SwitchRow(title: String, hint: String? = null, checked: Boolean, enabled: Bo
         RowText(title, hint, p.textPrimary, Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
         // The whole row toggles: the switch itself only shows the state.
-        Switch(
-            checked = checked, onCheckedChange = null, enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = p.accent, checkedThumbColor = p.onAccent, checkedBorderColor = Color.Transparent,
-                uncheckedTrackColor = p.textPrimary.copy(alpha = 0.16f), uncheckedThumbColor = p.textSecondary, uncheckedBorderColor = Color.Transparent,
-            ),
-        )
+        SumikaSwitch(checked, onCheckedChange = null, enabled = enabled)
     }
+}
+
+/** The switch in the colours of the page. With no [onCheckedChange] it only shows the state and the row around it is what toggles. */
+@Composable
+fun SumikaSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val p = pagePalette
+    Switch(
+        checked = checked, onCheckedChange = onCheckedChange, enabled = enabled, modifier = modifier,
+        colors = SwitchDefaults.colors(
+            checkedTrackColor = p.accent, checkedThumbColor = p.onAccent, checkedBorderColor = Color.Transparent,
+            uncheckedTrackColor = p.textPrimary.copy(alpha = 0.16f), uncheckedThumbColor = p.textSecondary, uncheckedBorderColor = Color.Transparent,
+        ),
+    )
 }
 
 /** A row with an action on the right. [danger] marks what cannot be undone. */

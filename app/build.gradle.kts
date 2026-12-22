@@ -107,7 +107,6 @@ dependencies {
     implementation(libs.media3.dash)
     implementation(libs.media3.okhttp)
     implementation(libs.media3.ui.compose)
-    implementation(libs.androidx.palette)
     implementation(libs.androidx.core)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.activity.compose)

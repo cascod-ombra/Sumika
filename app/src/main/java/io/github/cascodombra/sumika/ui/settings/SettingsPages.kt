@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.settings
 
+import io.github.cascodombra.sumika.data.Incognito
 import io.github.cascodombra.sumika.designsystem.components.SwitchRow
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import io.github.cascodombra.sumika.designsystem.components.ChoiceValueRow
@@ -213,7 +214,7 @@ fun StorageSettingsPage() {
 @Composable
 fun SecuritySettingsPage() {
     val context = LocalContext.current
-    var incognito by remember { mutableStateOf(AppPrefs.incognito(context)) }
+    val incognito by Incognito.session.collectAsStateWithLifecycle()
     var secure by remember { mutableStateOf(AppPrefs.secureScreen(context)) }
     val lockEnabled by AppLock.enabled.collectAsStateWithLifecycle()
     val lockTimeout by AppLock.timeout.collectAsStateWithLifecycle()
@@ -221,9 +222,7 @@ fun SecuritySettingsPage() {
     val authTitle = stringResource(R.string.app_lock_prompt_settings_title)
 
     CardGroup {
-        SwitchRow(stringResource(R.string.settings_incognito), stringResource(R.string.settings_incognito_hint), incognito) {
-            incognito = it; AppPrefs.setIncognito(context, it)
-        }
+        SwitchRow(stringResource(R.string.settings_incognito), stringResource(R.string.settings_incognito_hint), incognito != null) { Incognito.set(it) }
         SwitchRow(stringResource(R.string.settings_secure_screen), stringResource(R.string.settings_secure_screen_hint), secure) {
             secure = it
             AppPrefs.setSecureScreen(context, it)

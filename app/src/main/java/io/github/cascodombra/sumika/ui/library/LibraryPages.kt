@@ -226,7 +226,7 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
     var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val res = context.resources
     SubPage(stringResource(R.string.library_history), onBack) {
-        if (AppPrefs.incognito(context)) {
+        if (io.github.cascodombra.sumika.data.Incognito.on) {
             item { Text(stringResource(R.string.history_incognito), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
         }
         if (visibleHistory?.isEmpty() == true) {

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Sumika mark beating like at launch. An animated vector and not a Compose animation: Android runs it on
+  the render thread, so it keeps moving while the main thread is busy building the screen behind it.
+-->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="96dp" android:height="96dp" android:viewportWidth="93.6" android:viewportHeight="93.6">
+            <group android:name="beat" android:pivotX="46.8" android:pivotY="46.8">
+                <group android:translateX="-3.2" android:translateY="-3.2">
+                    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M26 11H89V28L38 40V49L89 37V74A15 15 0 0 1 74 89H11V72L62 60V51L11 63V26A15 15 0 0 1 26 11Z" />
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="beat">
+        <aapt:attr name="android:animation">
+          <set>
+            <objectAnimator android:duration="760" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                        <keyframe android:fraction="0.0000" android:value="1.0" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="0.1447" android:value="1.085" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="0.3553" android:value="0.985" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="0.4934" android:value="1.05" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="0.8158" android:value="1.0" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="1.0000" android:value="1.0" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                </propertyValuesHolder>
+            </objectAnimator>
+            <objectAnimator android:duration="760" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                        <keyframe android:fraction="0.0000" android:value="1.0" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="0.1447" android:value="1.085" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="0.3553" android:value="0.985" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="0.4934" android:value="1.05" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="0.8158" android:value="1.0" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                        <keyframe android:fraction="1.0000" android:value="1.0" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                </propertyValuesHolder>
+            </objectAnimator>
+          </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

@@ -184,6 +184,18 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         UpdateScheduler.apply(this)
         io.github.cascodombra.sumika.backup.AutoBackup.schedule(this, replace = false)
         if (!stoppedByUser()) resumeDownloads()
+        forgetOldCoverColors()
+    }
+
+    /** Once after an update that changed how the colour of a cover is chosen. */
+    private fun forgetOldCoverColors() {
+        val version = io.github.cascodombra.sumika.image.COVER_COLOR_VERSION
+        if (AppPrefs.coverColorVersion(this) >= version) return
+        appScope.launch(Dispatchers.IO) {
+            library.db.manga().forgetCoverColors()
+            library.db.anime().forgetCoverColors()
+            AppPrefs.setCoverColorVersion(this@SumikaApplication, version)
+        }
     }
 
     /**

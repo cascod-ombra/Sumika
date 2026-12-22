@@ -2,10 +2,13 @@ package io.github.cascodombra.sumika.ui.home
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.data.Incognito
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -24,16 +27,18 @@ import kotlinx.coroutines.flow.stateIn
 internal object HomeFeeds {
     const val KEEP_MS = 60_000L
 
-    private class Feed(val owner: Any, val flow: StateFlow<Any?>)
+    private class Feed(val owner: Any, val session: Int?, val flow: StateFlow<Any?>)
 
     private val feeds = HashMap<String, Feed>()
 
-    /** The shared flow for [key]; made again when [owner] (the library behind it) changed. */
+    /**
+     * The shared flow for [key]; made again when [owner] (the library behind it) or the
+     * incognito [session] changed, so the history of one is never shown, not even for a moment, in the other. */
     @Suppress("UNCHECKED_CAST")
-    fun <T> get(scope: CoroutineScope, key: String, owner: Any, keepMs: Long = KEEP_MS, create: () -> Flow<T>): StateFlow<T?> = synchronized(feeds) {
+    fun <T> get(scope: CoroutineScope, key: String, owner: Any, session: Int? = null, keepMs: Long = KEEP_MS, create: () -> Flow<T>): StateFlow<T?> = synchronized(feeds) {
         val current = feeds[key]
-        val flow = if (current != null && current.owner === owner) current.flow else {
-            (create() as Flow<Any?>).stateIn(scope, SharingStarted.WhileSubscribed(keepMs, 0), null).also { feeds[key] = Feed(owner, it) }
+        val flow = if (current != null && current.owner === owner && current.session == session) current.flow else {
+            (create() as Flow<Any?>).stateIn(scope, SharingStarted.WhileSubscribed(keepMs, 0), null).also { feeds[key] = Feed(owner, session, it) }
         }
         flow as StateFlow<T?>
     }
@@ -43,6 +48,10 @@ internal object HomeFeeds {
 @Composable
 internal fun <T> rememberHomeFeed(key: String, owner: Any, create: () -> Flow<T>): State<T?> {
     val app = LocalContext.current.applicationContext as SumikaApplication
-    val flow = remember(key, owner) { HomeFeeds.get(app.appScope, key, owner, create = create) }
-    return flow.collectAsStateWithLifecycle()
+    val session by Incognito.session.collectAsStateWithLifecycle()
+    val id = session?.id
+    return key(key, owner, id) {
+        val flow = remember { HomeFeeds.get(app.appScope, key, owner, id, create = create) }
+        flow.collectAsStateWithLifecycle()
+    }
 }

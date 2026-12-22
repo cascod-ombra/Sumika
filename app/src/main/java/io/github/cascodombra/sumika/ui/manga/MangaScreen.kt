@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import io.github.cascodombra.sumika.image.CoverColorEffect
+import io.github.cascodombra.sumika.ui.common.TagChips
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import dev.chrisbanes.haze.rememberHazeState
 import dev.chrisbanes.haze.hazeSource
@@ -19,8 +21,6 @@ import io.github.cascodombra.sumika.download.DownloadItem
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -70,15 +69,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.palette.graphics.Palette
-import coil3.SingletonImageLoader
 import io.github.cascodombra.sumika.ui.common.ListAction
 import io.github.cascodombra.sumika.ui.common.DetailHeader
 import io.github.cascodombra.sumika.ui.common.HeaderLine
 import androidx.compose.ui.draw.alpha
-import coil3.request.SuccessResult
-import coil3.request.allowHardware
-import coil3.toBitmap
 import eu.kanade.tachiyomi.source.model.SManga
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.ui.explore.safeFilters
@@ -96,7 +90,6 @@ import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.designsystem.theme.onColorFor
-import io.github.cascodombra.sumika.designsystem.theme.tuneCoverColor
 import io.github.cascodombra.sumika.image.coverRequest
 import io.github.cascodombra.sumika.image.coverRequestBuilder
 import io.github.cascodombra.sumika.image.effectiveCover
@@ -172,21 +165,7 @@ fun MangaScreen(
     var coverVersion by remember(mangaId) { mutableIntStateOf(0) }
     val effective = remember(m.customCover, m.thumbnailUrl, coverVersion) { effectiveCover(m) }
     val coverStamp = remember(effective, coverVersion) { localCoverStamp(effective) }
-    LaunchedEffect(effective, coverStamp, m.coverColorDone) {
-        if (m.coverColorDone || effective.isNullOrBlank()) return@LaunchedEffect
-        val color = runCatching {
-            val request = coverRequestBuilder(context, source, effective)
-                .size(160).allowHardware(false).build()
-            val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return@runCatching null
-            withContext(Dispatchers.Default) {
-                val palette = Palette.from(result.image.toBitmap()).generate()
-                val swatch = palette.vibrantSwatch ?: palette.lightVibrantSwatch ?: palette.darkVibrantSwatch
-                    ?: palette.mutedSwatch ?: palette.dominantSwatch
-                swatch?.rgb?.let { tuneCoverColor(it) }
-            }
-        }.getOrNull()
-        library.setCoverColor(mangaId, color?.toArgb())
-    }
+    CoverColorEffect(effective, coverStamp, m.coverColorDone, { coverRequestBuilder(it, source, effective) }) { library.setCoverColor(mangaId, it) }
 
     // Voti AniList e MyAnimeList, al massimo una volta alla settimana.
     LaunchedEffect(m.id, m.initialized) {
@@ -312,7 +291,7 @@ fun MangaScreen(
         }
         if (!m.description.isNullOrBlank()) item { Description(m.description) }
         if (!m.note.isNullOrBlank()) item { SeriesNoteCard(m.note, accent, onClick = { editNote = true }) }
-        if (m.genreList.isNotEmpty()) item { Genres(m.genreList) { onTag(m.source, it) } }
+        if (m.genreList.isNotEmpty()) item { TagChips(m.genreList) { onTag(m.source, it) } }
         item {
             ChaptersHeader(
                 count = visibleChapters.size,
@@ -818,29 +797,6 @@ private fun Description(text: String) {
             .clickable { expanded = !expanded }
             .padding(horizontal = 16.dp, vertical = 8.dp),
     )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Genres(genres: List<String>, onClick: (String) -> Unit) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
-        genres.forEach { g ->
-            Text(
-                g,
-                color = SumikaColors.textPrimary,
-                fontSize = 12.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(SumikaColors.cardSurface)
-                    .clickable { onClick(g) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            )
-        }
-    }
 }
 
 @Composable

@@ -13,6 +13,14 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.data.AnimeEntity
+import io.github.cascodombra.sumika.data.Incognito
+import io.github.cascodombra.sumika.data.Shelf
+import io.github.cascodombra.sumika.data.blank
+import io.github.cascodombra.sumika.data.seenIn
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import io.github.cascodombra.sumika.data.AnimeHistoryRow
 import io.github.cascodombra.sumika.data.AnimeLibraryRow
 import io.github.cascodombra.sumika.data.EpisodeEntity
@@ -29,7 +37,6 @@ import io.github.cascodombra.sumika.image.normalizeNote
 import io.github.cascodombra.sumika.image.saveCustomCover
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /** One playable stream: the video and the hoster (server) it came from. */
@@ -38,6 +45,7 @@ data class VideoOption(val hoster: String, val video: Video) {
 }
 
 /** Anime, episodes and watch progress: the bridge between the database and anime extensions. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AnimeLibrary(
     private val context: Context,
     private val db: SumikaDatabase,
@@ -50,9 +58,16 @@ class AnimeLibrary(
 
     fun source(id: Long): AnimeSource? = extensions.animeSource(id)
 
-    fun anime(id: Long): Flow<AnimeEntity?> = animeDao.observe(id)
-    fun episodes(animeId: Long): Flow<List<EpisodeEntity>> = episodeDao.observe(animeId)
-    fun library(): Flow<List<AnimeLibraryRow>> = animeDao.library()
+    // During an incognito session everything the pages read shows the session's progress instead of the real one (see Incognito).
+    private val shelf get() = Incognito.session.value?.anime
+
+    fun anime(id: Long): Flow<AnimeEntity?> = combine(animeDao.observe(id), Incognito.anime) { a, s -> a?.seenIn(s) }
+    fun episodes(animeId: Long): Flow<List<EpisodeEntity>> =
+        combine(episodeDao.observe(animeId), Incognito.anime) { list, s -> if (s == null) list else list.map { it.seenIn(s) } }
+    fun library(): Flow<List<AnimeLibraryRow>> = Incognito.anime.map { it != null }.distinctUntilChanged().flatMapLatest { private ->
+        if (!private) animeDao.library()
+        else combine(animeDao.libraryUnseen(), Incognito.anime) { rows, s -> rows.map { it.seenIn(s ?: Shelf()) } }
+    }
     private val categoryDao = db.animeCategories()
     fun categories() = categoryDao.all()
     fun categoryLinks() = categoryDao.links()
@@ -62,18 +77,33 @@ class AnimeLibrary(
     suspend fun deleteCategory(id: Long) = categoryDao.delete(id)
     suspend fun categoriesOf(animeId: Long): List<Long> = categoryDao.categoriesOf(animeId)
     suspend fun setCategories(animeId: Long, ids: List<Long>) = categoryDao.setCategories(animeId, ids)
-    fun history(limit: Int = 200): Flow<List<AnimeHistoryRow>> = animeDao.history(limit)
-    fun updates(limit: Int = 300): Flow<List<EpisodeUpdateRow>> = episodeDao.updates(limit)
+    fun history(limit: Int = 200): Flow<List<AnimeHistoryRow>> = Incognito.anime.flatMapLatest { s ->
+        if (s == null) return@flatMapLatest animeDao.history(limit)
+        val order = s.recent(limit)
+        animeDao.byIds(order).map { found ->
+            val byId = found.associateBy { it.id }
+            order.mapNotNull { id ->
+                val last = s.lastItem(id)?.let { episodeDao.get(it.key) }?.seenIn(s)
+                byId[id]?.let { AnimeHistoryRow(it.seenIn(s), last?.id, last?.name, last?.positionMs, last?.durationMs, last?.seen) }
+            }
+        }
+    }
+    fun updates(limit: Int = 300): Flow<List<EpisodeUpdateRow>> =
+        combine(episodeDao.updates(limit), Incognito.anime) { rows, s -> if (s == null) rows else rows.map { it.copy(episode = it.episode.seenIn(s)) } }
     fun customCovers(): Flow<Map<Pair<Long, String>, String>> =
         animeDao.customCovers().map { list -> list.associate { (it.source to it.url) to it.customCover } }
     suspend fun favoritesOnce(): List<AnimeEntity> = animeDao.favoritesOnce()
     suspend fun foundSince(since: Long): List<EpisodeUpdateRow> = episodeDao.foundSince(since)
     suspend fun newestReleases(now: Long): Map<Long, io.github.cascodombra.sumika.data.NewestRelease> = episodeDao.newestReleases(now).associateBy { it.id }
-    suspend fun animeOnce(id: Long): AnimeEntity? = animeDao.get(id)
-    suspend fun episode(id: Long): EpisodeEntity? = episodeDao.get(id)
-    suspend fun episodesOnce(animeId: Long): List<EpisodeEntity> = episodeDao.list(animeId)
+    suspend fun animeOnce(id: Long): AnimeEntity? = animeDao.get(id)?.seenIn(shelf)
+    suspend fun episode(id: Long): EpisodeEntity? = episodeDao.get(id)?.seenIn(shelf)
+    suspend fun episodesOnce(animeId: Long): List<EpisodeEntity> = episodeDao.list(animeId).map { it.seenIn(shelf) }
 
-    suspend fun clearHistory(animeId: Long, markUnwatched: Boolean = false) = db.withTransaction {
+    suspend fun clearHistory(animeId: Long, markUnwatched: Boolean = false) {
+        if (Incognito.on) Incognito.updateAnime { it.clear(animeId, markUnwatched) } else clearRealHistory(animeId, markUnwatched)
+    }
+
+    private suspend fun clearRealHistory(animeId: Long, markUnwatched: Boolean = false) = db.withTransaction {
         animeDao.clearHistory(animeId)
         if (markUnwatched) episodeDao.clearHistoryAndUnseen(animeId) else episodeDao.clearHistory(animeId)
     }
@@ -175,7 +205,7 @@ class AnimeLibrary(
             ),
         )
         if (options.chapters) {
-            clearHistory(fromId)
+            clearRealHistory(fromId)
             activityDao.moveSeries(io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME, fromId, toId)
         }
         if (!options.keepOriginal) animeDao.setFavorite(fromId, false, old.dateAdded)
@@ -212,7 +242,10 @@ class AnimeLibrary(
     }
     // In chunks: Android 8-11 allow at most 999 values in one query.
     suspend fun setSeen(ids: List<Long>, seen: Boolean) {
-        if (AppPrefs.incognito(context)) return
+        if (Incognito.on) {
+            val blanks = ids.chunked(500).flatMap { episodeDao.byIds(it) }.associate { it.id to it.blank() }
+            return Incognito.updateAnime { it.setDone(blanks, seen) }
+        }
         ids.chunked(500).forEach { batch ->
             recordCompletion(context, db, "anime", batch, seen) {
                 episodeDao.setSeen(batch, seen)
@@ -224,9 +257,14 @@ class AnimeLibrary(
     }
 
     /** Saves where playback is. Past the "watched" share of the length (85% by default) it counts as watched. */
-    suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long, allowAutoDelete: Boolean = true) {
-        if (AppPrefs.incognito(context) || durationMs <= 0) return
+    suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long, private: Boolean, allowAutoDelete: Boolean = true) {
+        if (durationMs <= 0) return
         val seen = positionMs >= durationMs * (PlayerSettings.seenPercent(context) / 100.0)
+        // Played in incognito: it never reaches the database, even if the session has just ended.
+        if (private) {
+            val blank = episodeDao.get(episodeId)?.blank() ?: return
+            return Incognito.updateAnime { it.progress(episodeId, blank, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis()) }
+        }
         recordCompletion(context, db, "anime", listOf(episodeId), seen) {
             episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
         }
@@ -236,13 +274,17 @@ class AnimeLibrary(
     }
 
     /** All-time statistics; null when nothing was watched yet. */
-    suspend fun stats(): io.github.cascodombra.sumika.data.Stats? = withContext(Dispatchers.IO) {
+    suspend fun stats(): io.github.cascodombra.sumika.data.Stats? = if (Incognito.on) null else withContext(Dispatchers.IO) {
         io.github.cascodombra.sumika.data.computeStats(activityDao.anime(Int.MIN_VALUE, Int.MAX_VALUE), io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME)
     }
 
-    suspend fun addWatchTime(episodeId: Long, animeId: Long, ms: Long) {
-        if (ms <= 0 || AppPrefs.incognito(context)) return
+    suspend fun addWatchTime(episodeId: Long, animeId: Long, ms: Long, private: Boolean) {
+        if (ms <= 0) return
         val now = System.currentTimeMillis()
+        if (private) {
+            val blank = episodeDao.get(episodeId)?.blank() ?: return
+            return Incognito.updateAnime { it.addTime(episodeId, blank, ms, now) }
+        }
         episodeDao.addWatchTime(episodeId, ms, now)
         animeDao.addWatchTime(animeId, ms, now)
         val local = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
@@ -257,7 +299,7 @@ class AnimeLibrary(
 
     /** Next and previous episode in watching order (the reverse of the source's list). */
     suspend fun neighbours(episode: EpisodeEntity): Pair<EpisodeEntity?, EpisodeEntity?> {
-        val list = episodeDao.list(episode.animeId)
+        val list = episodesOnce(episode.animeId)
         val i = list.indexOfFirst { it.id == episode.id }
         if (i < 0) return null to null
         return list.getOrNull(i - 1) to list.getOrNull(i + 1)

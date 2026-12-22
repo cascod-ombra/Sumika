@@ -1,5 +1,13 @@
 package io.github.cascodombra.sumika.designsystem.components
 
+import android.graphics.drawable.AnimatedVectorDrawable
+import android.view.View
+import android.widget.ImageView
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.viewinterop.AndroidView
+import io.github.cascodombra.sumika.designsystem.R
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import androidx.compose.runtime.withFrameNanos
@@ -106,3 +114,31 @@ fun LaunchSplash(onDone: () -> Unit) {
 
 private const val BEAT_MS = 1040
 private const val BEAT_START = 0.86f
+
+/** One beat of [BeatVeil], the time it stays on screen at least. */
+const val VEIL_BEAT_MS = 620L
+
+/**
+ * The logo beating over a page that is being built. Unlike [LaunchSplash] it beats on the render thread, so
+ * it does not stop while the main thread is busy with that page, which is exactly when it is needed.
+ */
+@Composable
+fun BeatVeil(modifier: Modifier = Modifier) {
+    val tint = SumikaColors.accent.toArgb()
+    Box(modifier.background(SumikaColors.background).pointerInput(Unit) { detectTapGestures { } }, contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { context ->
+                ImageView(context).apply {
+                    setImageResource(R.drawable.sumika_beat)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    // Before start(): the first tint makes a private copy of the drawing, and an animation already started would stay on the old one.
+                    setColorFilter(tint)
+                    (drawable as? AnimatedVectorDrawable)?.start()
+                }
+            },
+            update = { it.setColorFilter(tint) },
+            onRelease = { (it.drawable as? AnimatedVectorDrawable)?.stop() },
+            modifier = Modifier.size(96.dp),
+        )
+    }
+}

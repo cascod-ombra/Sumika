@@ -1,5 +1,9 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.image.CoverColorEffect
+import io.github.cascodombra.sumika.ui.common.TagChips
+import io.github.cascodombra.sumika.ui.home.HomePrefs
+import io.github.cascodombra.sumika.ui.home.HomeRow
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import dev.chrisbanes.haze.rememberHazeState
 import dev.chrisbanes.haze.hazeSource
@@ -34,7 +38,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,7 +53,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,7 +72,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -79,11 +80,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.palette.graphics.Palette
-import coil3.SingletonImageLoader
-import coil3.request.SuccessResult
-import coil3.request.allowHardware
-import coil3.toBitmap
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import io.github.cascodombra.sumika.AppPrefs
@@ -100,7 +96,6 @@ import io.github.cascodombra.sumika.designsystem.components.SearchField
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.designsystem.theme.onColorFor
-import io.github.cascodombra.sumika.designsystem.theme.tuneCoverColor
 import io.github.cascodombra.sumika.image.animeCoverRequest
 import io.github.cascodombra.sumika.image.animeCoverRequestBuilder
 import io.github.cascodombra.sumika.image.effectiveCover
@@ -161,6 +156,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
     val engine = engine()
     val library = engine.library
     val res = context.resources
+    val shownRows = HomePrefs.rememberRows(anime = true).filter { it.on }.map { it.row }
     val history by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.history", library) { library.history() }
     val updatesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.updates", library) { library.updates() }
     val rowsState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.library", library) { library.library() }
@@ -205,7 +201,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
     val extensions by engine.extensions.extensions.collectAsStateWithLifecycle()
     val favorites = remember(extensions) { AppPrefs.favoriteSources(context, true).mapNotNull { library.source(it) as? AnimeCatalogueSource } }
     val scope = rememberCoroutineScope()
-    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("ANIME", hiddenKeys)
+    val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("ANIME", hiddenKeys, shownRows)
     val becauseOf = discovery.source
     val because = discovery.because
     val recs = discovery.recommended
@@ -218,121 +214,146 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
         item { header() }
         val list = visibleHistory.orEmpty()
         val cont = list.firstOrNull()
-        if (cont != null) {
-            item(key = "continue") {
-                val color = ThemeState.coverAccent(cont.anime.coverColor)
-                Column {
-                    SectionHeader(stringResource(R.string.anime_continue_watching))
-                    ContinueCard(
-                        cover = animeCoverRequest(context, library.source(cont.anime.source), effectiveCover(cont.anime)),
-                        color = color,
-                        title = cont.anime.title,
-                        line1 = continueLine(cont),
-                        line2 = res.getString(R.string.anime_watch_time, TimeFormat.duration(res, cont.anime.watchMillis), TimeFormat.ago(res, cont.anime.lastWatchedAt)),
-                    ) {
-                        val ep = cont.episodeId
-                        if (ep != null && cont.episodeSeen != true) AnimeNav.play(engine, ep) else AnimeNav.openAnime = cont.anime.id
+        for (row in shownRows) when (row) {
+            HomeRow.CONTINUE -> {
+                if (cont != null) {
+                    item(key = "continue") {
+                        val color = ThemeState.coverAccent(cont.anime.coverColor)
+                        val source = library.source(cont.anime.source)
+                        val cover = effectiveCover(cont.anime)
+                        CoverColorEffect(cover, cont.anime.id, cont.anime.coverColorDone, { animeCoverRequestBuilder(it, source, cover) }) { library.setCoverColor(cont.anime.id, it) }
+                        Column {
+                            SectionHeader(stringResource(R.string.anime_continue_watching))
+                            ContinueCard(
+                                cover = animeCoverRequest(context, source, cover),
+                                color = color,
+                                title = cont.anime.title,
+                                line1 = continueLine(cont),
+                                line2 = res.getString(R.string.anime_watch_time, TimeFormat.duration(res, cont.anime.watchMillis), TimeFormat.ago(res, cont.anime.lastWatchedAt)),
+                            ) {
+                                val ep = cont.episodeId
+                                if (ep != null && cont.episodeSeen != true) AnimeNav.play(engine, ep) else AnimeNav.openAnime = cont.anime.id
+                            }
+                        }
                     }
                 }
             }
-        }
-        if (list.isNotEmpty()) {
-            item(key = "history") {
-                Column {
-                    SectionHeader(stringResource(R.string.anime_recent), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY; onOpenLibrary() }
-                    CoverRow(list, key = { it.anime.id }) { h ->
-                        CoverCard(
-                            title = h.anime.title,
-                            cover = animeCoverRequest(context, library.source(h.anime.source), effectiveCover(h.anime)),
-                            subtitle = TimeFormat.duration(res, h.anime.watchMillis) + " · " + TimeFormat.ago(res, h.anime.lastWatchedAt),
-                        ) { AnimeNav.openAnime = h.anime.id }
+            HomeRow.HISTORY -> {
+                if (list.isNotEmpty()) {
+                    item(key = "history") {
+                        Column {
+                            SectionHeader(stringResource(R.string.anime_recent), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY; onOpenLibrary() }
+                            CoverRow(list, key = { it.anime.id }) { h ->
+                                CoverCard(
+                                    title = h.anime.title,
+                                    cover = animeCoverRequest(context, library.source(h.anime.source), effectiveCover(h.anime)),
+                                    subtitle = TimeFormat.duration(res, h.anime.watchMillis) + " · " + TimeFormat.ago(res, h.anime.lastWatchedAt),
+                                ) { AnimeNav.openAnime = h.anime.id }
+                            }
+                        }
                     }
                 }
             }
-        }
-        val newEpisodes = visibleUpdates.orEmpty()
-        if (newEpisodes.isNotEmpty()) {
-            item(key = "updates") {
-                Column {
-                    SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES; onOpenLibrary() }
-                    CoverRow(newEpisodes, key = { it.episode.id }) { u ->
-                        CoverCard(
-                            title = u.animeTitle,
-                            cover = animeCoverRequest(context, library.source(u.animeSource), effectiveCover(u)),
-                            subtitle = u.episode.name,
-                            badge = if (u.episode.dateUpload > 0) TimeFormat.ago(res, u.episode.dateUpload) else null,
-                            badgeAccent = true,
-                        ) { AnimeNav.play(engine, u.episode.id) }
+            HomeRow.UPDATES -> {
+                val newEpisodes = visibleUpdates.orEmpty()
+                if (newEpisodes.isNotEmpty()) {
+                    item(key = "updates") {
+                        Column {
+                            SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES; onOpenLibrary() }
+                            CoverRow(newEpisodes, key = { it.episode.id }) { u ->
+                                CoverCard(
+                                    title = u.animeTitle,
+                                    cover = animeCoverRequest(context, library.source(u.animeSource), effectiveCover(u)),
+                                    subtitle = u.episode.name,
+                                    badge = if (u.episode.dateUpload > 0) TimeFormat.ago(res, u.episode.dateUpload) else null,
+                                    badgeAccent = true,
+                                ) { AnimeNav.play(engine, u.episode.id) }
+                            }
+                        }
                     }
                 }
             }
-        }
-        favorites.forEach { src ->
-            item(key = "popular-${src.id}") {
-                io.github.cascodombra.sumika.ui.home.PopularSection(
-                    sourceId = src.id,
-                    sourceName = src.name,
-                    options = remember(src) {
-                        io.github.cascodombra.sumika.ui.home.PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), src.supportsLatest, io.github.cascodombra.sumika.ui.home.PopularSort.animeSortValues(src))
-                    },
-                    load = { io.github.cascodombra.sumika.ui.home.PopularSort.loadAnime(src, it) },
-                    key = { it.url },
-                    onSeeAll = null,
-                ) { a -> CoverCard(title = a.title, cover = animeCoverRequest(context, src, resolveEffectiveCover(customCovers[src.id to a.url], a.thumbnail_url))) { scope.launch { AnimeNav.openAnime = library.open(src, a) } } }
+            HomeRow.POPULAR -> {
+                favorites.forEach { src ->
+                    item(key = "popular-${src.id}") {
+                        io.github.cascodombra.sumika.ui.home.PopularSection(
+                            sourceId = src.id,
+                            sourceName = src.name,
+                            options = remember(src) {
+                                io.github.cascodombra.sumika.ui.home.PopularSort.options(res.getString(R.string.home_sort_popular), res.getString(R.string.home_sort_latest), src.supportsLatest, io.github.cascodombra.sumika.ui.home.PopularSort.animeSortValues(src))
+                            },
+                            load = { io.github.cascodombra.sumika.ui.home.PopularSort.loadAnime(src, it) },
+                            key = { it.url },
+                            onSeeAll = null,
+                        ) { a -> CoverCard(title = a.title, cover = animeCoverRequest(context, src, resolveEffectiveCover(customCovers[src.id to a.url], a.thumbnail_url))) { scope.launch { AnimeNav.openAnime = library.open(src, a) } } }
+                    }
+                }
             }
-        }
-        if (becauseOf != null && because.isNotEmpty()) {
-            item(key = "because") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_because_watched, becauseOf), because) { search(it.title) } }
-        }
-        if (recs.isNotEmpty()) {
-            item(key = "recs") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_recommended))
-                    CoverRow(recs, key = { it.anilistId }) { r ->
-                        CoverCard(title = r.title, cover = r.cover) {
-                            AnimeNav.pendingSearch = r.title
-                            onOpenExplore()
+            HomeRow.BECAUSE -> {
+                if (becauseOf != null && because.isNotEmpty()) {
+                    item(key = "because") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_because_watched, becauseOf), because) { search(it.title) } }
+                }
+            }
+            HomeRow.RECOMMENDED -> {
+                if (recs.isNotEmpty()) {
+                    item(key = "recs") {
+                        Column {
+                            SectionHeader(stringResource(R.string.home_recommended))
+                            CoverRow(recs, key = { it.anilistId }) { r ->
+                                CoverCard(title = r.title, cover = r.cover) {
+                                    AnimeNav.pendingSearch = r.title
+                                    onOpenExplore()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HomeRow.TRENDING -> {
+                val trendingNew = discovery.trending
+                if (trendingNew.isNotEmpty()) {
+                    item(key = "trending") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_trending_anime), trendingNew) { search(it.title) } }
+                }
+            }
+            HomeRow.UNFINISHED -> {
+                if (left.isNotEmpty()) {
+                    item(key = "unfinished") {
+                        Column {
+                            SectionHeader(stringResource(R.string.home_unfinished))
+                            CoverRow(left, key = { it.anime.id }) { r ->
+                                CoverCard(
+                                    title = r.anime.title,
+                                    cover = animeCoverRequest(context, library.source(r.anime.source), effectiveCover(r.anime)),
+                                    subtitle = res.getString(R.string.home_unfinished_sub, r.unseen, TimeFormat.ago(res, r.anime.lastWatchedAt)),
+                                ) { AnimeNav.openAnime = r.anime.id }
+                            }
+                        }
+                    }
+                }
+            }
+            HomeRow.LIBRARY -> {
+                if (pick.isNotEmpty()) {
+                    item(key = "pick") {
+                        Column {
+                            SectionHeader(stringResource(R.string.home_from_library))
+                            CoverRow(pick, key = { it.anime.id }) { r ->
+                                CoverCard(title = r.anime.title, cover = animeCoverRequest(context, library.source(r.anime.source), effectiveCover(r.anime))) { AnimeNav.openAnime = r.anime.id }
+                            }
                         }
                     }
                 }
             }
         }
-        val trendingNew = discovery.trending
-        if (trendingNew.isNotEmpty()) {
-            item(key = "trending") { io.github.cascodombra.sumika.ui.home.AniListRow(stringResource(R.string.home_trending_anime), trendingNew) { search(it.title) } }
-        }
-        if (left.isNotEmpty()) {
-            item(key = "unfinished") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_unfinished))
-                    CoverRow(left, key = { it.anime.id }) { r ->
-                        CoverCard(
-                            title = r.anime.title,
-                            cover = animeCoverRequest(context, library.source(r.anime.source), effectiveCover(r.anime)),
-                            subtitle = res.getString(R.string.home_unfinished_sub, r.unseen, TimeFormat.ago(res, r.anime.lastWatchedAt)),
-                        ) { AnimeNav.openAnime = r.anime.id }
-                    }
-                }
-            }
-        }
-        if (pick.isNotEmpty()) {
-            item(key = "pick") {
-                Column {
-                    SectionHeader(stringResource(R.string.home_from_library))
-                    CoverRow(pick, key = { it.anime.id }) { r ->
-                        CoverCard(title = r.anime.title, cover = animeCoverRequest(context, library.source(r.anime.source), effectiveCover(r.anime))) { AnimeNav.openAnime = r.anime.id }
-                    }
-                }
-            }
-        }
         val nothingYet = visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true
-        if (nothingYet) {
+        if (shownRows.isEmpty()) {
+            item { EmptyState(stringResource(R.string.home_no_rows_title), stringResource(R.string.home_no_rows_body), icon = SumikaIcons.Home) }
+        } else if (nothingYet) {
             item {
                 EmptyState(stringResource(R.string.anime_home_empty_title), stringResource(R.string.anime_home_empty_body), icon = SumikaIcons.Player)
             }
         }
         // Only once the page has its content (alone it flashed as a different screen), and never under the empty-page message.
-        if (!nothingYet && favorites.isEmpty() && extensions.isNotEmpty() && visibleHistory != null && visibleRows != null) {
+        if (!nothingYet && HomeRow.POPULAR in shownRows && favorites.isEmpty() && extensions.isNotEmpty() && visibleHistory != null && visibleRows != null) {
             item(key = "popular-hint") {
                 HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.anime_favorite_hint_body))
             }
@@ -976,7 +997,7 @@ private fun AnimeHistoryPage() {
     var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
     BackHandler { AnimeNav.libraryPage = null }
     io.github.cascodombra.sumika.ui.library.SubPage(stringResource(R.string.library_history), onBack = { AnimeNav.libraryPage = null }) {
-        if (AppPrefs.incognito(context)) item {
+        if (io.github.cascodombra.sumika.data.Incognito.on) item {
             Text(stringResource(R.string.history_incognito), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         }
         val list = visibleHistory.orEmpty()
@@ -1147,21 +1168,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     val effective = remember(a.customCover, a.thumbnailUrl, coverVersion) { effectiveCover(a) }
     val coverStamp = remember(effective, coverVersion) { localCoverStamp(effective) }
     val customBackdrop = remember(a.customCover, coverVersion) { resolveEffectiveCover(a.customCover, null) }
-    LaunchedEffect(effective, coverStamp, a.coverColorDone) {
-        if (a.coverColorDone || effective.isNullOrBlank()) return@LaunchedEffect
-        val color = runCatching {
-            val request = animeCoverRequestBuilder(context, source, effective)
-                .size(160).allowHardware(false).build()
-            val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return@runCatching null
-            withContext(Dispatchers.Default) {
-                val palette = Palette.from(result.image.toBitmap()).generate()
-                val swatch = palette.vibrantSwatch ?: palette.lightVibrantSwatch ?: palette.darkVibrantSwatch
-                    ?: palette.mutedSwatch ?: palette.dominantSwatch
-                swatch?.rgb?.let { tuneCoverColor(it) }
-            }
-        }.getOrNull()
-        library.setCoverColor(animeId, color?.toArgb())
-    }
+    CoverColorEffect(effective, coverStamp, a.coverColorDone, { animeCoverRequestBuilder(it, source, effective) }) { library.setCoverColor(animeId, it) }
     LaunchedEffect(a.id, a.initialized) {
         if (!a.initialized) return@LaunchedEffect
         val cached = System.currentTimeMillis() - a.scoresAt < SCORES_AFTER_MS
@@ -1279,20 +1286,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             )
         }
         if (!a.note.isNullOrBlank()) item { SeriesNoteCard(a.note, accent, onClick = { editNote = true }) }
-        if (a.genreList.isNotEmpty()) item {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-                a.genreList.forEach { g ->
-                    Text(
-                        g, color = SumikaColors.textPrimary, fontSize = 12.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(SumikaColors.cardSurface)
-                            .clickable { onTag(a.source, g) }.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-            }
-        }
+        if (a.genreList.isNotEmpty()) item { TagChips(a.genreList) { onTag(a.source, it) } }
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(

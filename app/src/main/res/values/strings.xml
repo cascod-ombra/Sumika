@@ -352,7 +352,7 @@
     <string name="history_remove">Remove from history</string>
     <string name="history_empty_title">Nothing read yet</string>
     <string name="history_empty_body">Chapters you read will show up here, with how long you read them.</string>
-    <string name="history_incognito">Incognito mode is on: reading is not saved.</string>
+    <string name="history_incognito">Incognito session: only what you open now is listed here. It disappears when you turn incognito off or close the app.</string>
     <string name="downloads_cancel">Cancel download</string>
     <string name="downloads_cancel_all">Cancel all</string>
     <plurals name="downloads_summary">
@@ -399,7 +399,7 @@
     <string name="settings_delete_all">Delete all</string>
     <string name="settings_storage_hint">Caches refill as you browse and read. Downloads are only deleted here or from each series.</string>
     <string name="settings_incognito">Incognito mode</string>
-    <string name="settings_incognito_hint">Reading and watching leave no history, progress, activity time, or tracking updates in Sumika.</string>
+    <string name="settings_incognito_hint">Starts a session as if nothing had been read or watched before. History and progress of the session disappear when you turn it off or close the app, and your own come back. Library and downloads are still saved.</string>
     <string name="settings_secure_screen">Hide from screenshots</string>
     <string name="settings_secure_screen_hint">Blocks screenshots and hides Sumika in the recent apps.</string>
     <string name="anime_explore_empty_body">Sumika ships without sources. In Anime mode, add an anime extension repository you trust in Settings › Extensions.</string>
@@ -858,4 +858,30 @@
     <string name="series_continue">Continue</string>
     <string name="series_start_reading">Start reading</string>
     <string name="series_start_watching">Start watching</string>
+    <string name="tags_less">Show less</string>
+    <plurals name="tags_more">
+        <item quantity="one">Show %1$d more tag</item>
+        <item quantity="other">Show %1$d more tags</item>
+    </plurals>
+    <string name="home_switch">Top of Home</string>
+    <string name="home_switch_hint">What you see at the top of Home.</string>
+    <string name="home_switch_note">With one side only, the other is hidden until you turn it back on here.</string>
+    <string name="home_switch_none_note">Home stays on the side you are using now. To change side, choose another option here.</string>
+    <string name="home_switch_both">Manga and Anime</string>
+    <string name="home_switch_manga">Manga only</string>
+    <string name="home_switch_anime">Anime only</string>
+    <string name="home_switch_none">None</string>
+    <string name="home_rows">Rows</string>
+    <string name="home_rows_note">A row is shown only when it has something in it.</string>
+    <string name="home_rows_reset">Restore the default rows</string>
+    <string name="home_row_up">Move %1$s up</string>
+    <string name="home_row_down">Move %1$s down</string>
+    <string name="home_row_continue_reading">Continue</string>
+    <string name="home_row_popular">Popular on your favourite sources</string>
+    <string name="home_row_because_read">Because you read…</string>
+    <string name="home_row_because_watched">Because you watched…</string>
+    <string name="home_no_rows_title">Home is empty</string>
+    <string name="home_no_rows_body">All its rows are off. Turn them on in Settings › Home.</string>
+    <string name="stats_incognito_title">Hidden in incognito</string>
+    <string name="stats_incognito_body">Your statistics come back when the session ends.</string>
 </resources>
