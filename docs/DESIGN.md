@@ -13,7 +13,7 @@ rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core
   Settings › Home can replace the switch with a plain title, and choose and order the rows of each side.
 - **The first visit to a side** takes a few tenths of a second: the logo beats over the page meanwhile
   (`BeatVeil`, on the render thread, so it moves even while the page is being built).
-- **Tags** take one line, then "Show all".
+- **Tags** take two lines at most, then "+N"; a tap shows the rest.
 - **Settings**: three groups of cards (Reading, Library and data, App). Every choice is a row with its
   current value; tapping it opens a glass sheet (`SettingRows.kt`). No rows of chips cut at the edge.
 - **Series page**: the blurred cover stays behind the header, under a veil in the page colour. One wide
