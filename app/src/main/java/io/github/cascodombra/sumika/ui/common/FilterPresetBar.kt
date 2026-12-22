@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,7 +17,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -34,8 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.BorderStroke
 import io.github.cascodombra.sumika.R
-import io.github.cascodombra.sumika.designsystem.components.GlassMenu
-import io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.ui.library.NameDialog
@@ -86,13 +84,7 @@ fun FilterPresetBar(
                     onLongClick = { menuOpen = true },
                     onClick = { onApply(preset) },
                 )
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    containerColor = GlassMenu,
-                    shape = RoundedCornerShape(18.dp),
-                    border = GlassPopupBorder,
-                ) {
+                GlassDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = {
                             Text(

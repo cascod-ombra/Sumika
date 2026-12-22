@@ -1,6 +1,5 @@
 package io.github.cascodombra.sumika.ui.anime
 
-import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.Translate
@@ -32,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -85,7 +82,6 @@ import io.github.cascodombra.sumika.image.localCoverStamp
 import io.github.cascodombra.sumika.image.resolveEffectiveCover
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.width
@@ -266,10 +262,8 @@ private fun AnimeSourceBrowser(source: AnimeSource, initialQuery: String, initia
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(16.dp))
         var favorite by remember(source.id) { mutableStateOf(source.id in AppPrefs.favoriteSources(context, true)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { PageHeader(source.name, stringResource(R.string.back), onBack) }
+        PageHeader(source.name, stringResource(R.string.back), onBack, inset = 16.dp) {
             // Favourite source: its Popular list is shown in Home.
             IconButton(onClick = {
                 favorite = !favorite

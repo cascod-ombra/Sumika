@@ -1,7 +1,7 @@
 package io.github.cascodombra.sumika.ui.home
 
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -28,14 +28,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,8 +62,6 @@ import io.github.cascodombra.sumika.ui.common.CoverCard
 import io.github.cascodombra.sumika.ui.common.CoverRow
 import io.github.cascodombra.sumika.ui.common.SectionHeader
 import io.github.cascodombra.sumika.ui.format.TimeFormat
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * Manga Home: logo and the Manga | Anime switch on top, then "Continue", recently read (with read time
@@ -145,7 +141,7 @@ fun MangaHome(
         if (cont != null) {
             item(key = "continue") {
                 val source = library.source(cont.manga.source)
-                val color = cont.manga.coverColor?.takeIf { ThemeState.coverColors }?.let { Color(it) } ?: SumikaColors.accent
+                val color = ThemeState.coverAccent(cont.manga.coverColor)
                 Column {
                     SectionHeader(stringResource(R.string.home_continue))
                     ContinueCard(
@@ -211,7 +207,7 @@ fun MangaHome(
                 Column {
                     SectionHeader(stringResource(R.string.home_recommended))
                     CoverRow(recs, key = { it.anilistId }) { r ->
-                        CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) { onSearch(r.title) }
+                        CoverCard(title = r.title, cover = r.cover) { onSearch(r.title) }
                     }
                 }
             }
@@ -244,13 +240,14 @@ fun MangaHome(
                 }
             }
         }
-        if (visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true) {
+        val nothingYet = visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true
+        if (nothingYet) {
             item {
                 EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = Icons.Outlined.AutoStories)
             }
         }
-        // Only once the page has its content: drawn alone first, it flashed as a different screen.
-        if (favorites.isEmpty() && visibleHistory != null && visibleRows != null) {
+        // Only once the page has its content (alone it flashed as a different screen), and never under the empty-page message.
+        if (!nothingYet && favorites.isEmpty() && visibleHistory != null && visibleRows != null) {
             item(key = "popular-hint") {
                 HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
             }
@@ -275,7 +272,7 @@ fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 18.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(SumikaColors.cardSurface)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(16.dp),
@@ -286,52 +283,43 @@ fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
     }
 }
 
-/** Centre the mode switch and reserve space on both sides for the header actions. */
+/** Logo, the mode switch in the exact centre, and incognito: the two sides are equally wide. */
 @Composable
 fun HomeHeader(switch: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).height(56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) { SumikaLogo(48.dp) }
+        Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterStart) { SumikaLogo(34.dp) }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { switch() }
         IncognitoToggle()
     }
 }
 
+/** Quiet while off; filled with the accent while on, so it is noticed when it matters. */
 @Composable
 private fun IncognitoToggle() {
     val context = LocalContext.current
     var incognito by remember(context) { mutableStateOf(AppPrefs.incognito(context)) }
-    val shape = RoundedCornerShape(percent = 50)
     val title = stringResource(R.string.settings_incognito)
-    val status = stringResource(if (incognito) R.string.home_incognito_on else R.string.home_incognito_off)
-    val foreground = if (incognito) SumikaColors.onAccent else SumikaColors.textPrimary
     Box(
-        modifier = Modifier.size(width = 64.dp, height = 48.dp)
-            .clip(shape)
+        modifier = Modifier.size(48.dp)
+            .clip(CircleShape)
             .toggleable(value = incognito, role = Role.Switch) {
                 AppPrefs.setIncognito(context, it)
                 incognito = it
             }
-            .semantics {
-                contentDescription = title
-                stateDescription = status
-            },
+            .semantics { contentDescription = title },
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            Modifier.width(64.dp).height(34.dp)
-                .clip(shape)
-                .background(if (incognito) SumikaColors.accent else SumikaColors.cardSurface)
-                .border(1.dp, if (incognito) SumikaColors.accent else SumikaColors.textSecondary, shape),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        Box(
+            Modifier.size(42.dp).clip(CircleShape).background(if (incognito) SumikaColors.accent else SumikaColors.cardSurface),
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(painterResource(R.drawable.ic_incognito), contentDescription = null, tint = foreground,
-                modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(status, color = foreground, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Icon(
+                painterResource(R.drawable.ic_incognito), contentDescription = null,
+                tint = if (incognito) SumikaColors.onAccent else SumikaColors.textSecondary, modifier = Modifier.size(23.dp),
+            )
         }
     }
 }

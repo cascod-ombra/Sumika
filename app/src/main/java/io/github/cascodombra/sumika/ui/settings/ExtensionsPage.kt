@@ -77,7 +77,6 @@ import io.github.cascodombra.sumika.extension.repo.Available
 import io.github.cascodombra.sumika.extension.repo.Store
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /**
  * Estensioni, come in Tachimanga/Mihon: si incolla il link di un repository, Sumika ne scarica
@@ -165,8 +164,8 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
         }
     }
 
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalBarInset.current + 24.dp)) {
-        item { PageHeader(stringResource(if (anime) R.string.anime_extensions_title else R.string.settings_extensions), stringResource(R.string.back), onBack) }
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp)) {
+        item { PageHeader(stringResource(if (anime) R.string.anime_extensions_title else R.string.settings_extensions), stringResource(R.string.back), onBack, inset = 16.dp) }
         item {
             if (anime) Text(stringResource(R.string.anime_extensions_hint), color = SumikaColors.accent, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
             Text(stringResource(R.string.ext_intro_body), color = SumikaColors.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))

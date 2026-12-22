@@ -218,7 +218,7 @@ private fun ConfirmMigration(
                     stringResource(if (keep) R.string.migrate_keep_on else R.string.migrate_keep_off),
                     color = SumikaColors.textSecondary, fontSize = 12.sp,
                 )
-                error?.let { Text(it, color = Color(0xFFFF6B6B), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
+                error?.let { Text(it, color = SumikaColors.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
             }
         },
         confirmButton = {

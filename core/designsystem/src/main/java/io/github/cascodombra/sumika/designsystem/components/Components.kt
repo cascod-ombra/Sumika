@@ -37,7 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,40 +48,63 @@ import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 /** Spazio occupato in basso dalla barra delle schede: le liste lo aggiungono in fondo. */
 val LocalBarInset = compositionLocalOf { 0.dp }
 
-/**
- * Intestazione delle schede principali: titolo grande a sinistra, azioni e logo in alto a destra.
- * Uguale in tutte le schede.
- */
+/** Height of every page header, so the title never jumps from one page to the next. */
+private val HeaderHeight = 56.dp
+
+/** Intestazione delle schede principali: titolo grande a sinistra, azioni a destra. Uguale in tutte le schede. */
 @Composable
 fun ScreenHeader(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
+        modifier.fillMaxWidth().padding(top = 8.dp).height(HeaderHeight).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             title,
             color = SumikaColors.textPrimary,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.5).sp,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            actions()
-            SumikaLogo(28.dp, Modifier.padding(start = 6.dp, end = 4.dp))
-        }
+        actions()
     }
 }
 
-/** Intestazione di una pagina interna: freccia indietro e titolo. */
+/**
+ * Header of an inner page: back arrow, title and actions, at the same place on every page.
+ * [inset] is the side padding of the list it sits in: the header ignores it.
+ */
 @Composable
-fun PageHeader(title: String, backLabel: String, onBack: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+fun PageHeader(
+    title: String,
+    backLabel: String,
+    onBack: () -> Unit,
+    inset: Dp = 0.dp,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        Modifier
+            .layout { measurable, constraints ->
+                val px = inset.roundToPx()
+                val p = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + 2 * px, maxWidth = constraints.maxWidth + 2 * px))
+                layout(constraints.maxWidth, p.height) { p.place(-px, 0) }
+            }
+            .padding(top = 8.dp)
+            .height(HeaderHeight)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = backLabel, tint = SumikaColors.textPrimary)
         }
         Spacer(Modifier.width(4.dp))
-        Text(title, color = SumikaColors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(
+            title, color = SumikaColors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        actions()
     }
 }
 
@@ -113,7 +138,7 @@ fun GroupTitle(text: String, hint: String? = null, modifier: Modifier = Modifier
 @Composable
 fun PillChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) c.primary else c.onSurface.copy(alpha = 0.12f), label = "pill")
+    val bg by animateColorAsState(if (selected) c.primary else c.onSurface.copy(alpha = 0.08f), label = "pill")
     val clickMod = if (onLongClick != null) {
         Modifier.combinedClickable(role = Role.Tab, onClick = onClick, onLongClick = onLongClick)
     } else {
@@ -124,9 +149,9 @@ fun PillChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null
             .clip(RoundedCornerShape(50))
             .background(bg)
             // Unselected choices keep a thin edge so they read as buttons on any background.
-            .then(if (selected) Modifier else Modifier.border(1.dp, c.onSurface.copy(alpha = 0.22f), RoundedCornerShape(50)))
+            .then(if (selected) Modifier else Modifier.border(1.dp, c.onSurface.copy(alpha = 0.14f), RoundedCornerShape(50)))
             .then(clickMod)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
         Text(
             label,
@@ -176,7 +201,7 @@ fun NavigationRow(
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            if (subtitle != null) Text(subtitle, color = SumikaColors.textSecondary, fontSize = 13.sp)
+            if (!subtitle.isNullOrEmpty()) Text(subtitle, color = SumikaColors.textSecondary, fontSize = 13.sp)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = SumikaColors.textSecondary)
     }
@@ -219,7 +244,7 @@ fun SoftCard(modifier: Modifier = Modifier, content: @Composable RowScope.() -> 
 }
 
 /**
- * Search box in the Hybris style: white pill, dark icon and text. [onSearch] runs on the keyboard's
+ * Search box: a soft field in the card colour. [onSearch] runs on the keyboard's
  * search key; the clear button empties the text and calls [onClear].
  */
 @Composable
@@ -235,22 +260,22 @@ fun SearchField(
     Row(
         modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (io.github.cascodombra.sumika.designsystem.theme.ThemeState.light) SumikaColors.cardSurface else SumikaColors.textPrimary)
+            .height(48.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(SumikaColors.cardSurface)
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.Search, contentDescription = null, tint = Color(0xFF121212), modifier = Modifier.size(24.dp))
+        Icon(Icons.Filled.Search, contentDescription = null, tint = SumikaColors.textSecondary, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(hint, color = Color(0xFF535353), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            if (value.isEmpty()) Text(hint, color = SumikaColors.textSecondary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             androidx.compose.foundation.text.BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFF121212), fontSize = 16.sp, fontWeight = FontWeight.Medium),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF121212)),
+                textStyle = androidx.compose.ui.text.TextStyle(color = SumikaColors.textPrimary, fontSize = 16.sp),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(SumikaColors.textPrimary),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focus.clearFocus(); onSearch() }),
                 modifier = Modifier.fillMaxWidth(),
@@ -258,7 +283,7 @@ fun SearchField(
         }
         if (value.isNotEmpty()) {
             androidx.compose.material3.IconButton(onClick = { onValueChange(""); onClear() }) {
-                Icon(Icons.Filled.Close, contentDescription = "Clear", tint = Color(0xFF121212))
+                Icon(Icons.Filled.Close, contentDescription = "Clear", tint = SumikaColors.textPrimary)
             }
         }
     }

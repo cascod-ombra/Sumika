@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.designsystem.components.GlassSheet
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -48,11 +49,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import io.github.cascodombra.sumika.anime.toSegments
@@ -615,12 +614,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     }
 
     if (settings) {
-        ModalBottomSheet(
-            onDismissRequest = { settings = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = io.github.cascodombra.sumika.designsystem.components.GlassPopupDark,
-            contentColor = Color.White,
-        ) {
+        GlassSheet(onDismissRequest = { settings = false }, dark = true) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
                 val all = sheetMode == SheetMode.ALL
                 if (all && streamVideos.isNotEmpty()) SheetLabel(stringResource(R.string.player_quality))

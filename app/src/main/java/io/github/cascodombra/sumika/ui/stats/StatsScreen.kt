@@ -1,72 +1,58 @@
 package io.github.cascodombra.sumika.ui.stats
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import io.github.cascodombra.sumika.designsystem.components.SegmentedSwitch
+import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
+import io.github.cascodombra.sumika.designsystem.components.EmptyState
+import io.github.cascodombra.sumika.mode.ModeStore
+import io.github.cascodombra.sumika.ContentMode
+import java.time.LocalDate
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
-import io.github.cascodombra.sumika.data.ActivityEntity
 import io.github.cascodombra.sumika.data.SeriesStat
 import io.github.cascodombra.sumika.data.Stats
-import io.github.cascodombra.sumika.designsystem.components.GlassDialog
-import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import io.github.cascodombra.sumika.designsystem.components.PageHeader
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.ui.format.TimeFormat
@@ -76,174 +62,145 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /**
- * Settings group "Analytics", right under Downloads: Statistics and Wrapped. Each opens in place into its
- * manga and anime entries. The anime engine is only started when an anime entry is tapped.
+ * Analytics: the last week first, then habits, top series and the all-time numbers. Manga and anime are two
+ * sides of the same page; the anime engine starts only when its side is opened.
  */
 @Composable
-fun AnalyticsRows() {
+fun AnalyticsPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as SumikaApplication
-    val scope = rememberCoroutineScope()
-    var open by remember { mutableStateOf(false) }
-    var stats by remember { mutableStateOf<Stats?>(null) }
-    var empty by remember { mutableStateOf(false) }
+    var anime by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var loaded by remember { mutableStateOf<Loaded?>(null) }
     var wokeAnime by remember { mutableStateOf(false) }
 
-    ExpandRow(Icons.Outlined.Insights, stringResource(R.string.analytics_stats), stringResource(R.string.analytics_stats_sub), open) { open = !open }
-    SubRows(open) {
-        SubRow(Icons.Outlined.MenuBook, stringResource(R.string.analytics_stats_manga)) {
-            scope.launch { app.library.stats()?.let { stats = it } ?: run { empty = true } }
+    LaunchedEffect(anime) {
+        // First opened on the side of the current mode.
+        val side = anime ?: run { anime = ModeStore.get(context) == ContentMode.ANIME; return@LaunchedEffect }
+        if (side && !app.animeEngineRunning) wokeAnime = true
+        val stats = if (side) app.animeEngine().library.stats() else app.library.stats()
+        loaded = Loaded(side, stats)
+    }
+    // Woken in Manga mode just for these numbers: put it back to sleep when the page closes.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (wokeAnime) app.appScope.launch { if (ModeStore.get(context) != ContentMode.ANIME) app.releaseAnimeEngine() }
         }
-        SubRow(Icons.Outlined.SmartDisplay, stringResource(R.string.analytics_stats_anime)) {
-            // The anime engine starts only here, on tap, and goes back to sleep when the page closes.
-            if (!app.animeEngineRunning) wokeAnime = true
-            scope.launch { app.animeEngine().library.stats()?.let { stats = it } ?: run { empty = true } }
+    }
+
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp)) {
+        item(key = "header") { PageHeader(stringResource(R.string.analytics_stats), stringResource(R.string.back), onBack, inset = 16.dp) }
+        item(key = "side") {
+            SegmentedSwitch(
+                options = listOf(stringResource(R.string.mode_manga), stringResource(R.string.mode_anime)),
+                selected = if (anime == true) 1 else 0,
+                onSelect = { anime = it == 1 },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp),
+            )
         }
-    }
-
-    // Woken in Manga mode just for these numbers: put it back to sleep when they are closed.
-    suspend fun sleepAgain() {
-        if (wokeAnime && io.github.cascodombra.sumika.mode.ModeStore.get(context) != io.github.cascodombra.sumika.ContentMode.ANIME) app.releaseAnimeEngine()
-        wokeAnime = false
-    }
-    androidx.compose.runtime.LaunchedEffect(stats == null && !empty) { if (stats == null && !empty) sleepAgain() }
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { if (wokeAnime) app.appScope.launch { sleepAgain() } }
-    }
-
-    if (empty) {
-        GlassDialog(
-            onDismissRequest = { empty = false },
-            text = { Text(stringResource(R.string.analytics_empty_stats), color = SumikaColors.textPrimary) },
-            confirmButton = { TextButton(onClick = { empty = false }) { Text(stringResource(R.string.done), color = SumikaColors.accent) } },
-        )
-    }
-    stats?.let { s ->
-        val anime = s.kind == ActivityEntity.KIND_ANIME
-        StatsScreen(s, cover = { t ->
-            val cover = io.github.cascodombra.sumika.image.effectiveCover(t)
-            if (anime) io.github.cascodombra.sumika.image.animeCoverRequest(context, app.animeEngine().library.source(t.source ?: 0), cover)
-            else io.github.cascodombra.sumika.image.coverRequest(context, app.library.source(t.source ?: 0), cover)
-        }) { stats = null }
-    }
-}
-
-@Composable
-private fun ExpandRow(icon: ImageVector, title: String, subtitle: String, open: Boolean, onClick: () -> Unit) {
-    val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = SumikaColors.textPrimary, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(18.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = SumikaColors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = SumikaColors.textSecondary, fontSize = 13.sp)
-        }
-        Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = SumikaColors.textSecondary, modifier = Modifier.rotate(turn))
-    }
-}
-
-@Composable
-private fun SubRows(open: Boolean, content: @Composable () -> Unit) {
-    AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-        Column(
-            Modifier.fillMaxWidth().padding(start = 56.dp, end = 16.dp, bottom = 6.dp)
-                .clip(RoundedCornerShape(16.dp)).background(SumikaColors.cardSurface),
-        ) { content() }
-    }
-}
-
-@Composable
-private fun SubRow(icon: ImageVector, title: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = SumikaColors.textPrimary, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(14.dp))
-        Text(title, color = SumikaColors.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Icon(Icons.Outlined.BarChart, contentDescription = null, tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
-    }
-}
-
-/** Full page with the all-time numbers of one kind. */
-@Composable
-fun StatsScreen(s: Stats, cover: (SeriesStat) -> Any?, onDismiss: () -> Unit) {
-    val res = LocalContext.current.resources
-    val anime = s.kind == ActivityEntity.KIND_ANIME
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        BackHandler(onBack = onDismiss)
-        Box(Modifier.fillMaxSize().background(SumikaColors.background)) {
-            LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp)) {
-                item {
-                    PageHeader(stringResource(if (anime) R.string.analytics_title_anime else R.string.analytics_title_manga), stringResource(R.string.back), onDismiss)
-                    Text(
-                        stringResource(R.string.analytics_since, TimeFormat.date(s.firstDay.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())),
-                        color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 12.dp),
-                    )
-                }
-                item {
-                    Tile(stringResource(if (anime) R.string.analytics_time_watched else R.string.analytics_time_read), TimeFormat.duration(res, s.totalMillis), big = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(10.dp))
-                    TileRow(
-                        stringResource(if (anime) R.string.analytics_episodes else R.string.analytics_chapters) to s.items.toString(),
-                        stringResource(R.string.analytics_series) to s.series.toString(),
-                    )
-                    TileRow(
-                        stringResource(R.string.analytics_last7) to TimeFormat.duration(res, s.last7Millis),
-                        stringResource(R.string.analytics_last30) to TimeFormat.duration(res, s.last30Millis),
-                    )
-                    TileRow(
-                        stringResource(R.string.analytics_streak) to pluralStringResource(R.plurals.analytics_days, s.currentStreak, s.currentStreak),
-                        stringResource(R.string.analytics_best_streak) to pluralStringResource(R.plurals.analytics_days, s.longestStreak, s.longestStreak),
-                    )
-                    TileRow(
-                        stringResource(R.string.analytics_active_days) to s.activeDays.toString(),
-                        stringResource(R.string.analytics_per_day) to TimeFormat.duration(res, s.perActiveDayMillis),
-                    )
-                }
-                item {
-                    Card(stringResource(R.string.analytics_last30_chart)) { Bars(s.days, s.days.lastIndex, 90) }
-                    Card(stringResource(R.string.analytics_months)) {
-                        Bars(s.months.map { it.second }, s.months.lastIndex, 90)
-                        Labels(s.months.map { it.first.month.getDisplayName(TextStyle.NARROW, Locale.ENGLISH) })
-                    }
-                    Card(stringResource(R.string.analytics_weekdays)) {
-                        Bars(s.weekdays, s.weekdays.indices.maxBy { s.weekdays[it] }, 70)
-                        Labels(DayOfWeek.entries.map { it.getDisplayName(TextStyle.NARROW, Locale.ENGLISH) })
-                    }
-                    Card(stringResource(R.string.analytics_hours)) {
-                        Bars(s.hours, s.hours.indices.maxBy { s.hours[it] }, 70)
-                        Labels(listOf("0", "", "", "", "", "", "6", "", "", "", "", "", "12", "", "", "", "", "", "18", "", "", "", "", "23"))
-                    }
-                }
-                if (s.top.isNotEmpty()) {
-                    item { GroupTitle(stringResource(R.string.analytics_top)) }
-                    itemsIndexed(s.top, key = { _, t -> t.id }) { i, t -> TopRow(i + 1, t, anime, cover(t)) }
-                }
-                if (s.genres.isNotEmpty()) {
-                    item {
-                        GroupTitle(stringResource(R.string.analytics_genres))
-                        val max = s.genres.first().second.coerceAtLeast(1)
-                        s.genres.forEach { (g, ms) -> GenreBar(g, TimeFormat.duration(res, ms), ms.toFloat() / max) }
-                    }
-                }
-                item {
-                    Text(stringResource(R.string.analytics_footer), color = SumikaColors.textSecondary, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
-                }
+        val now = loaded?.takeIf { it.anime == anime }
+        val s = now?.stats
+        when {
+            now == null -> item(key = "loading") {
+                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SumikaColors.accent) }
+            }
+            s == null -> item(key = "empty") {
+                EmptyState(stringResource(R.string.analytics_empty_title), stringResource(R.string.analytics_empty_stats), icon = Icons.Outlined.Insights)
+            }
+            else -> statsItems(s, now.anime) { t ->
+                val cover = io.github.cascodombra.sumika.image.effectiveCover(t)
+                if (now.anime) io.github.cascodombra.sumika.image.animeCoverRequest(context, app.animeEngine().library.source(t.source ?: 0), cover)
+                else io.github.cascodombra.sumika.image.coverRequest(context, app.library.source(t.source ?: 0), cover)
             }
         }
     }
 }
 
+/** Numbers of one side; [stats] is null when nothing was read or watched yet. */
+private class Loaded(val anime: Boolean, val stats: Stats?)
+
+private fun LazyListScope.statsItems(s: Stats, anime: Boolean, cover: (SeriesStat) -> Any?) {
+    item(key = "week") {
+        val res = LocalContext.current.resources
+        val today = LocalDate.now()
+        Card(null) {
+            Text(
+                stringResource(if (anime) R.string.analytics_week_watched else R.string.analytics_week_read),
+                color = SumikaColors.textSecondary, fontSize = 14.sp,
+            )
+            Text(
+                TimeFormat.duration(res, s.last7Millis), color = SumikaColors.textPrimary, fontSize = 36.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.6).sp, lineHeight = 44.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            Bars(s.days.takeLast(7), 6, 110, thickness = 30)
+            Labels((6 downTo 0).map { today.minusDays(it.toLong()).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) })
+        }
+    }
+    item(key = "habits") {
+        Heading(stringResource(R.string.analytics_habits))
+        TileRow(
+            stringResource(R.string.analytics_streak) to pluralStringResource(R.plurals.analytics_days, s.currentStreak, s.currentStreak),
+            stringResource(R.string.analytics_best_streak) to pluralStringResource(R.plurals.analytics_days, s.longestStreak, s.longestStreak),
+        )
+        TileRow(
+            stringResource(R.string.analytics_active_days) to s.activeDays.toString(),
+            stringResource(R.string.analytics_per_day) to TimeFormat.duration(LocalContext.current.resources, s.perActiveDayMillis),
+        )
+        Card(stringResource(R.string.analytics_weekdays)) {
+            Bars(s.weekdays, s.weekdays.indices.maxBy { s.weekdays[it] }, 76, thickness = 30)
+            Labels(DayOfWeek.entries.map { it.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) })
+        }
+        Card(stringResource(R.string.analytics_hours)) {
+            Bars(s.hours, s.hours.indices.maxBy { s.hours[it] }, 76)
+            Labels(listOf("0", "", "", "", "", "", "6", "", "", "", "", "", "12", "", "", "", "", "", "18", "", "", "", "", "23"))
+        }
+    }
+    if (s.top.isNotEmpty()) {
+        item(key = "top") { Heading(stringResource(R.string.analytics_top)) }
+        itemsIndexed(s.top, key = { _, t -> t.id }) { i, t -> TopRow(i + 1, t, anime, cover(t)) }
+    }
+    if (s.genres.isNotEmpty()) {
+        item(key = "genres") {
+            val res = LocalContext.current.resources
+            Heading(stringResource(R.string.analytics_genres))
+            val max = s.genres.first().second.coerceAtLeast(1)
+            s.genres.forEach { (g, ms) -> GenreBar(g, TimeFormat.duration(res, ms), ms.toFloat() / max) }
+        }
+    }
+    item(key = "all") {
+        val res = LocalContext.current.resources
+        Heading(stringResource(R.string.analytics_all_time))
+        TileRow(
+            stringResource(if (anime) R.string.analytics_time_watched else R.string.analytics_time_read) to TimeFormat.duration(res, s.totalMillis),
+            stringResource(R.string.analytics_last30) to TimeFormat.duration(res, s.last30Millis),
+        )
+        TileRow(
+            stringResource(if (anime) R.string.analytics_episodes else R.string.analytics_chapters) to s.items.toString(),
+            stringResource(R.string.analytics_series) to s.series.toString(),
+        )
+        Card(stringResource(R.string.analytics_months)) {
+            Bars(s.months.map { it.second }, s.months.lastIndex, 90, thickness = 18)
+            Labels(s.months.map { it.first.month.getDisplayName(TextStyle.NARROW, Locale.ENGLISH) })
+        }
+        Text(
+            stringResource(R.string.analytics_since, TimeFormat.date(s.firstDay.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())) +
+                ". " + stringResource(R.string.analytics_footer),
+            color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        )
+    }
+}
+
 @Composable
-private fun Tile(label: String, value: String, big: Boolean = false, modifier: Modifier = Modifier) {
+private fun Heading(text: String) {
+    Text(text, color = SumikaColors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp))
+}
+
+@Composable
+private fun Tile(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier.clip(RoundedCornerShape(20.dp)).background(SumikaColors.cardSurface).padding(16.dp)) {
         Text(label, color = SumikaColors.textSecondary, fontSize = 13.sp)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = SumikaColors.textPrimary, fontSize = if (big) 30.sp else 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, color = SumikaColors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -256,28 +213,31 @@ private fun TileRow(a: Pair<String, String>, b: Pair<String, String>) {
 }
 
 @Composable
-private fun Card(title: String, content: @Composable () -> Unit) {
+private fun Card(title: String?, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(20.dp)).background(SumikaColors.cardSurface).padding(16.dp)) {
-        Text(title, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(12.dp))
+        if (title != null) {
+            Text(title, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(12.dp))
+        }
         content()
     }
 }
 
 @Composable
-private fun Bars(values: List<Long>, highlight: Int, height: Int) {
+private fun Bars(values: List<Long>, highlight: Int, height: Int, thickness: Int = 12) {
     val max = (values.maxOrNull() ?: 0L).coerceAtLeast(1L).toFloat()
-    val on = SumikaColors.textPrimary
+    val on = SumikaColors.accent
+    val off = SumikaColors.textPrimary.copy(alpha = 0.20f)
     Canvas(Modifier.fillMaxWidth().height(height.dp)) {
         val gap = 3.dp.toPx()
         val slot = (size.width - gap * (values.size - 1)) / values.size
-        // Thin bars centred in their slot, so 7 bars look like 30.
-        val w = minOf(slot, 12.dp.toPx())
+        val w = minOf(slot, thickness.dp.toPx())
+        val round = minOf(w / 2, 8.dp.toPx())
         values.forEachIndexed { i, v ->
             val h = (v / max * size.height).coerceAtLeast(2.dp.toPx())
             drawRoundRect(
-                if (i == highlight) on else on.copy(alpha = 0.3f),
-                topLeft = Offset(i * (slot + gap) + (slot - w) / 2, size.height - h), size = Size(w, h), cornerRadius = CornerRadius(w / 2, w / 2),
+                if (i == highlight) on else off,
+                topLeft = Offset(i * (slot + gap) + (slot - w) / 2, size.height - h), size = Size(w, h), cornerRadius = CornerRadius(round, round),
             )
         }
     }
@@ -287,7 +247,7 @@ private fun Bars(values: List<Long>, highlight: Int, height: Int) {
 private fun Labels(labels: List<String>) {
     Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         labels.forEach {
-            Text(it, color = SumikaColors.textSecondary, fontSize = 11.sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(it, color = SumikaColors.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
@@ -322,7 +282,7 @@ private fun GenreBar(name: String, time: String, fraction: Float) {
         }
         Spacer(Modifier.height(6.dp))
         Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(SumikaColors.cardSurface)) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(SumikaColors.textPrimary))
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(SumikaColors.accent))
         }
     }
 }

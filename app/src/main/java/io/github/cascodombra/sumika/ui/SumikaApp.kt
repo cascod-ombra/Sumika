@@ -1,5 +1,9 @@
 package io.github.cascodombra.sumika.ui
 
+import androidx.compose.foundation.layout.asPaddingValues
+import io.github.cascodombra.sumika.designsystem.components.TrackWindowBlur
+import io.github.cascodombra.sumika.designsystem.components.LocalGlassSource
+import io.github.cascodombra.sumika.designsystem.components.Glass
 import io.github.cascodombra.sumika.ui.common.KeepAliveHost
 
 import androidx.activity.compose.BackHandler
@@ -67,7 +71,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -174,8 +177,12 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         )
     }
 
+    TrackWindowBlur()
+    // Space taken at the bottom by the floating bar and by the system one, so the end of a list clears both.
+    val barInset = TabBarHeight + TabBarMargin * 2 + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    CompositionLocalProvider(LocalGlassSource provides hazeState, LocalBarInset provides barInset) {
     Box(Modifier.fillMaxSize().background(SumikaColors.background)) {
-        CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
+        Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -237,22 +244,20 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
             }
         }
         if (mode == ContentMode.ANIME && AnimeNav.openAnime != null) {
-            CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
-                Box(Modifier.fillMaxSize().hazeSource(hazeState)) { AnimeDetailOverlay(
+            Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
+                AnimeDetailOverlay(
                     onGlobalSearch = { AnimeNav.openAnime = null; AnimeNav.pendingSearch = it; tab = Tab.EXPLORE },
                     onTag = { source, tag -> AnimeNav.openAnime = null; AnimeNav.pendingTag = source to tag; tab = Tab.EXPLORE },
-                ) }
+                )
             }
         }
         openManga?.let { id ->
-            CompositionLocalProvider(LocalBarInset provides TabBarHeight + TabBarMargin * 2) {
-                Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-                    MangaScreen(
-                        mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it }, onOpenManga = { openManga = it },
-                        onGlobalSearch = { openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
-                        onTag = { source, tag -> openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Tag(source, tag) },
-                    )
-                }
+            Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
+                MangaScreen(
+                    mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it }, onOpenManga = { openManga = it },
+                    onGlobalSearch = { openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
+                    onTag = { source, tag -> openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Tag(source, tag) },
+                )
             }
         }
         GlassTabBar(
@@ -277,6 +282,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })
     }
+    }
 }
 
 @Composable
@@ -287,9 +293,8 @@ private fun GlassTabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifi
     ) {
         Tab.entries.forEach { t ->
             val isSelected = t == selected
-            val color by animateColorAsState(if (isSelected) SumikaColors.accent else SumikaColors.textPrimary, label = "tabColor")
-            // Pillola più scura dietro la scheda aperta.
-            val pill by animateColorAsState(if (isSelected) SumikaColors.textPrimary.copy(alpha = if (io.github.cascodombra.sumika.designsystem.theme.ThemeState.light) 0.07f else 0.38f) else Color.Transparent, label = "tabPill")
+            val color by animateColorAsState(if (isSelected) Glass.onPill else SumikaColors.textPrimary.copy(alpha = 0.82f), label = "tabColor")
+            val pill by animateColorAsState(if (isSelected) Glass.pill else Glass.pill.copy(alpha = 0f), label = "tabPill")
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
             val scale by animateFloatAsState(if (pressed) 0.88f else 1f, label = "tabPress")
@@ -304,12 +309,13 @@ private fun GlassTabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifi
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(if (isSelected) t.selectedIcon else t.icon, contentDescription = label, tint = color, modifier = Modifier.size(25.dp))
-                Spacer(Modifier.height(2.dp))
+                Icon(if (isSelected) t.selectedIcon else t.icon, contentDescription = label, tint = color, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(
                     label,
                     color = color,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
                     maxLines = 1,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 )

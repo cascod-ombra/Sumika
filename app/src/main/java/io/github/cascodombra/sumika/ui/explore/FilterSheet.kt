@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.explore
 
+import io.github.cascodombra.sumika.designsystem.components.GlassSheet
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,10 +36,8 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -82,12 +81,7 @@ fun FilterSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = io.github.cascodombra.sumika.designsystem.components.GlassPopup,
-        contentColor = SumikaColors.textPrimary,
-    ) {
+    GlassSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.filters_title), fontSize = 22.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
@@ -215,7 +209,7 @@ private fun GroupItem(group: Filter.Group<*>, version: Int, onChanged: () -> Uni
 private fun TagChip(label: String, state: Int, onClick: () -> Unit) {
     val (bg, fg) = when (state) {
         Filter.TriState.STATE_INCLUDE -> SumikaColors.accent to SumikaColors.onAccent
-        Filter.TriState.STATE_EXCLUDE -> Color(0xFF5A1620) to Color(0xFFFF8A9A)
+        Filter.TriState.STATE_EXCLUDE -> SumikaColors.danger.copy(alpha = 0.18f) to SumikaColors.danger
         else -> SumikaColors.textPrimary.copy(alpha = 0.12f) to SumikaColors.textPrimary
     }
     val edge = if (state == 0) Modifier.border(1.dp, SumikaColors.textPrimary.copy(alpha = 0.22f), RoundedCornerShape(50)) else Modifier

@@ -41,7 +41,7 @@ import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(
         modifier
-            .height(38.dp)
+            .height(44.dp)
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(3.dp),

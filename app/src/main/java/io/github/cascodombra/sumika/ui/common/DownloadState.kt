@@ -35,7 +35,7 @@ fun DownloadState(
             ItemDownload.None -> Unit
             ItemDownload.Done -> Icon(Icons.Rounded.DownloadDone, doneDescription, tint = accent, modifier = Modifier.size(20.dp))
             is ItemDownload.Queued -> if (state.error != null) {
-                Icon(Icons.Outlined.ErrorOutline, state.error, tint = Color(0xFFFF6B7A), modifier = Modifier.size(22.dp))
+                Icon(Icons.Outlined.ErrorOutline, state.error, tint = SumikaColors.danger, modifier = Modifier.size(22.dp))
             } else if (state.total > 0) {
                 CircularProgressIndicator(
                     progress = { state.done / state.total.toFloat() },

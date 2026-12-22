@@ -133,7 +133,7 @@ fun UpdateDialog() {
                 }
                 state.error?.let {
                     Spacer(Modifier.height(8.dp))
-                    Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                    Text(it, color = SumikaColors.danger, fontSize = 13.sp)
                 }
             }
         },

@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.tracking
 
+import io.github.cascodombra.sumika.designsystem.components.GlassSheet
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,12 +33,7 @@ fun TrackingButton(id: Long, kind: String, title: String) {
     val connected by accounts.connected.collectAsState()
     val dao = app.library.db.tracks()
     val links by remember(id, kind) { dao.observe(id, kind) }.collectAsState(emptyList())
-    ModalBottomSheet(
-        onDismissRequest = { open = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = GlassPopup,
-        contentColor = SumikaColors.textPrimary,
-    ) {
+    GlassSheet(onDismissRequest = { open = false }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().imePadding()) {
             Text("Tracking", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(12.dp))

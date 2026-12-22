@@ -97,7 +97,7 @@ fun SeriesNoteDialog(
 ) {
     var draft by remember(initialNote) { mutableStateOf(clampNoteInput(initialNote.orEmpty())) }
     val hasExistingNote = !initialNote.isNullOrBlank()
-    val destructive = if (ThemeState.light) Color(0xFFB3261E) else Color(0xFFFF8A80)
+    val destructive = SumikaColors.danger
     val atLimit = draft.length >= NOTE_MAX_LENGTH
 
     GlassDialog(

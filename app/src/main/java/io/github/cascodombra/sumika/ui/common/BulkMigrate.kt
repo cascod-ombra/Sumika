@@ -363,7 +363,7 @@ private fun <S, T> MatchesStep(
                 }
                 Text(
                     line, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    color = if (find != null && pick == null) Color(0xFFFF6B6B) else SumikaColors.textSecondary,
+                    color = if (find != null && pick == null) SumikaColors.danger else SumikaColors.textSecondary,
                 )
                 if (find != null && find.failedSources > 0) {
                     Text(
@@ -397,7 +397,7 @@ private fun RunStep(finished: Boolean, done: Int, total: Int, outcomes: List<Bul
                     Spacer(Modifier.height(12.dp))
                     Text(
                         pluralStringResource(R.plurals.bulk_done_failed, failed.size, failed.size),
-                        color = Color(0xFFFF6B6B), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        color = SumikaColors.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
