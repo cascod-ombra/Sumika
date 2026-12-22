@@ -69,14 +69,14 @@ fun CoverCard(
             if (badge != null) {
                 Text(
                     badge,
-                    color = if (badgeAccent) SumikaColors.onAccent else Color.White,
+                    color = if (badgeAccent) SumikaColors.onAccent else SumikaColors.textPrimary,
                     fontSize = 12.sp,
                     lineHeight = 15.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .padding(6.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (badgeAccent) SumikaColors.accent else Color.Black.copy(alpha = 0.72f))
+                        .background(if (badgeAccent) SumikaColors.accent else SumikaColors.elevatedSurface)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
