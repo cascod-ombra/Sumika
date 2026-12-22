@@ -3,6 +3,9 @@ package io.github.cascodombra.sumika
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import io.github.cascodombra.sumika.designsystem.theme.ThemeChoice
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -87,9 +90,18 @@ object AppPrefs {
         return if (old != 0L) listOf(old) else emptyList()
     }
 
+    /**
+     * Go up at every change. A page asleep behind another reads them again when it is back: it is not rebuilt, so
+     * what it remembered would stay until the app is closed.
+     */
+    var favoriteChanges by mutableIntStateOf(0)
+        private set
+    var downloadChanges by mutableIntStateOf(0)
+
     fun setFavorite(context: Context, anime: Boolean, id: Long, on: Boolean) {
         val list = favoriteSources(context, anime).filter { it != id } + (if (on) listOf(id) else emptyList())
         prefs(context).edit().putString(if (anime) "favorite_anime_sources" else "favorite_sources", list.joinToString(",")).apply()
+        favoriteChanges++
     }
 
     /** Series page: chapters grouped by volume when the names allow it. */
@@ -108,7 +120,7 @@ object AppPrefs {
 
     /** Downloads: only on Wi-Fi, parallel chapters (1..5), and delete a chapter once read. */
     fun downloadWifiOnly(context: Context): Boolean = prefs(context).getBoolean("download_wifi_only", true)
-    fun setDownloadWifiOnly(context: Context, on: Boolean) = prefs(context).edit().putBoolean("download_wifi_only", on).apply()
+    fun setDownloadWifiOnly(context: Context, on: Boolean) = prefs(context).edit().putBoolean("download_wifi_only", on).apply().also { downloadChanges++ }
     fun downloadParallel(context: Context): Int = prefs(context).getInt("download_parallel", 2).coerceIn(1, 5)
     fun setDownloadParallel(context: Context, count: Int) = prefs(context).edit().putInt("download_parallel", count.coerceIn(1, 5)).apply()
     fun deleteAfterRead(context: Context): Boolean = prefs(context).getBoolean("delete_after_read", false)

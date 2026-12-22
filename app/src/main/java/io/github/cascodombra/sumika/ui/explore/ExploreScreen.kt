@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.ui.explore
 
+import kotlinx.coroutines.launch
+import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -7,6 +9,8 @@ import io.github.cascodombra.sumika.AppPrefs
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -421,6 +425,55 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
     val grid = rememberLazyGridState()
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - 6 } }
 
+    suspend fun load(page: Int): MangasPage = withContext(Dispatchers.IO) {
+        when (listing) {
+            Listing.POPULAR -> source.getPopularManga(page)
+            Listing.LATEST -> source.getLatestUpdates(page)
+            Listing.SEARCH -> source.getSearchManga(page, search.query, search.filters)
+        }
+    }
+
+    // Pulled down: the first page again. The grid stays as it is until the new one is here.
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Trying again after a failed pull means pulling again: the pages already here have nothing left to ask.
+    var pullFailed by remember { mutableStateOf(false) }
+    fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            try {
+                val result = load(1)
+                error = null
+                pullFailed = false
+                if (result.mangas.isNotEmpty()) {
+                    items.clear()
+                    items.addAll(result.mangas.distinctBy { it.url })
+                    catalog.requested = 1
+                    catalog.page = 1
+                    catalog.hasNext = result.hasNextPage
+                    catalog.loadedAt = System.currentTimeMillis()
+                    grid.scrollToItem(0)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val why = generateSequence(e) { it.cause }.last().let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+                if (items.isEmpty()) {
+                    pullFailed = true
+                    error = why
+                } else {
+                    // What is on screen is still good, and its next pages too: a short notice is enough.
+                    android.widget.Toast.makeText(context, R.string.catalogue_refresh_failed, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    fun again() { if (pullFailed) refresh() else retry++ }
+
     LaunchedEffect(catalog.page, retry) {
         if (!catalog.hasNext) return@LaunchedEffect
         // Pagina già in memoria (ritorno alla sorgente): niente da scaricare.
@@ -428,13 +481,7 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
         loading = true
         error = null
         try {
-            val result: MangasPage = withContext(Dispatchers.IO) {
-                when (listing) {
-                    Listing.POPULAR -> source.getPopularManga(catalog.page)
-                    Listing.LATEST -> source.getLatestUpdates(catalog.page)
-                    Listing.SEARCH -> source.getSearchManga(catalog.page, search.query, search.filters)
-                }
-            }
+            val result = load(catalog.page)
             val seen = items.mapTo(HashSet()) { it.url }
             val fresh = result.mangas.filter { seen.add(it.url) }
             val first = items.isEmpty()
@@ -454,8 +501,8 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
             loading = false
         }
     }
-    LaunchedEffect(nearEnd, loading, error) {
-        if (nearEnd && !loading && error == null && catalog.hasNext && items.isNotEmpty()) catalog.page++
+    LaunchedEffect(nearEnd, loading, refreshing, error) {
+        if (nearEnd && !loading && !refreshing && error == null && catalog.hasNext && items.isNotEmpty()) catalog.page++
     }
     val hasNext = catalog.hasNext
     val customCovers by remember { (context.applicationContext as SumikaApplication).library.customCovers() }
@@ -465,15 +512,22 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
         items.isEmpty() && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = SumikaColors.accent)
         }
-        items.isEmpty() && error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-            EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = SumikaIcons.Offline)
-            Button(
-                onClick = { retry++ },
-                colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
-            ) { Text(stringResource(R.string.update_retry)) }
+        items.isEmpty() && error != null -> Refreshable(refreshing, onRefresh = { again() }) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = SumikaIcons.Offline)
+                Button(
+                    onClick = { again() },
+                    colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
+                ) { Text(stringResource(R.string.update_retry)) }
+            }
         }
-        items.isEmpty() && !hasNext -> EmptyState(stringResource(R.string.source_empty_title), stringResource(R.string.source_empty_body))
-        else -> LazyVerticalGrid(
+        items.isEmpty() && !hasNext -> Refreshable(refreshing, onRefresh = { refresh() }) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                EmptyState(stringResource(R.string.source_empty_title), stringResource(R.string.source_empty_body))
+            }
+        }
+        else -> Refreshable(refreshing, onRefresh = { refresh() }, enabled = !loading) {
+        LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             state = grid,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -486,7 +540,7 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                         if (error != null) {
                             Button(
-                                onClick = { retry++ },
+                                onClick = { again() },
                                 colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
                             ) { Text(stringResource(R.string.update_retry)) }
                         } else {
@@ -495,6 +549,7 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
                     }
                 }
             }
+        }
         }
     }
 }

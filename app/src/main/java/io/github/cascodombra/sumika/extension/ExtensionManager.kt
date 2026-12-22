@@ -150,21 +150,25 @@ class ExtensionManager(
             return
         }
         _refreshing.value = true
-        val errors = mutableMapOf<String, String>()
-        val all = withContext(Dispatchers.IO) {
-            stores.flatMap { store ->
-                try {
-                    client.fetchExtensions(store)
-                } catch (e: Exception) {
-                    errors[store.indexUrl] = e.message ?: e.javaClass.simpleName
-                    _available.value.filter { it.store.indexUrl == store.indexUrl }
+        try {
+            val errors = mutableMapOf<String, String>()
+            val all = withContext(Dispatchers.IO) {
+                stores.flatMap { store ->
+                    try {
+                        client.fetchExtensions(store)
+                    } catch (e: Exception) {
+                        errors[store.indexUrl] = e.message ?: e.javaClass.simpleName
+                        _available.value.filter { it.store.indexUrl == store.indexUrl }
+                    }
                 }
             }
+            // A repository may mix manga and anime extensions: each list shows only its own kind.
+            _available.value = all.filter { kindOf(it) == kind }.sortedBy { it.name.lowercase() }
+            _storeErrors.value = errors
+        } finally {
+            // Also when the page is left halfway: otherwise the wheel would turn for ever.
+            _refreshing.value = false
         }
-        // A repository may mix manga and anime extensions: each list shows only its own kind.
-        _available.value = all.filter { kindOf(it) == kind }.sortedBy { it.name.lowercase() }
-        _storeErrors.value = errors
-        _refreshing.value = false
     }
 
     /** Scarica e installa un'estensione di un repository. La firma deve essere quella del repository. */

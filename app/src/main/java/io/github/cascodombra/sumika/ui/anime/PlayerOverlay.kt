@@ -1,5 +1,14 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import kotlin.math.ceil
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.FloatState
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.AnimatedContent
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import android.app.Activity
 import android.content.Context
@@ -346,12 +355,15 @@ internal fun PlayerOverlay(
             )
         }
 
+        // Counted here and not in the card: in picture-in-picture there is no card, but the next episode still starts.
+        val counting = s.upNext && s.nextName != null
+        val countdown = rememberCountdown(counting, UP_NEXT_SECONDS, a.next)
         AnimatedVisibility(
-            visible = s.upNext && s.nextName != null && !s.inPip,
+            visible = counting && !s.inPip,
             enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut() + scaleOut(targetScale = 0.9f),
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(24.dp),
         ) {
-            UpNextCard(s.nextName.orEmpty(), onPlay = a.next, onCancel = a.cancelUpNext)
+            UpNextCard(s.nextName.orEmpty(), countdown, onPlay = a.next, onCancel = a.cancelUpNext)
         }
     }
 }
@@ -528,24 +540,57 @@ private fun GestureIndicator(kind: GestureKind, level: Float) {
     }
 }
 
-/** End of episode: plays the next one after a short countdown unless cancelled. */
+/**
+ * Seconds still to go, moving at every frame; calls [onEnd] at zero. It follows the clock and not an animation, which
+ * "remove animations" would end at once, and it waits while the screen is off or the app is behind another one.
+ */
 @Composable
-private fun UpNextCard(name: String, onPlay: () -> Unit, onCancel: () -> Unit) {
-    var left by remember(name) { mutableIntStateOf(UP_NEXT_SECONDS) }
-    LaunchedEffect(name) {
-        while (left > 0) { delay(1_000); left-- }
-        onPlay()
+private fun rememberCountdown(running: Boolean, seconds: Int, onEnd: () -> Unit): FloatState {
+    val left = remember { mutableFloatStateOf(seconds.toFloat()) }
+    val end by rememberUpdatedState(onEnd)
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        left.floatValue = seconds.toFloat()
+        var last = withFrameNanos { it }
+        while (left.floatValue > 0f) {
+            val now = withFrameNanos { it }
+            left.floatValue = countdownStep(left.floatValue, now - last)
+            last = now
+        }
+        end()
     }
-    val progress by animateFloatAsState(1f - left / UP_NEXT_SECONDS.toFloat(), label = "upnext")
+    return left
+}
+
+/** [left] seconds after a frame of [elapsed] ns. A long gap (screen off, app behind) counts as one short frame. */
+internal fun countdownStep(left: Float, elapsed: Long): Float =
+    (left - elapsed.coerceIn(0L, 250_000_000L) / 1_000_000_000f).coerceAtLeast(0f)
+
+/** End of episode: the next one is about to start, unless cancelled. */
+@Composable
+private fun UpNextCard(name: String, left: FloatState, onPlay: () -> Unit, onCancel: () -> Unit) {
+    val seconds by remember(left) { derivedStateOf { ceil(left.floatValue).toInt().coerceAtLeast(1) } }
     Column(
         Modifier.width(300.dp).clip(RoundedCornerShape(18.dp)).background(DarkColors.darkSurface.copy(alpha = 0.95f)).padding(16.dp),
     ) {
-        Text(stringResource(R.string.player_up_next_in, left), color = DarkColors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        // Only the number rolls; the words around it stay still in every language.
+        val words = stringResource(R.string.player_up_next_in, "\n").split('\n', limit = 2)
+        val style = TextStyle(color = DarkColors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+        Row {
+            Text(words[0], style = style)
+            AnimatedContent(
+                seconds,
+                transitionSpec = { (slideInVertically { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut()) },
+                label = "seconds",
+            ) { Text("$it", style = style) }
+            Text(words.getOrElse(1) { "" }, style = style)
+        }
         Spacer(Modifier.height(4.dp))
         Text(name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.2f))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(DarkColors.accent))
+            // Read while drawing: the bar moves at every frame and nothing is laid out again.
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(DarkColors.accent, size = size.copy(width = size.width * (1f - left.floatValue / UP_NEXT_SECONDS))) })
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

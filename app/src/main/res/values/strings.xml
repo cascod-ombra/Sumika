@@ -163,6 +163,7 @@
     <string name="manga_missing_source">The extension for this series is not installed. Install it again from Settings › Extensions.</string>
     <string name="manga_missing_source_short">Extension not installed</string>
     <string name="manga_refresh">Refresh</string>
+    <string name="catalogue_refresh_failed">Could not refresh. Check your connection and try again.</string>
     <string name="manga_refresh_failed">Could not refresh: %1$s</string>
     <string name="manga_no_chapters_title">No chapters</string>
     <string name="manga_no_chapters_body">This source has no chapters for this series.</string>
@@ -341,7 +342,7 @@
     </plurals>
     <string name="updates_failed">Could not check: %1$s</string>
     <string name="updates_empty_title">No new chapters</string>
-    <string name="updates_empty_body">Tap the button at the top to check the series in your library.</string>
+    <string name="updates_empty_body">Pull down to check the series in your library.</string>
     <string name="updates_released">Released %1$s</string>
     <string name="updates_release_unknown">Release date not given by the site</string>
     <string name="updates_found">found %1$s</string>
@@ -552,7 +553,7 @@
     <string name="player_seconds">%1$d seconds</string>
     <string name="player_brightness">Brightness</string>
     <string name="player_volume">Volume</string>
-    <string name="player_up_next_in">Next episode in %1$d s</string>
+    <string name="player_up_next_in">Next episode in %1$s s</string>
     <string name="player_play_now">Play now</string>
     <string name="player_try_other">Try another source</string>
     <string name="player_no_subtitles">This video has no subtitles.</string>

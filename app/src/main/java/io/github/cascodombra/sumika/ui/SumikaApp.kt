@@ -73,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -271,7 +272,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                     enter = fadeIn(tween(120)), exit = fadeOut(tween(180)),
                 ) { BeatVeil(Modifier.fillMaxSize()) }
             }
-            PageHost(libraryPage.takeIf { shown == ContentMode.MANGA }, hazeState) { page ->
+            PageHost(libraryPage.takeIf { shown != ContentMode.ANIME }, hazeState) { page ->
                 val back = { libraryPage = null }
                 when (page) {
                     LibraryPage.UPDATES -> UpdatesPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
@@ -283,18 +284,18 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
             PageHost(AnimeNav.libraryPage.takeIf { shown == ContentMode.ANIME }, hazeState) { AnimeLibrarySubPage(it) }
         }
         PageHost(AnimeNav.openAnime.takeIf { shown == ContentMode.ANIME }, hazeState) { id ->
-            AnimeDetailOverlay(
+            key(id) { AnimeDetailOverlay(
                 id,
-                onGlobalSearch = { AnimeNav.openAnime = null; AnimeNav.pendingSearch = it; tab = Tab.EXPLORE },
-                onTag = { source, tag -> AnimeNav.openAnime = null; AnimeNav.pendingTag = source to tag; tab = Tab.EXPLORE },
-            )
+                onGlobalSearch = { AnimeNav.openAnime = null; AnimeNav.libraryPage = null; AnimeNav.pendingSearch = it; tab = Tab.EXPLORE },
+                onTag = { source, tag -> AnimeNav.openAnime = null; AnimeNav.libraryPage = null; AnimeNav.pendingTag = source to tag; tab = Tab.EXPLORE },
+            ) }
         }
         PageHost(openManga, hazeState) { id ->
-            MangaScreen(
+            key(id) { MangaScreen(
                 mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it }, onOpenManga = { openManga = it },
-                onGlobalSearch = { openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
-                onTag = { source, tag -> openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Tag(source, tag) },
-            )
+                onGlobalSearch = { openManga = null; libraryPage = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
+                onTag = { source, tag -> openManga = null; libraryPage = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Tag(source, tag) },
+            ) }
         }
         GlassTabBar(
             selected = tab,
@@ -313,7 +314,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 .padding(horizontal = 16.dp, vertical = TabBarMargin)
                 .sumikaGlass(hazeState),
         )
-        PageHost(openChapter, motion = PageMotion.FADE) { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } }
+        PageHost(openChapter, motion = PageMotion.FADE) { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { key(id) { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } } }
         if (shown == ContentMode.ANIME) AnimeOverlays()
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })

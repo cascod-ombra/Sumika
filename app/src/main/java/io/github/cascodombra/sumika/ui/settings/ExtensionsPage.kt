@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.settings
 
+import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -159,6 +160,7 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
         }
     }
 
+    Refreshable(refreshing, onRefresh = { scope.launch { manager.refreshAvailable() } }, enabled = stores.isNotEmpty()) {
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp)) {
         item { PageHeader(stringResource(if (anime) R.string.anime_extensions_title else R.string.settings_extensions), stringResource(R.string.back), onBack, inset = 16.dp) }
         item {
@@ -244,6 +246,7 @@ internal fun ExtensionsPage(onBack: () -> Unit) {
                 AvailableRow(item, manager.supportedLibs, busy = working[item.pkg] == true) { run(item.pkg) { manager.installAvailable(item) } }
             }
         }
+    }
     }
 
     if (langDialog) {

@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.ui.common.steadyStatusBarHeight
+import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.image.CoverColorEffect
 import io.github.cascodombra.sumika.ui.common.TagChips
 import io.github.cascodombra.sumika.ui.home.HomePrefs
@@ -201,7 +203,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     }
     val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
     val extensions by engine.extensions.extensions.collectAsStateWithLifecycle()
-    val favorites = remember(extensions) { AppPrefs.favoriteSources(context, true).mapNotNull { library.source(it) as? AnimeCatalogueSource } }
+    val favorites = remember(extensions, AppPrefs.favoriteChanges) { AppPrefs.favoriteSources(context, true).mapNotNull { library.source(it) as? AnimeCatalogueSource } }
     val scope = rememberCoroutineScope()
     val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("ANIME", hiddenKeys, shownRows)
     val becauseOf = discovery.source
@@ -212,6 +214,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val pick = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.dailyPick(visibleRows.orEmpty()) }
     val search: (String) -> Unit = { AnimeNav.pendingSearch = it; onOpenExplore() }
 
+    Refreshable(io.github.cascodombra.sumika.ui.home.HomeRefresh.anime.running, onRefresh = { io.github.cascodombra.sumika.ui.home.HomeRefresh.anime.ask() }) {
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
         val list = visibleHistory.orEmpty()
@@ -279,6 +282,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                 favorites.forEach { src ->
                     item(key = "popular-${src.id}") {
                         io.github.cascodombra.sumika.ui.home.PopularSection(
+                            io.github.cascodombra.sumika.ui.home.HomeRefresh.anime,
                             sourceId = src.id,
                             sourceName = src.name,
                             options = remember(src) {
@@ -355,11 +359,12 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
             }
         }
         // Only once the page has its content (alone it flashed as a different screen), and never under the empty-page message.
-        if (!nothingYet && HomeRow.POPULAR in shownRows && favorites.isEmpty() && extensions.isNotEmpty() && visibleHistory != null && visibleRows != null) {
+        if (!nothingYet && HomeRow.POPULAR in shownRows && favorites.isEmpty() && extensions.isNotEmpty() && visibleHistory != null && visibleRows != null && discovery.settled) {
             item(key = "popular-hint") {
                 HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.anime_favorite_hint_body))
             }
         }
+    }
     }
 }
 
@@ -437,10 +442,12 @@ fun AnimeLibrary() {
     val engine = engine()
     val library = engine.library
     // Started again with the incognito session, so the badges of one are never shown in the other.
-    val session by Incognito.session.collectAsStateWithLifecycle()
-    val rows by key(session?.id) { remember { library.library() }.collectAsStateWithLifecycle(null) }
-    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
-    val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    val rows by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.library", library) { library.library() }
+    // Shared with Home. Until the hidden categories are known no series is drawn: a hidden one could show for a moment.
+    val categoriesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.categories", library) { library.categories() }
+    val linkListState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.links", library) { library.categoryLinks() }
+    val categories = categoriesState.orEmpty()
+    val linkList = linkListState.orEmpty()
     val progress by engine.updater.progress.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableStateOf(AnimeFilter.ALL) }
@@ -455,12 +462,12 @@ fun AnimeLibrary() {
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
     val visibleCats = remember(categories, hiddenRevealed) { visibleCategories(categories, hiddenRevealed) { it.hidden } }
-    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed) {
-        rows?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.anime.id } }
+    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed, categoriesState, linkListState) {
+        rows?.takeIf { hiddenRevealed || (categoriesState != null && linkListState != null) }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.anime.id } }
     }
     val activeCategory = category?.takeIf { id -> visibleCats.any { it.id == id } }
     LaunchedEffect(visibleCats, category) {
-        if (category != null && visibleCats.none { it.id == category }) category = null
+        if (categoriesState != null && category != null && visibleCats.none { it.id == category }) category = null
     }
     val shown = remember(visibleRows, filter, sort, ascending, activeCategory, links, query) {
         arrangeAnime(visibleRows.orEmpty(), filter, sort, ascending, activeCategory, links, query)
@@ -499,6 +506,7 @@ fun AnimeLibrary() {
             }
         }
     }
+    Refreshable(progress.running, onRefresh = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }, enabled = !visibleRows.isNullOrEmpty(), long = true) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(108.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
@@ -529,7 +537,7 @@ fun AnimeLibrary() {
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
+            if (categoriesState == null) Spacer(Modifier.height(40.dp)) else CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             SearchField(
@@ -575,6 +583,7 @@ fun AnimeLibrary() {
             ) { AnimeNav.openAnime = row.anime.id }
         }
     }
+    }
     if (bulkMigrating) AnimeBulkMigrate(visibleRows.orEmpty()) { bulkMigrating = false }
     if (newCategory) {
         NameDialog(stringResource(R.string.categories_add), "", onDismiss = { newCategory = false }) { name ->
@@ -612,7 +621,7 @@ private fun AnimeDownloadsPage() {
         state.entries.mapNotNull { (id, s) -> if (s is EpisodeDownload.Done) id to s.bytes else null }.toMap()
     }
     val totalBytes = remember(doneMap) { doneMap.values.sum() }
-    var wifiOnly by remember { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.downloadWifiOnly(context)) }
+    var wifiOnly by remember(AppPrefs.downloadChanges) { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.downloadWifiOnly(context)) }
     var labels by remember { mutableStateOf<Map<Long, Pair<String, String>>>(emptyMap()) }
     var groups by remember { mutableStateOf<List<AnimeDownloadGroup>>(emptyList()) }
 
@@ -923,13 +932,16 @@ private fun AnimeUpdatesPage() {
     val library = engine.library
     val res = context.resources
     val updates by remember { library.updates() }.collectAsStateWithLifecycle(null)
-    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
-    val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    // Shared with Home. Until the hidden categories are known no series is drawn: a hidden one could show for a moment.
+    val categoriesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.categories", library) { library.categories() }
+    val linkListState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.links", library) { library.categoryLinks() }
+    val categories = categoriesState.orEmpty()
+    val linkList = linkListState.orEmpty()
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
-    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed) {
-        updates?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.episode.animeId } }
+    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed, categoriesState, linkListState) {
+        updates?.takeIf { hiddenRevealed || (categoriesState != null && linkListState != null) }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.episode.animeId } }
     }
     val progress by engine.updater.progress.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -946,6 +958,8 @@ private fun AnimeUpdatesPage() {
                 }
             }
         },
+        onRefresh = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } },
+        refreshing = progress.running,
     ) {
         if (progress.running) item {
             Text(stringResource(R.string.updates_checking, progress.done, progress.total), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
@@ -982,13 +996,16 @@ private fun AnimeHistoryPage() {
     val library = engine().library
     val res = context.resources
     val history by remember { library.history() }.collectAsStateWithLifecycle(null)
-    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
-    val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    // Shared with Home. Until the hidden categories are known no series is drawn: a hidden one could show for a moment.
+    val categoriesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.categories", library) { library.categories() }
+    val linkListState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("anime.links", library) { library.categoryLinks() }
+    val categories = categoriesState.orEmpty()
+    val linkList = linkListState.orEmpty()
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
-    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed) {
-        history?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.anime.id } }
+    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed, categoriesState, linkListState) {
+        history?.takeIf { hiddenRevealed || (categoriesState != null && linkListState != null) }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.anime.id } }
     }
     val scope = rememberCoroutineScope()
     var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
@@ -1092,7 +1109,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         }
     }
 
-    val a = anime ?: return
+    val a = anime ?: return Box(Modifier.fillMaxSize().background(SumikaColors.background))
     val source = library.source(a.source)
     var migrating by remember { mutableStateOf(false) }
     var editNote by remember { mutableStateOf(false) }
@@ -1201,6 +1218,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
 
     val listGlass = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
+    Refreshable(refreshing, onRefresh = { refreshTick++ }, enabled = !selecting, top = steadyStatusBarHeight()) {
     LazyColumn(
         Modifier.fillMaxSize().then(if (selecting) Modifier.hazeSource(listGlass) else Modifier).background(SumikaColors.background),
         contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else 24.dp),
@@ -1370,6 +1388,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 }
             }
         }
+    }
     }
     io.github.cascodombra.sumika.ui.common.SelectionBar(
         glass = listGlass,

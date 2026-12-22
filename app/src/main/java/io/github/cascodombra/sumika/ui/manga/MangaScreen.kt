@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import io.github.cascodombra.sumika.ui.common.Refreshable
+import io.github.cascodombra.sumika.ui.common.steadyStatusBarHeight
 import io.github.cascodombra.sumika.image.CoverColorEffect
 import io.github.cascodombra.sumika.ui.common.TagChips
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
@@ -236,6 +238,7 @@ fun MangaScreen(
 
     val listGlass = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
+    Refreshable(refreshing, onRefresh = { refreshTick++ }, enabled = !selecting, top = steadyStatusBarHeight()) {
     LazyColumn(
         Modifier.fillMaxSize().then(if (selecting) Modifier.hazeSource(listGlass) else Modifier).background(SumikaColors.background),
         contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else 24.dp),
@@ -381,6 +384,7 @@ fun MangaScreen(
                 }
             }
         }
+    }
     }
     io.github.cascodombra.sumika.ui.common.SelectionBar(
         glass = listGlass,

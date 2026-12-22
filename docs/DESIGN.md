@@ -56,3 +56,14 @@ inside the app; the launcher icon has eight colour variants chosen in Settings.
 All the other icons are our own set, `SumikaIcons`: a rounded 1.8 line on a 24 grid. Solid versions only mark
 what is active (open tab, favourite) and the playback controls. Do not mix in Material icons;
 the only one kept, by choice, is the compass of the Explore tab.
+
+## Motion
+
+- **Tabs and Manga | Anime** change in one frame: only the pill slides. **Pages** opened from a screen (series, See all, settings, reader) slide in over it and slide out on Back; the bar stays where it is.
+- A page is built out of sight first, then moves. Nothing heavy starts during the movement.
+- What changes the whole window (rotation, system bars) waits until the page covers the screen: `LocalPageShown`.
+- A sleeping page never shows what is no longer true: incognito, hidden categories and starred sources are followed also while asleep.
+- Never draw a list before it is known what must stay hidden, and never show a hint card before the rows above it have settled.
+- **Pull down** refreshes only where something new can come from the network (Home, Library, Updates, series, catalogues, extensions with a repository). Settings, History, Downloads, Categories and the readers have no gesture. The bottom of a catalogue loads more by itself.
+- What counts time (next episode) follows the clock frame by frame, drawn and not laid out again; it also works with "remove animations".
+- Motion that nobody sees costs nothing: no clock, collector or request runs for a covered or sleeping page.

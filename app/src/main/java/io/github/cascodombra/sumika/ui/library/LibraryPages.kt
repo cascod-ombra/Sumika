@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.library
 
+import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Checkbox
@@ -82,11 +83,15 @@ fun SubPage(
     title: String,
     onBack: () -> Unit,
     actions: @Composable () -> Unit = {},
+    /** Pulling the list down; null for what is read from the phone. */
+    onRefresh: (() -> Unit)? = null,
+    refreshing: Boolean = false,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(SumikaColors.background).steadyStatusBarPadding()) {
         PageHeader(title, stringResource(R.string.back), onBack, actions = { actions() })
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp), content = content)
+        val list = @Composable { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp), content = content) }
+        if (onRefresh == null) list() else Refreshable(refreshing, onRefresh, long = true) { list() }
     }
 }
 
@@ -124,17 +129,20 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
     val app = context.applicationContext as SumikaApplication
     val scope = rememberCoroutineScope()
     val updates by remember { app.library.updates() }.collectAsStateWithLifecycle(null)
-    val categories by remember { app.library.categories() }.collectAsStateWithLifecycle(emptyList())
-    val linkList by remember { app.library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    // Shared with Home. Until the hidden categories are known no series is drawn: a hidden one could show for a moment.
+    val categoriesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("manga.categories", app.library) { app.library.categories() }
+    val linkListState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("manga.links", app.library) { app.library.categoryLinks() }
+    val categories = categoriesState.orEmpty()
+    val linkList = linkListState.orEmpty()
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
-    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed) {
-        updates?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId } }
+    val visibleUpdates = remember(updates, links, hiddenIds, hiddenRevealed, categoriesState, linkListState) {
+        updates?.takeIf { hiddenRevealed || (categoriesState != null && linkListState != null) }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId } }
     }
     val progress by app.libraryUpdater.progress.collectAsState()
-    val visibleFoundCount = remember(progress.found, links, hiddenIds, hiddenRevealed) {
-        filterHiddenSeries(progress.found, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId }.size
+    val visibleFoundCount = remember(progress.found, links, hiddenIds, hiddenRevealed, categoriesState, linkListState) {
+        if (!hiddenRevealed && (categoriesState == null || linkListState == null)) 0 else filterHiddenSeries(progress.found, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId }.size
     }
     val res = context.resources
     SubPage(
@@ -145,6 +153,8 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
                 Icon(SumikaIcons.Refresh, stringResource(R.string.library_check_updates), tint = SumikaColors.textPrimary)
             }
         },
+        onRefresh = { scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) } },
+        refreshing = progress.running,
     ) {
         item {
             Column(Modifier.padding(horizontal = 16.dp)) {
@@ -215,13 +225,16 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
     val app = context.applicationContext as SumikaApplication
     val scope = rememberCoroutineScope()
     val history by remember { app.library.history() }.collectAsStateWithLifecycle(null)
-    val categories by remember { app.library.categories() }.collectAsStateWithLifecycle(emptyList())
-    val linkList by remember { app.library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    // Shared with Home. Until the hidden categories are known no series is drawn: a hidden one could show for a moment.
+    val categoriesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("manga.categories", app.library) { app.library.categories() }
+    val linkListState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("manga.links", app.library) { app.library.categoryLinks() }
+    val categories = categoriesState.orEmpty()
+    val linkList = linkListState.orEmpty()
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
-    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed) {
-        history?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.manga.id } }
+    val visibleHistory = remember(history, links, hiddenIds, hiddenRevealed, categoriesState, linkListState) {
+        history?.takeIf { hiddenRevealed || (categoriesState != null && linkListState != null) }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.manga.id } }
     }
     var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val res = context.resources
@@ -286,7 +299,7 @@ fun DownloadsPage(onBack: () -> Unit) {
     val queue by app.downloads.queue.collectAsStateWithLifecycle()
     val downloaded by app.downloads.downloaded.collectAsStateWithLifecycle()
     val size = remember(downloaded) { app.downloads.sizeBytes() }
-    var wifiOnly by remember { mutableStateOf(io.github.cascodombra.sumika.AppPrefs.downloadWifiOnly(context)) }
+    var wifiOnly by remember(io.github.cascodombra.sumika.AppPrefs.downloadChanges) { mutableStateOf(io.github.cascodombra.sumika.AppPrefs.downloadWifiOnly(context)) }
     SubPage(
         title = stringResource(R.string.library_downloads),
         onBack = onBack,

@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.home
 
+import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
@@ -125,7 +126,7 @@ fun MangaHome(
     }
     val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
     val extensions by app.extensions.extensions.collectAsStateWithLifecycle()
-    val favorites = remember(extensions) { AppPrefs.favoriteSources(context, false).mapNotNull { library.source(it) as? CatalogueSource } }
+    val favorites = remember(extensions, AppPrefs.favoriteChanges) { AppPrefs.favoriteSources(context, false).mapNotNull { library.source(it) as? CatalogueSource } }
     val discovery = io.github.cascodombra.sumika.ui.home.rememberSuggestions("MANGA", hiddenKeys, shownRows)
     val becauseOf = discovery.source
     val because = discovery.because
@@ -135,6 +136,7 @@ fun MangaHome(
     val pick = remember(visibleRows) { dailyPick(visibleRows.orEmpty()) }
 
 
+    Refreshable(HomeRefresh.manga.running, onRefresh = { HomeRefresh.manga.ask() }) {
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item { header() }
         val list = visibleHistory.orEmpty()
@@ -199,6 +201,7 @@ fun MangaHome(
                 favorites.forEach { src ->
                     item(key = "popular-${src.id}") {
                         PopularSection(
+                            HomeRefresh.manga,
                             sourceId = src.id,
                             sourceName = src.name,
                             options = remember(src) {
@@ -271,12 +274,13 @@ fun MangaHome(
                 EmptyState(stringResource(R.string.home_empty_title), stringResource(R.string.home_empty_body), icon = SumikaIcons.Book)
             }
         }
-        // Only once the page has its content (alone it flashed as a different screen), and never under the empty-page message.
-        if (!nothingYet && HomeRow.POPULAR in shownRows && favorites.isEmpty() && visibleHistory != null && visibleRows != null) {
+        // Only once the page has its content (alone it flashed as a different screen, then the rows pushed it down), and never under the empty-page message.
+        if (!nothingYet && HomeRow.POPULAR in shownRows && favorites.isEmpty() && visibleHistory != null && visibleRows != null && discovery.settled) {
             item(key = "popular-hint") {
                 HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.home_favorite_hint_body))
             }
         }
+    }
     }
 }
 
@@ -335,7 +339,7 @@ fun HomeHeader(switch: @Composable () -> Unit) {
 /** Quiet while off; filled with the accent while on, so it is noticed when it matters. */
 @Composable
 private fun IncognitoToggle() {
-    val session by Incognito.session.collectAsStateWithLifecycle()
+    val session = rememberIncognitoId()
     val on = session != null
     val title = stringResource(R.string.settings_incognito)
     Box(

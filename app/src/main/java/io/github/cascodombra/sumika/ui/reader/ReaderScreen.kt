@@ -1,5 +1,10 @@
 package io.github.cascodombra.sumika.ui.reader
 
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.sumikaGlass
 import io.github.cascodombra.sumika.designsystem.components.GlassDark
@@ -158,6 +163,7 @@ import io.github.cascodombra.sumika.data.Incognito
 import io.github.cascodombra.sumika.data.ChapterEntity
 import io.github.cascodombra.sumika.data.MangaEntity
 import io.github.cascodombra.sumika.data.ReaderMode
+import io.github.cascodombra.sumika.ui.common.LocalPageShown
 import io.github.cascodombra.sumika.designsystem.theme.DarkColors
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.net.NetworkCost
@@ -208,9 +214,11 @@ fun ReaderScreen(startChapterId: Long, onBack: () -> Unit) {
             if (cache != null && cache.size > 8L * 1024 * 1024) cache.trimToSize(8L * 1024 * 1024)
         }
     }
-    Immersive(settings.fullscreen)
+    // Only while the reader is the one on screen: before, the Home behind it would turn or lose its bars.
+    val shown = LocalPageShown.current
+    if (shown) Immersive(settings.fullscreen)
     KeepScreenOn(settings.keepScreenOn)
-    ApplyOrientation(effectiveOrientation)
+    if (shown) ApplyOrientation(effectiveOrientation)
     Box(Modifier.fillMaxSize().background(backgroundColor(effectiveBackground, ThemeState.light))) {
         key(chapterId) {
             ChapterReader(
@@ -632,6 +640,7 @@ private fun LoadedReader(
                 autoSpeedDp = if (autoRunning && !touching && !showUi) settings.autoScrollSpeed else 0,
                 holdEnabled = settings.holdToScroll && !showUi,
                 holdSpeedDp = holdScrollSpeedDp(settings.holdScrollSpeed),
+                edgesTurn = settings.tapZones,
                 onAutoEnd = { autoRunning = false },
                 onJumped = { jumpToStrip = null },
                 onPage = { current = it; anchorPage = it; atEnd = false },
@@ -1057,6 +1066,8 @@ private fun StripReader(
     autoSpeedDp: Int,
     holdEnabled: Boolean,
     holdSpeedDp: Int,
+    /** With tap zones on, the edges turn pages at once and only the centre waits for a second tap. */
+    edgesTurn: Boolean,
     onAutoEnd: () -> Unit,
     onJumped: () -> Unit,
     onPage: (Int) -> Unit,
@@ -1069,6 +1080,9 @@ private fun StripReader(
     val currentSize by rememberUpdatedState(size)
     var holdDirection by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
+    val zoom = remember(loader, list) { StripZoom(list) }
+    val scope = rememberCoroutineScope()
+    val currentOnTap by rememberUpdatedState(onTap)
     LaunchedEffect(list) {
         snapshotFlow {
             val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -1087,12 +1101,12 @@ private fun StripReader(
     LaunchedEffect(jumpTo) {
         val target = jumpTo
         if (target != null) {
-            val step = (size.height * 0.8f)
+            val step = size.height * 0.8f / zoom.scale
             when {
                 // Tocco in alto o in basso: scorre di quasi uno schermo, non di una pagina intera.
-                target == list.firstVisibleItemIndex + 1 && step > 0 -> list.animateScrollBy(step)
-                target == list.firstVisibleItemIndex - 1 && step > 0 -> list.animateScrollBy(-step)
-                else -> list.scrollToItem(target.coerceIn(0, count))
+                target == list.firstVisibleItemIndex + 1 && step > 0 -> zoom.finish(step - list.animateScrollBy(step))
+                target == list.firstVisibleItemIndex - 1 && step > 0 -> zoom.finish(-step - list.animateScrollBy(-step))
+                else -> { list.scrollToItem(target.coerceIn(0, count)); zoom.toTop() }
             }
         }
         onJumped()
@@ -1106,8 +1120,10 @@ private fun StripReader(
             val now = withFrameNanos { it }
             if (last != 0L) {
                 val dy = pxPerSecond * (now - last) / 1_000_000_000f
-                list.scroll { scrollBy(dy) }
-                if (!list.canScrollForward) { onAutoEnd(); break }
+                var rest = 0f
+                list.scroll { rest = dy - scrollBy(dy / zoom.scale) * zoom.scale }
+                val moved = zoom.zoomed && zoom.scrollRest(-rest) != 0f
+                if (!list.canScrollForward && !moved) { onAutoEnd(); break }
             }
             last = now
         }
@@ -1121,7 +1137,9 @@ private fun StripReader(
             val now = withFrameNanos { it }
             if (last != 0L) {
                 val dy = pxPerSecond * (now - last) / 1_000_000_000f
-                list.scroll { scrollBy(dy) }
+                var rest = 0f
+                list.scroll { rest = dy - scrollBy(dy / zoom.scale) * zoom.scale }
+                if (zoom.zoomed && zoom.scrollRest(-rest) != 0f) { last = now; continue }
                 if (holdDirection > 0 && !list.canScrollForward) break
                 if (holdDirection < 0 && !list.canScrollBackward) break
             }
@@ -1129,13 +1147,16 @@ private fun StripReader(
         }
     }
     val side = (size.width * look.sidePercent / 100f)
-    LazyColumn(
-        state = list,
-        verticalArrangement = Arrangement.spacedBy(look.gapDp.dp),
-        contentPadding = PaddingValues(horizontal = with(density) { side.toDp() }),
-        modifier = Modifier
+    // Pages are read again in full detail only while zoomed, and only once the zoom has settled.
+    val sharp by produceState(false, zoom) {
+        snapshotFlow { zoom.scale > 1.2f }.collectLatest { on -> if (on) delay(150); value = on }
+    }
+    Box(
+        Modifier
             .fillMaxSize()
-            .onSizeChanged { size = it }
+            .clipToBounds()
+            .onSizeChanged { size = it; zoom.size = it }
+            .pointerInput(zoom) { detectStripZoom(zoom, scope) }
             .pointerInput(holdEnabled) {
                 if (!holdEnabled) {
                     holdDirection = 0
@@ -1178,15 +1199,49 @@ private fun StripReader(
                     }
                 }
             }
-            .pointerInput(Unit) { detectTapGestures { onTap(zoneOf(it, size, ReaderMode.LONG_STRIP)) } },
+            .pointerInput(zoom, edgesTurn) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    // Moving a zoomed page sideways is not a tap: the list, which scrolls only up and down, does not take it.
+                    if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) return@awaitEachGesture
+                    up.consume()
+                    val zone = zoneOf(up.position, currentSize, ReaderMode.LONG_STRIP)
+                    if (edgesTurn && zone != Zone.MENU) { currentOnTap(zone); return@awaitEachGesture }
+                    val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown() }
+                    if (second == null) { currentOnTap(zone); return@awaitEachGesture }
+                    val lifted = waitForUpOrCancellation()
+                    if (lifted == null) currentOnTap(zone) else { lifted.consume(); zoom.toggle(scope, lifted.position) }
+                }
+            },
     ) {
-        items(count, key = { it }) { index -> StripPage(loader, index, look) }
-        item(key = "end") { Box(Modifier.fillMaxWidth().height(420.dp)) { end() } }
+        LazyColumn(
+            state = list,
+            verticalArrangement = Arrangement.spacedBy(look.gapDp.dp),
+            contentPadding = PaddingValues(horizontal = with(density) { side.toDp() }),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = zoom.scale; scaleY = zoom.scale
+                    translationX = zoom.pan.x; translationY = zoom.pan.y
+                }
+                .nestedScroll(zoom),
+        ) {
+            items(count, key = { it }) { index -> StripPage(loader, index, look, if (sharp) size.width - 2 * side else null) }
+            item(key = "end") { Box(Modifier.fillMaxWidth().height(420.dp)) { end() } }
+        }
     }
 }
 
 @Composable
-private fun StripPage(loader: PageLoader, index: Int, look: PageLook) {
+private fun StripPage(
+    loader: PageLoader,
+    index: Int,
+    look: PageLook,
+    /** While zoomed, how wide the page is laid out: only a wider file has more detail to show. */
+    zoomedWidth: Float?,
+) {
     val state by loader.state(index).collectAsState()
     when (val s = state) {
         is PageState.Ready -> {
@@ -1197,7 +1252,8 @@ private fun StripPage(loader: PageLoader, index: Int, look: PageLook) {
                 Box(Modifier.fillMaxWidth().height(520.dp))
                 return
             }
-            val ratio = remember(shown) { imageRatio(shown) }
+            val bounds = remember(shown) { imageBounds(shown) }
+            val ratio = bounds?.let { it.width.toFloat() / it.height }
             val context = androidx.compose.ui.platform.LocalContext.current
             // Very tall strips (some webtoons put a whole chapter in one image) are decoded at most
             // MAX_STRIP_HEIGHT pixels tall: a full-width bitmap of them could take hundreds of MB.
@@ -1208,13 +1264,24 @@ private fun StripPage(loader: PageLoader, index: Int, look: PageLook) {
                     .size(coil3.size.Size((MAX_STRIP_HEIGHT * r).toInt().coerceAtLeast(1), MAX_STRIP_HEIGHT))
                     .build()
             }
-            AsyncImage(
-                model = model,
-                contentDescription = null,
-                contentScale = ContentScale.FillWidth,
-                colorFilter = look.filter,
-                modifier = Modifier.fillMaxWidth().let { if (ratio != null) it.aspectRatio(ratio) else it },
-            )
+            val shape = Modifier.fillMaxWidth().let { if (ratio != null) it.aspectRatio(ratio) else it }
+            Box {
+                AsyncImage(
+                    model = model, contentDescription = null, contentScale = ContentScale.FillWidth,
+                    colorFilter = look.filter, modifier = shape,
+                )
+                // Normally a page is decoded as wide as the screen. Zoomed, its full detail is laid over it when
+                // ready, and dropped (never kept in the cache) when the zoom ends.
+                if (zoomedWidth != null && bounds != null && bounds.width > zoomedWidth && ratio != null && ratio >= TALL_RATIO) AsyncImage(
+                    model = remember(shown) {
+                        coil3.request.ImageRequest.Builder(context).data(shown)
+                            .size(coil3.size.Size(MAX_SHARP_WIDTH, coil3.size.Dimension.Undefined))
+                            .memoryCachePolicy(coil3.request.CachePolicy.DISABLED).build()
+                    },
+                    contentDescription = null, contentScale = ContentScale.FillWidth,
+                    colorFilter = look.filter, modifier = Modifier.matchParentSize(),
+                )
+            }
         }
         else -> PagePlaceholder(index, s, onRetry = { loader.retry(index) }, modifier = Modifier.fillMaxWidth().height(520.dp))
     }
@@ -1224,10 +1291,15 @@ private fun StripPage(loader: PageLoader, index: Int, look: PageLook) {
 private const val TALL_RATIO = 0.25f
 private const val MAX_STRIP_HEIGHT = 12000
 
-private fun imageRatio(file: File): Float? {
+/** Widest a page is decoded while zoomed. */
+private const val MAX_SHARP_WIDTH = 2400
+
+private fun imageRatio(file: File): Float? = imageBounds(file)?.let { it.width.toFloat() / it.height }
+
+private fun imageBounds(file: File): IntSize? {
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, o)
-    return if (o.outWidth > 0 && o.outHeight > 0) o.outWidth.toFloat() / o.outHeight else null
+    return if (o.outWidth > 0 && o.outHeight > 0) IntSize(o.outWidth, o.outHeight) else null
 }
 
 @Composable

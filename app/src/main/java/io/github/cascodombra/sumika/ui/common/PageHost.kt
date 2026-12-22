@@ -1,6 +1,5 @@
 package io.github.cascodombra.sumika.ui.common
 
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -10,7 +9,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,8 @@ fun <T : Any> PageHost(
         page = value
     }
     val open = value != null
+    // Already open when the host appears (rotation, unlock): there is no way in to wait for.
+    var settled by remember { mutableStateOf(value != null) }
     LaunchedEffect(open) {
         if (open) {
             if (preparing) {
@@ -78,20 +82,25 @@ fun <T : Any> PageHost(
                 preparing = false
             }
             shown.animateTo(1f, tween(ENTER_MS, easing = Settle))
+            settled = true
             onCovered(true)
         } else {
             onCovered(false)
+            settled = false
             preparing = false
             shown.animateTo(0f, tween(EXIT_MS, easing = Settle))
             page = null
         }
     }
     val current = page ?: return
-    // Until it can be seen, and on its way out, a page takes neither touches nor (leaving) Back presses: a second
-    // tap on a cover must not press a button nobody sees yet.
-    val lifecycle = LocalLifecycleOwner.current
-    val backOwner = LocalOnBackPressedDispatcherOwner.current
-    val idle = remember(lifecycle) { IdleBackOwner(lifecycle) }
+    // On its way out a page takes neither touches nor Back presses: its lifecycle stops at CREATED, like a sleeping screen.
+    val parent = LocalLifecycleOwner.current
+    val owner = remember(parent) { CappedLifecycleOwner(parent.lifecycle).also { it.active = open } }
+    DisposableEffect(owner) {
+        owner.attach()
+        onDispose { owner.detach() }
+    }
+    SideEffect { owner.active = open }
     Box(
         Modifier.zIndex(if (preparing) -1f else 0f)
             .then(if (haze != null) Modifier.hazeSource(haze, zIndex = if (preparing) -1f else 0f) else Modifier)
@@ -100,13 +109,20 @@ fun <T : Any> PageHost(
                 if (preparing) return@graphicsLayer
                 if (motion == PageMotion.PUSH) translationX = ((1f - shown.value) * size.width).roundToInt().toFloat() else alpha = shown.value
             }
-            .then(if (open && !preparing) Modifier else Modifier.pointerInput(Unit) {
-                awaitEachGesture { awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-            }),
+            // An open page keeps every touch, also where it has nothing to press: the screen behind is still there.
+            .pointerInput(open && !preparing) {
+                if (!open || preparing) awaitEachGesture { awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+            },
     ) {
-        CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides (if (open) backOwner ?: idle else idle)) { content(current) }
+        CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalPageShown provides (open && settled)) { content(current) }
     }
 }
+
+/**
+ * False until a page covers the screen before it, and on its way out. What changes the whole
+ * window (rotation, system bars) waits for it, or the screen before would change under the user's eyes.
+ */
+val LocalPageShown = compositionLocalOf { true }
 
 /** A screen and the page opened from it: behind the page the screen keeps its place but is neither measured nor drawn. */
 @Composable

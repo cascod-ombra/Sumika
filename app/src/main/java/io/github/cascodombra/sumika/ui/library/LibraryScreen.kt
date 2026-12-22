@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.ui.library
 
+import androidx.compose.foundation.layout.height
+import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,7 +39,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import io.github.cascodombra.sumika.data.Incognito
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -132,10 +133,12 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     val library = app.library
     val scope = rememberCoroutineScope()
     // Started again with the incognito session, so the badges of one are never shown in the other.
-    val session by Incognito.session.collectAsStateWithLifecycle()
-    val rows by key(session?.id) { remember { library.library() }.collectAsStateWithLifecycle(null) }
-    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
-    val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
+    val rows by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("manga.library", library) { library.library() }
+    // Shared with Home. Until the hidden categories are known no series is drawn: a hidden one could show for a moment.
+    val categoriesState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("manga.categories", library) { library.categories() }
+    val linkListState by io.github.cascodombra.sumika.ui.home.rememberHomeFeed("manga.links", library) { library.categoryLinks() }
+    val categories = categoriesState.orEmpty()
+    val linkList = linkListState.orEmpty()
     val progress by app.libraryUpdater.progress.collectAsState()
     val downloadedChapters by app.downloads.downloaded.collectAsStateWithLifecycle()
     val downloadedSeries = remember(downloadedChapters) { app.downloads.seriesWithDownloads() }
@@ -151,12 +154,12 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     val hiddenIds = remember(categories) { categories.filter { it.hidden }.mapTo(HashSet()) { it.id } }
     val visibleCats = remember(categories, hiddenRevealed) { visibleCategories(categories, hiddenRevealed) { it.hidden } }
-    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed) {
-        rows?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.manga.id } }
+    val visibleRows = remember(rows, links, hiddenIds, hiddenRevealed, categoriesState, linkListState) {
+        rows?.takeIf { hiddenRevealed || (categoriesState != null && linkListState != null) }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.manga.id } }
     }
     val activeCategory = category?.takeIf { id -> visibleCats.any { it.id == id } }
     LaunchedEffect(visibleCats, category) {
-        if (category != null && visibleCats.none { it.id == category }) category = null
+        if (categoriesState != null && category != null && visibleCats.none { it.id == category }) category = null
     }
     val shown = remember(visibleRows, filter, sort, ascending, activeCategory, links, downloadedSeries, query) {
         val q = query.trim()
@@ -198,6 +201,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
             }
         }
     }
+    Refreshable(progress.running, onRefresh = { scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) } }, enabled = !visibleRows.isNullOrEmpty(), long = true) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(108.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
@@ -229,7 +233,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
+            if (categoriesState == null) Spacer(Modifier.height(40.dp)) else CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             SearchField(
@@ -274,6 +278,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                 onLongClick = { categoriesFor = r.manga.id },
             ) { onOpenManga(r.manga.id) }
         }
+    }
     }
     if (newCategory) {
         io.github.cascodombra.sumika.ui.library.NameDialog(stringResource(R.string.categories_add), "", onDismiss = { newCategory = false }) { name ->

@@ -35,7 +35,8 @@ internal object HomeRowCache {
  * [load] gets the chosen order key; the list is cached per source and order.
  */
 @Composable
-fun <T : Any> PopularSection(
+internal fun <T : Any> PopularSection(
+    refresh: HomeRefresh,
     sourceId: Long,
     sourceName: String,
     options: List<SortOption>,
@@ -51,21 +52,21 @@ fun <T : Any> PopularSection(
     val cached = HomeRowCache.popular[cacheKey]?.second as? List<T>
     var retry by remember(cacheKey) { mutableStateOf(0) }
     var problem by remember(cacheKey) { mutableStateOf<String?>(null) }
-    val list by produceState(cached.orEmpty(), cacheKey, retry) {
+    val list by produceState(cached.orEmpty(), cacheKey, retry, refresh.tick) {
         val hit = HomeRowCache.popular[cacheKey]
         value = cached.orEmpty()
-        if (hit != null && System.currentTimeMillis() - hit.first < HomeRowCache.TTL) return@produceState
+        if (hit != null && refresh.fresh(hit.first)) return@produceState
         problem = null
         try {
-            val fresh = withContext(Dispatchers.IO) { load(sortKey).distinctBy(key) }
+            val fresh = refresh.track { withContext(Dispatchers.IO) { load(sortKey).distinctBy(key) } }
             if (fresh.isNotEmpty()) {
                 HomeRowCache.popular[cacheKey] = System.currentTimeMillis() to fresh
                 value = fresh
-            } else problem = "No titles found."
+            } else if (value.isEmpty()) problem = "No titles found."
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            problem = "Could not load titles."
+            if (value.isEmpty()) problem = "Could not load titles."
         }
     }
     Column {

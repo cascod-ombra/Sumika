@@ -81,11 +81,11 @@ fun LibrarySettingsPage() {
 @Composable
 fun DownloadSettingsPage() {
     val context = LocalContext.current
-    var wifi by remember { mutableStateOf(AppPrefs.downloadWifiOnly(context)) }
+    var wifi by remember(AppPrefs.downloadChanges) { mutableStateOf(AppPrefs.downloadWifiOnly(context)) }
     var parallel by remember { mutableIntStateOf(AppPrefs.downloadParallel(context)) }
     var delete by remember { mutableStateOf(AppPrefs.deleteAfterRead(context)) }
     var animeQuality by remember { mutableStateOf(PlayerSettings.downloadQuality(context)) }
-    var animeWifi by remember { mutableStateOf(PlayerSettings.downloadWifiOnly(context)) }
+    var animeWifi by remember(AppPrefs.downloadChanges) { mutableStateOf(PlayerSettings.downloadWifiOnly(context)) }
     var animeParallel by remember { mutableIntStateOf(PlayerSettings.downloadParallel(context)) }
     var animeDelete by remember { mutableStateOf(PlayerSettings.deleteAfterWatched(context)) }
 

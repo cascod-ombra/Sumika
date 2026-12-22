@@ -27,6 +27,8 @@ internal data class Suggestions(
     val because: List<Recommendation> = emptyList(),
     val trending: List<Recommendation> = emptyList(),
     val source: String? = null,
+    /** AniList has answered, or cannot: nothing more is about to appear among the rows. */
+    val settled: Boolean = false,
 )
 
 internal fun mergeInterests(entries: List<Interest>): List<Interest> {

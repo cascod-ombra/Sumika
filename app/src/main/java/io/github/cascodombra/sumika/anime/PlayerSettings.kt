@@ -1,6 +1,7 @@
 package io.github.cascodombra.sumika.anime
 
 import android.content.Context
+import io.github.cascodombra.sumika.AppPrefs
 
 /** Anime player preferences. All of them work without an account or any server of ours. */
 object PlayerSettings {
@@ -70,7 +71,7 @@ object PlayerSettings {
     fun downloadQuality(c: Context): String = p(c).getString("anime_download_quality", "720") ?: "720"
     fun setDownloadQuality(c: Context, v: String) = p(c).edit().putString("anime_download_quality", v).apply()
     fun downloadWifiOnly(c: Context): Boolean = p(c).getBoolean("anime_download_wifi_only", true)
-    fun setDownloadWifiOnly(c: Context, v: Boolean) = p(c).edit().putBoolean("anime_download_wifi_only", v).apply()
+    fun setDownloadWifiOnly(c: Context, v: Boolean) = p(c).edit().putBoolean("anime_download_wifi_only", v).apply().also { AppPrefs.downloadChanges++ }
     fun downloadParallel(c: Context): Int = p(c).getInt("anime_download_parallel", 1).coerceIn(1, 3)
     fun setDownloadParallel(c: Context, v: Int) = p(c).edit().putInt("anime_download_parallel", v.coerceIn(1, 3)).apply()
     fun deleteAfterWatched(c: Context): Boolean = p(c).getBoolean("anime_delete_after_watched", false)

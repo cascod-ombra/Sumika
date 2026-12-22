@@ -70,7 +70,7 @@ fun ReaderOptions(
                 ChoiceValueRow(stringResource(R.string.ropt_group_mode), stringResource(R.string.ropt_default_mode_hint), ReaderMode.entries, settings.defaultMode, { stringResource(modeLabel(it)) }) { m -> onChange { it.copy(defaultMode = m) } }
             }
             ChoiceValueRow(stringResource(R.string.ropt_page_layout), stringResource(R.string.ropt_page_layout_hint), PageLayout.entries, settings.pageLayout, { stringResource(pageLayoutLabel(it)) }) { v -> onChange { it.copy(pageLayout = v) } }
-            if (settings.pageLayout != PageLayout.SINGLE) {
+            DependentRows(settings.pageLayout != PageLayout.SINGLE) {
                 SwitchRow(stringResource(R.string.ropt_first_page_alone), stringResource(R.string.ropt_first_page_alone_hint), settings.firstPageAlone) { v -> onChange { it.copy(firstPageAlone = v) } }
                 SwitchRow(stringResource(R.string.ropt_swap_double_pages), stringResource(R.string.ropt_swap_double_pages_hint), settings.swapDoublePages) { v -> onChange { it.copy(swapDoublePages = v) } }
             }
@@ -85,11 +85,11 @@ fun ReaderOptions(
 
         CardGroup(stringResource(R.string.ropt_group_controls)) {
             SwitchRow(stringResource(R.string.ropt_tap_zones), stringResource(R.string.ropt_tap_zones_hint), settings.tapZones) { v -> onChange { it.copy(tapZones = v) } }
-            if (settings.tapZones) {
+            DependentRows(settings.tapZones) {
                 SwitchRow(stringResource(R.string.ropt_invert_taps), null, settings.invertTapZones) { v -> onChange { it.copy(invertTapZones = v) } }
             }
             SwitchRow(stringResource(R.string.ropt_volume), stringResource(R.string.ropt_volume_hint), settings.volumeKeys) { v -> onChange { it.copy(volumeKeys = v) } }
-            if (settings.volumeKeys) {
+            DependentRows(settings.volumeKeys) {
                 SwitchRow(stringResource(R.string.ropt_invert_volume), null, settings.invertVolumeKeys) { v -> onChange { it.copy(invertVolumeKeys = v) } }
             }
             SwitchRow(stringResource(R.string.ropt_animate), null, settings.animatePageTurns) { v -> onChange { it.copy(animatePageTurns = v) } }
@@ -105,7 +105,7 @@ fun ReaderOptions(
             Stepper(stringResource(R.string.ropt_strip_gap), settings.stripGap, 0..32, "dp") { v -> onChange { it.copy(stripGap = v) } }
             Stepper(stringResource(R.string.ropt_strip_side), settings.stripSidePadding, 0..25, "%") { v -> onChange { it.copy(stripSidePadding = v) } }
             SwitchRow(stringResource(R.string.ropt_hold_scroll), stringResource(R.string.ropt_hold_scroll_hint), settings.holdToScroll) { v -> onChange { it.copy(holdToScroll = v) } }
-            if (settings.holdToScroll) {
+            DependentRows(settings.holdToScroll) {
                 ChoiceValueRow(stringResource(R.string.ropt_hold_speed), null, HoldScrollSpeed.entries, settings.holdScrollSpeed, { stringResource(holdSpeedLabel(it)) }) { v -> onChange { it.copy(holdScrollSpeed = v) } }
             }
         }
@@ -115,6 +115,16 @@ fun ReaderOptions(
             Stepper(stringResource(R.string.ropt_auto_seconds), settings.autoPageSeconds, 2..60, "s") { v -> onChange { it.copy(autoPageSeconds = v) } }
         }
     }
+}
+
+/** Rows that make sense only with the option above them on: they open and close with it instead of jumping in. */
+@Composable
+private fun DependentRows(visible: Boolean, rows: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible,
+        enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+    ) { Column(content = rows) }
 }
 
 /** Cursore con il valore scritto accanto; il valore si salva quando si lascia il cursore. */

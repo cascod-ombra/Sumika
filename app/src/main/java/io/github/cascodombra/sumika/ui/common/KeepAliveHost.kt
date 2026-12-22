@@ -55,13 +55,13 @@ fun <K : Any> KeepAliveHost(current: K, alive: List<K>, content: @Composable (K)
 internal fun Modifier.asleep(): Modifier = layout { _, _ -> layout(0, 0) {} }
 
 /** Back presses on a sleeping screen go nowhere. */
-internal class IdleBackOwner(owner: LifecycleOwner) : OnBackPressedDispatcherOwner {
+private class IdleBackOwner(owner: LifecycleOwner) : OnBackPressedDispatcherOwner {
     override val onBackPressedDispatcher = OnBackPressedDispatcher()
     override val lifecycle: Lifecycle = owner.lifecycle
 }
 
 /** Follows the parent lifecycle while active; asleep it goes no further than CREATED. */
-private class CappedLifecycleOwner(private val parent: Lifecycle) : LifecycleOwner {
+internal class CappedLifecycleOwner(private val parent: Lifecycle) : LifecycleOwner {
     private val registry = LifecycleRegistry(this)
     override val lifecycle: Lifecycle get() = registry
     private val observer = LifecycleEventObserver { _, _ -> sync() }
