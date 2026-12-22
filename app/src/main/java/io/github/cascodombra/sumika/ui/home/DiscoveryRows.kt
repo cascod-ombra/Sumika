@@ -42,6 +42,8 @@ internal fun rememberSuggestions(
     val session by Incognito.session.collectAsStateWithLifecycle()
     val private = session != null
     if (rows.none { it in SUGGESTED }) return Suggestions()
+    // Trending alone needs neither the lists on the trackers nor what readers of the same series like.
+    val personal = !private && (HomeRow.BECAUSE in rows || HomeRow.RECOMMENDED in rows)
     val app = LocalContext.current.applicationContext as SumikaApplication
     val db = app.library.db
     val local by rememberHomeFeed("interests.$type", db) {
@@ -52,7 +54,7 @@ internal fun rememberSuggestions(
         local?.let { filterHiddenInterests(it, keys) }
     } ?: return Suggestions()
     val accounts by app.tracking.connected.collectAsStateWithLifecycle()
-    val connected = if (private) emptySet() else accounts
+    val connected = if (personal) accounts else emptySet()
     val remote by key(type, connected) {
         produceState(remoteInterests[type]?.takeIf { it.first == connected }?.second?.data.orEmpty(), type, connected) {
             val cached = remoteInterests[type]?.takeIf { it.first == connected }?.second
@@ -90,7 +92,7 @@ internal fun rememberSuggestions(
         }
     }
     if (private) return Suggestions(emptyList(), emptyList(), catalogue?.trending.orEmpty().take(20), null)
-    val seeds = remember(profile) { seedsFor(profile) }
+    val seeds = remember(profile, personal) { if (personal) seedsFor(profile) else emptyList() }
     val ids = seeds.map { it.anilistId to it.malId }
     val related by key(type, ids) {
         produceState(emptyList<Related>(), type, ids) {
@@ -103,7 +105,7 @@ internal fun rememberSuggestions(
             }
         }
     }
-    return remember(profile, related, catalogue) {
+    return remember(profile, seeds, related, catalogue) {
         suggest(profile, seeds, related, catalogue ?: Catalogue(emptyList(), emptyList()))
     }
 }
