@@ -34,6 +34,9 @@ import io.github.cascodombra.sumika.ui.anime.AnimeHome
 import io.github.cascodombra.sumika.ui.anime.AnimeLibrary
 import io.github.cascodombra.sumika.ui.anime.AnimeOverlays
 import io.github.cascodombra.sumika.ui.explore.ExploreRequest
+import io.github.cascodombra.sumika.ui.anime.AnimeLibrarySubPage
+import io.github.cascodombra.sumika.ui.common.PageHost
+import io.github.cascodombra.sumika.ui.common.PageMotion
 import io.github.cascodombra.sumika.ui.home.HomeHeader
 import io.github.cascodombra.sumika.ui.home.HomeHeaderHeight
 import io.github.cascodombra.sumika.ui.home.HomePrefs
@@ -55,15 +58,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import io.github.cascodombra.sumika.ui.common.steadyStatusBarPadding
+import io.github.cascodombra.sumika.ui.common.steadyNavigationBar
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -214,7 +216,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
 
     TrackWindowBlur()
     // Space taken at the bottom by the floating bar and by the system one, so the end of a list clears both.
-    val barInset = TabBarHeight + TabBarMargin * 2 + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val barInset = TabBarHeight + TabBarMargin * 2 + steadyNavigationBar.asPaddingValues().calculateBottomPadding()
     CompositionLocalProvider(LocalGlassSource provides hazeState, LocalBarInset provides barInset) {
     Box(Modifier.fillMaxSize().background(SumikaColors.background)) {
         Box(Modifier.fillMaxSize()) {
@@ -223,7 +225,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                     .fillMaxSize()
                     .hazeSource(hazeState)
                     .background(SumikaColors.background)
-                    .statusBarsPadding(),
+                    .steadyStatusBarPadding(),
             ) {
                 val anime = shown == ContentMode.ANIME
                 // Screens already visited stay asleep instead of being rebuilt on every tab or mode switch;
@@ -233,14 +235,14 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 LaunchedEffect(animeAlive) { if (!animeAlive && !anime) visited.removeAll { it.anime } }
                 if (shown != null) KeepAliveHost(here, visited.toList()) { (screenTab, screenAnime) -> when (screenTab) {
                     Tab.HOME -> if (screenAnime) {
-                        AnimeHome(header = { HomeHeader(modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE }, onOpenLibrary = { tab = Tab.LIBRARY })
+                        AnimeHome(header = { HomeHeader(modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE })
                     } else if (shown != null) {
                         MangaHome(
                             header = { HomeHeader(modeSwitch) },
                             onOpenManga = { openManga = it },
                             onRead = { openChapter = it },
-                            onSeeHistory = { tab = Tab.LIBRARY; libraryPage = LibraryPage.HISTORY },
-                            onSeeUpdates = { tab = Tab.LIBRARY; libraryPage = LibraryPage.UPDATES },
+                            onSeeHistory = { libraryPage = LibraryPage.HISTORY },
+                            onSeeUpdates = { libraryPage = LibraryPage.UPDATES },
                             onOpenCatalogManga = showManga,
                             onBrowseSource = { tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Browse(it) },
                             onSearch = { tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
@@ -269,36 +271,30 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                     enter = fadeIn(tween(120)), exit = fadeOut(tween(180)),
                 ) { BeatVeil(Modifier.fillMaxSize()) }
             }
-            if (tab == Tab.LIBRARY && shown == ContentMode.MANGA) {
-                libraryPage?.let { page ->
-                    Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-                        val back = { libraryPage = null }
-                        when (page) {
-                            LibraryPage.UPDATES -> UpdatesPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
-                            LibraryPage.HISTORY -> HistoryPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
-                            LibraryPage.DOWNLOADS -> DownloadsPage(back)
-                            LibraryPage.CATEGORIES -> CategoriesPage(back)
-                        }
-                    }
+            PageHost(libraryPage.takeIf { shown == ContentMode.MANGA }, hazeState) { page ->
+                val back = { libraryPage = null }
+                when (page) {
+                    LibraryPage.UPDATES -> UpdatesPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
+                    LibraryPage.HISTORY -> HistoryPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
+                    LibraryPage.DOWNLOADS -> DownloadsPage(back)
+                    LibraryPage.CATEGORIES -> CategoriesPage(back)
                 }
             }
+            PageHost(AnimeNav.libraryPage.takeIf { shown == ContentMode.ANIME }, hazeState) { AnimeLibrarySubPage(it) }
         }
-        if (shown == ContentMode.ANIME && AnimeNav.openAnime != null) {
-            Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-                AnimeDetailOverlay(
-                    onGlobalSearch = { AnimeNav.openAnime = null; AnimeNav.pendingSearch = it; tab = Tab.EXPLORE },
-                    onTag = { source, tag -> AnimeNav.openAnime = null; AnimeNav.pendingTag = source to tag; tab = Tab.EXPLORE },
-                )
-            }
+        PageHost(AnimeNav.openAnime.takeIf { shown == ContentMode.ANIME }, hazeState) { id ->
+            AnimeDetailOverlay(
+                id,
+                onGlobalSearch = { AnimeNav.openAnime = null; AnimeNav.pendingSearch = it; tab = Tab.EXPLORE },
+                onTag = { source, tag -> AnimeNav.openAnime = null; AnimeNav.pendingTag = source to tag; tab = Tab.EXPLORE },
+            )
         }
-        openManga?.let { id ->
-            Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-                MangaScreen(
-                    mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it }, onOpenManga = { openManga = it },
-                    onGlobalSearch = { openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
-                    onTag = { source, tag -> openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Tag(source, tag) },
-                )
-            }
+        PageHost(openManga, hazeState) { id ->
+            MangaScreen(
+                mangaId = id, onBack = { openManga = null }, onRead = { openChapter = it }, onOpenManga = { openManga = it },
+                onGlobalSearch = { openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Search(it) },
+                onTag = { source, tag -> openManga = null; tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Tag(source, tag) },
+            )
         }
         GlassTabBar(
             selected = tab,
@@ -313,11 +309,11 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.navigationBars)
+                .windowInsetsPadding(steadyNavigationBar)
                 .padding(horizontal = 16.dp, vertical = TabBarMargin)
                 .sumikaGlass(hazeState),
         )
-        openChapter?.let { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } }
+        PageHost(openChapter, motion = PageMotion.FADE) { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } }
         if (shown == ContentMode.ANIME) AnimeOverlays()
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })

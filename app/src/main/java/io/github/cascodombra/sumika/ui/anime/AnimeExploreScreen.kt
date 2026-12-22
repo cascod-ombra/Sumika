@@ -68,6 +68,8 @@ import io.github.cascodombra.sumika.designsystem.components.NavigationRow
 import io.github.cascodombra.sumika.designsystem.components.PageHeader
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
+import io.github.cascodombra.sumika.ui.common.PageStack
+import io.github.cascodombra.sumika.ui.explore.OpenSource
 import io.github.cascodombra.sumika.designsystem.components.SearchField
 import io.github.cascodombra.sumika.designsystem.components.SectionTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
@@ -131,14 +133,14 @@ fun AnimeExploreScreen(
     }
 
     val open = openId?.let { id -> sources.firstOrNull { it.id == id } }
-    if (open != null) {
-        BackHandler { openId = null; openTag = null }
-        AnimeSourceBrowser(open, openQuery, openTag, onBack = { openId = null; openTag = null }, onOpen = { onOpenAnime(open, it) })
-        return
-    }
-    if (globalQuery.isNotBlank()) BackHandler { globalQuery = ""; query = "" }
+    val closeSource = { openId = null; openTag = null }
+    if (globalQuery.isNotBlank()) BackHandler(enabled = open == null) { globalQuery = ""; query = "" }
+    BackHandler(enabled = open != null) { closeSource() }
 
-    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
+    PageStack(
+        page = open?.let { OpenSource(it, openQuery, openTag) },
+        pageContent = { (source, text, tag) -> AnimeSourceBrowser(source, text, tag, onBack = closeSource, onOpen = { onOpenAnime(source, it) }) },
+    ) { LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item {
             ScreenHeader(stringResource(R.string.tab_explore)) {
                 if (allLangs.size > 1) IconButton(onClick = { showLangs = true }) {
@@ -189,7 +191,7 @@ fun AnimeExploreScreen(
                 NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).animeEngine().extensions.iconOf(source.id)) }, title = source.name, subtitle = io.github.cascodombra.sumika.ui.common.englishName(source.lang())) { openQuery = ""; openId = source.id }
             }
         }
-    }
+    } }
 }
 
 private fun AnimeSource.lang(): String = lang

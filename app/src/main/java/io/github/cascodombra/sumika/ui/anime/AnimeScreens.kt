@@ -153,7 +153,7 @@ private fun engine(): AnimeEngine {
 
 /** Anime Home: same sections as manga, with watch time and last watched on everything. */
 @Composable
-fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenLibrary: () -> Unit) {
+fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val context = LocalContext.current
     val engine = engine()
     val library = engine.library
@@ -244,7 +244,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 if (list.isNotEmpty()) {
                     item(key = "history") {
                         Column {
-                            SectionHeader(stringResource(R.string.anime_recent), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY; onOpenLibrary() }
+                            SectionHeader(stringResource(R.string.anime_recent), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.HISTORY }
                             CoverRow(list, key = { it.anime.id }) { h ->
                                 CoverCard(
                                     title = h.anime.title,
@@ -261,7 +261,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 if (newEpisodes.isNotEmpty()) {
                     item(key = "updates") {
                         Column {
-                            SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES; onOpenLibrary() }
+                            SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES }
                             CoverRow(newEpisodes, key = { it.episode.id }) { u ->
                                 CoverCard(
                                     title = u.animeTitle,
@@ -433,13 +433,6 @@ private fun arrangeAnime(
 /** Anime library: the same layout and controls as the manga Library (shared components in ui/library). */
 @Composable
 fun AnimeLibrary() {
-    when (AnimeNav.libraryPage) {
-        AnimeLibraryPage.UPDATES -> { AnimeUpdatesPage(); return }
-        AnimeLibraryPage.HISTORY -> { AnimeHistoryPage(); return }
-        AnimeLibraryPage.DOWNLOADS -> { AnimeDownloadsPage(); return }
-        AnimeLibraryPage.CATEGORIES -> { AnimeCategoriesPage(); return }
-        null -> Unit
-    }
     val context = LocalContext.current
     val engine = engine()
     val library = engine.library
@@ -1038,10 +1031,18 @@ private fun AnimeHistoryPage() {
 
 /** The anime series page, drawn where the manga series page goes (the tab bar stays on top). */
 @Composable
-fun AnimeDetailOverlay(onGlobalSearch: (String) -> Unit = {}, onTag: (Long, String) -> Unit = { _, _ -> }) {
-    val id = AnimeNav.openAnime ?: return
-    BackHandler(enabled = AnimeNav.playEpisode == null) { AnimeNav.openAnime = null }
+fun AnimeDetailOverlay(id: Long, onGlobalSearch: (String) -> Unit = {}, onTag: (Long, String) -> Unit = { _, _ -> }) {
+    BackHandler(enabled = AnimeNav.playEpisode == null && AnimeNav.openAnime != null) { AnimeNav.openAnime = null }
     AnimeDetail(id, onGlobalSearch, onTag)
+}
+
+/** The pages of the anime library: updates, history, downloads, categories. */
+@Composable
+fun AnimeLibrarySubPage(page: AnimeLibraryPage) = when (page) {
+    AnimeLibraryPage.UPDATES -> AnimeUpdatesPage()
+    AnimeLibraryPage.HISTORY -> AnimeHistoryPage()
+    AnimeLibraryPage.DOWNLOADS -> AnimeDownloadsPage()
+    AnimeLibraryPage.CATEGORIES -> AnimeCategoriesPage()
 }
 
 /** The full-screen player, over everything else. */

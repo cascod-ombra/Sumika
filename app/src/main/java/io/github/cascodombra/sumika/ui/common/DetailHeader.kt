@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -80,7 +79,7 @@ fun DetailHeader(
             ),
         )
         }
-        Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+        Column(Modifier.fillMaxWidth().steadyStatusBarPadding()) {
             CompositionLocalProvider(LocalButtonGlass provides glass) {
                 // 48 dp to touch, 42 to see: 13 dp here puts the circles on the 16 dp margin of the page.
                 Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 4.dp)) { topBar() }

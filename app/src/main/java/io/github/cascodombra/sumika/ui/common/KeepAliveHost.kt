@@ -52,10 +52,10 @@ fun <K : Any> KeepAliveHost(current: K, alive: List<K>, content: @Composable (K)
 }
 
 /** Takes no room and never measures its content: a sleeping screen costs no layout or drawing. */
-private fun Modifier.asleep(): Modifier = layout { _, _ -> layout(0, 0) {} }
+internal fun Modifier.asleep(): Modifier = layout { _, _ -> layout(0, 0) {} }
 
 /** Back presses on a sleeping screen go nowhere. */
-private class IdleBackOwner(owner: LifecycleOwner) : OnBackPressedDispatcherOwner {
+internal class IdleBackOwner(owner: LifecycleOwner) : OnBackPressedDispatcherOwner {
     override val onBackPressedDispatcher = OnBackPressedDispatcher()
     override val lifecycle: Lifecycle = owner.lifecycle
 }

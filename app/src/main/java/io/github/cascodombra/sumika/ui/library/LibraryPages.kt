@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import io.github.cascodombra.sumika.ui.common.steadyStatusBarPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,7 +84,7 @@ fun SubPage(
     actions: @Composable () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(SumikaColors.background).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(SumikaColors.background).steadyStatusBarPadding()) {
         PageHeader(title, stringResource(R.string.back), onBack, actions = { actions() })
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp), content = content)
     }

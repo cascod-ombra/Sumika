@@ -67,6 +67,7 @@ import io.github.cascodombra.sumika.designsystem.components.NavigationRow
 import io.github.cascodombra.sumika.designsystem.components.PageHeader
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
+import io.github.cascodombra.sumika.ui.common.PageStack
 import io.github.cascodombra.sumika.designsystem.components.SearchField
 import io.github.cascodombra.sumika.designsystem.components.SectionTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
@@ -81,6 +82,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.width
+
+/** A source being browsed, with what it was opened for. It keeps its search while the page slides away. */
+data class OpenSource<S>(val source: S, val query: String, val tag: String?)
 
 /** Esplora: le sorgenti delle estensioni caricate; toccandone una si sfoglia il suo catalogo. */
 @Composable
@@ -147,14 +151,14 @@ fun ExploreScreen(
     }
 
     val open = openId?.let { id -> if (id == local.id) local else sources.firstOrNull { it.id == id } }
-    if (open != null) {
-        BackHandler { openId = null; openTag = null }
-        SourceBrowser(open, openQuery, openTag, onBack = { openId = null; openTag = null }, onOpen = { onOpenManga(open, it) })
-        return
-    }
-    if (globalQuery.isNotBlank()) BackHandler { globalQuery = ""; query = "" }
+    val closeSource = { openId = null; openTag = null }
+    if (globalQuery.isNotBlank()) BackHandler(enabled = open == null) { globalQuery = ""; query = "" }
+    BackHandler(enabled = open != null) { closeSource() }
 
-    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
+    PageStack(
+        page = open?.let { OpenSource(it, openQuery, openTag) },
+        pageContent = { (source, text, tag) -> SourceBrowser(source, text, tag, onBack = closeSource, onOpen = { onOpenManga(source, it) }) },
+    ) { LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item {
             ScreenHeader(stringResource(R.string.tab_explore)) {
                 if (allLangs.size > 1) IconButton(onClick = { showLangs = true }) {
@@ -215,7 +219,7 @@ fun ExploreScreen(
                 NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) }, title = source.name, subtitle = io.github.cascodombra.sumika.ui.common.englishName(source.lang())) { openQuery = ""; openId = source.id }
             }
         }
-    }
+    } }
 }
 
 @Suppress("DEPRECATION")

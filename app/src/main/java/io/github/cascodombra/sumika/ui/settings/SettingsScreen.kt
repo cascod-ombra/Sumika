@@ -23,11 +23,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.cascodombra.sumika.ui.common.PageStack
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,33 +93,35 @@ fun SettingsScreen(page: SettingsPage?, onPage: (SettingsPage?) -> Unit) {
     BackHandler(enabled = page != null) { onPage(null) }
     val bottom = LocalBarInset.current + 24.dp
 
-    when (page) {
-        null -> {
-            LazyColumn(contentPadding = PaddingValues(bottom = bottom)) {
-                item { ScreenHeader(stringResource(R.string.tab_settings)) }
-                item { AppCard() }
-                item(key = "update") { UpdateRow() }
-                item(key = "space") { Spacer(Modifier.height(16.dp)) }
-                SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
-                    item(key = "g-$group") {
-                        CardGroup(stringResource(group), modifier = Modifier.padding(horizontal = 16.dp)) {
-                            pages.forEach { p -> LinkRow(p.icon, stringResource(p.title), valueOf(p)) { onPage(p) } }
-                            if (SettingsPage.ABOUT in pages) KofiRow()
-                        }
+    PageStack(page, pageContent = { p -> SettingsPageContent(p, bottom) { onPage(null) } }) {
+        LazyColumn(contentPadding = PaddingValues(bottom = bottom)) {
+            item { ScreenHeader(stringResource(R.string.tab_settings)) }
+            item { AppCard() }
+            item(key = "update") { UpdateRow() }
+            item(key = "space") { Spacer(Modifier.height(16.dp)) }
+            SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
+                item(key = "g-$group") {
+                    CardGroup(stringResource(group), modifier = Modifier.padding(horizontal = 16.dp)) {
+                        pages.forEach { p -> LinkRow(p.icon, stringResource(p.title), valueOf(p)) { onPage(p) } }
+                        if (SettingsPage.ABOUT in pages) KofiRow()
                     }
                 }
             }
-            return
         }
+    }
+}
+
+@Composable
+private fun SettingsPageContent(page: SettingsPage, bottom: androidx.compose.ui.unit.Dp, onBack: () -> Unit) {
+    when (page) {
         // Long lists of their own.
-        SettingsPage.EXTENSIONS -> { ExtensionsPage(onBack = { onPage(null) }); return }
-        SettingsPage.ANALYTICS -> { AnalyticsPage(onBack = { onPage(null) }); return }
+        SettingsPage.EXTENSIONS -> return ExtensionsPage(onBack)
+        SettingsPage.ANALYTICS -> return AnalyticsPage(onBack)
         else -> Unit
     }
-
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom)) {
         item {
-            PageHeader(stringResource(page.title), stringResource(R.string.back), onBack = { onPage(null) }, inset = 16.dp)
+            PageHeader(stringResource(page.title), stringResource(R.string.back), onBack = onBack, inset = 16.dp)
             Spacer(Modifier.height(8.dp))
             when (page) {
                 SettingsPage.APPEARANCE -> AppearancePage()
