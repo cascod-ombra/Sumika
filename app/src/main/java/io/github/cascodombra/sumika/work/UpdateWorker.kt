@@ -26,6 +26,7 @@ import io.github.cascodombra.sumika.mode.ModeStore
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.UpdateRun
 import io.github.cascodombra.sumika.data.hiddenOnlySeries
+import io.github.cascodombra.sumika.ui.home.HomePrefs
 import java.util.concurrent.TimeUnit
 
 /**
@@ -139,8 +140,11 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 object UpdateScheduler {
     private const val WORK = "library-updates"
 
-    suspend fun modesToCheck(context: Context): Set<ContentMode> =
-        if (AppPrefs.checkBothModes(context)) ContentMode.entries.toSet() else setOf(ModeStore.get(context))
+    /** With one side only in Settings › Home, the hidden one is never checked, not even with "Check both" on. */
+    suspend fun modesToCheck(context: Context): Set<ContentMode> {
+        HomePrefs.switch(context).only?.let { return setOf(it) }
+        return if (AppPrefs.checkBothModes(context)) ContentMode.entries.toSet() else setOf(ModeStore.get(context))
+    }
 
     /** Runs the same background job once, now (debug builds only: used to test the worker for real). */
     fun runOnceNow(context: Context) {
