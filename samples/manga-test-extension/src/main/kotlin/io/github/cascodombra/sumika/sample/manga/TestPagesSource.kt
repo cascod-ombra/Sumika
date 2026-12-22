@@ -75,7 +75,7 @@ class TestPagesSource : HttpSource() {
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> =
-        List(40) { Page(it, imageUrl = "$baseUrl${chapter.url}/$it") }
+        List(if (chapter.url == "/crawl") 60 else 40) { Page(it, imageUrl = "$baseUrl${chapter.url}/$it") }
 
     private fun answer(chain: Interceptor.Chain): Response {
         val request = chain.request()

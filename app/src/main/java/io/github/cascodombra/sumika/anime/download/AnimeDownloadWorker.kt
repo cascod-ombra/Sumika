@@ -25,6 +25,7 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
 
     override suspend fun doWork(): Result = try {
         run.drain { tryForeground(it) }
+        run.saveNow()
         if (run.hasPending()) Result.retry() else Result.success()
     } catch (_: ForegroundRefused) {
         Result.retry()
@@ -48,6 +49,8 @@ internal class AnimeDownloadRun(private val context: Context) : DownloadRun {
     override fun hasPending(): Boolean = AnimeDownloadScheduler.loadQueue(context).any { it.error == null }
 
     override fun firstNotification(): ForegroundInfo = foregroundInfo(render(null))
+
+    override fun saveNow() = AnimeDownloadScheduler.saveNow(context)
 
     override suspend fun drain(show: suspend (ForegroundInfo) -> Unit): Boolean {
         val app = context.applicationContext as SumikaApplication

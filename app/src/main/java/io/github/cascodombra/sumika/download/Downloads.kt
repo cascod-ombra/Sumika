@@ -574,9 +574,16 @@ class Downloads(private val context: Context) {
     private fun loadQueue(): List<DownloadItem> =
         prefs.getString(KEY, null)?.let { runCatching { json.decodeFromString<List<DownloadItem>>(it) }.getOrNull() }
             ?.distinctBy { it.chapterId }
+            // Finished, but the process ended before the queue was saved.
+            ?.filter { pageCount(it.mangaId, it.chapterId) == null }
             ?.map { it.copy(error = null) }.orEmpty()
 
     private fun saveQueue() = prefs.edit().putString(KEY, json.encodeToString(_queue.value)).apply()
+
+    /** Waits for the last change to be on disk. */
+    internal fun saveNow() {
+        synchronized(queueLock) { prefs.edit().putString(KEY, json.encodeToString(_queue.value)).commit() }
+    }
 
     companion object {
         private const val TAG = "Downloads"
@@ -593,6 +600,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     override suspend fun doWork(): Result = try {
         run.drain { tryForeground(it) }
+        run.saveNow()
         if (run.hasPending()) Result.retry() else Result.success()
     } catch (_: ForegroundRefused) {
         Result.retry()
@@ -616,6 +624,8 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
     override fun hasPending(): Boolean = app.downloads.queue.value.any { it.error == null }
 
     override fun firstNotification(): ForegroundInfo = info(render(null))
+
+    override fun saveNow() = app.downloads.saveNow()
 
     override suspend fun drain(show: suspend (ForegroundInfo) -> Unit): Boolean {
         // A follower job chained while the previous one was finishing may find nothing left to do:

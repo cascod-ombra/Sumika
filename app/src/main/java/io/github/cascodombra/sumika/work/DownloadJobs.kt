@@ -41,6 +41,12 @@ internal interface DownloadRun {
 
     /** Downloads what is queued, showing progress with [show]. True = stopped because there is no internet. */
     suspend fun drain(show: suspend (ForegroundInfo) -> Unit): Boolean
+
+    /**
+     * Writes the queue to disk before returning. With the app swiped away, Android ends the process the
+     * moment its job is over: a write still on its way would be lost, and what was done would come back.
+     */
+    fun saveNow()
 }
 
 /**
@@ -133,6 +139,7 @@ internal class DownloadJobService : JobService() {
                 DownloadJobs.end(kind, token)
                 true
             }
+            run.saveNow()
             jobFinished(params, later)
         }
         active[params.jobId] = token to job

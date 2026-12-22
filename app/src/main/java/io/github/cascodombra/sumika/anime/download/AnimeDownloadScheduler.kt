@@ -33,6 +33,11 @@ object AnimeDownloadScheduler {
             .apply()
     }
 
+    /** Waits for the last [saveQueue] to be on disk: commit() also writes what apply() left pending. */
+    fun saveNow(context: Context) {
+        context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).edit().commit()
+    }
+
     /**
      * Enqueues the unique download worker respecting the "Only on Wi-Fi" preference. A job that is
      * still waiting is replaced, so it always uses the current setting. [restartRunning] also
