@@ -469,7 +469,8 @@ private fun LoadedReader(
     var jumpSeq by remember { mutableLongStateOf(0L) }
     var jumpToSpread by remember { mutableStateOf<SpreadJump?>(null) }
     val focus = remember { FocusRequester() }
-    val privateReading = remember { Incognito.on }
+    val privateSession = remember { Incognito.session.value?.id }
+    val privateReading = privateSession != null
     val look = PageLook(settings.scale, pageColorFilter(settings), settings.cropBorders && !privateReading, settings.stripGap, settings.stripSidePadding)
     val currentSpread: Spread? = if (mode == ReaderMode.LONG_STRIP || atEnd || current >= count) null
         else spreads.getOrNull(findSpreadIndex(spreads, anchorPage))
@@ -517,7 +518,7 @@ private fun LoadedReader(
         // The strip says by itself which pages are on screen: with short ones there are many.
         else if (mode != ReaderMode.LONG_STRIP) loader.focus(current.coerceAtMost(count - 1))
         delay(400)
-        library.saveProgress(state.chapter.id, current.coerceAtMost(count - 1), count, privateReading)
+        library.saveProgress(state.chapter.id, current.coerceAtMost(count - 1), count, privateSession)
     }
 
     // "Delete after reading": a downloaded chapter read to the end is deleted when the reader leaves it
@@ -544,12 +545,12 @@ private fun LoadedReader(
                     delay(1000)
                     if (autoRunning || System.currentTimeMillis() - lastActivity < IDLE_AFTER_MS) pending += 1000
                     if (pending >= FLUSH_EVERY_MS) {
-                        library.addReadTime(state.chapter.id, state.manga.id, pending, privateReading)
+                        library.addReadTime(state.chapter.id, state.manga.id, pending, privateSession)
                         pending = 0
                     }
                 }
             } finally {
-                if (pending > 0) withContext(NonCancellable) { library.addReadTime(state.chapter.id, state.manga.id, pending, privateReading) }
+                if (pending > 0) withContext(NonCancellable) { library.addReadTime(state.chapter.id, state.manga.id, pending, privateSession) }
             }
         }
     }

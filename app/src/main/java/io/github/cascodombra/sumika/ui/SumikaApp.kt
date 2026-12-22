@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cascodombra.sumika.ContentMode
 import io.github.cascodombra.sumika.designsystem.components.SegmentedSwitch
 import io.github.cascodombra.sumika.mode.ModeStore
+import io.github.cascodombra.sumika.data.Incognito
 import io.github.cascodombra.sumika.designsystem.components.BeatVeil
 import io.github.cascodombra.sumika.designsystem.components.VEIL_BEAT_MS
 import androidx.compose.animation.core.tween
@@ -177,6 +178,11 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         }
     }
 
+    // First, so every other handler comes before it. Back from a main page would close the activity and end the
+    // incognito session with it: the session ends when it is turned off or when the app is closed for good.
+    val incognito by Incognito.session.collectAsStateWithLifecycle()
+    val activity = androidx.activity.compose.LocalActivity.current
+    BackHandler(enabled = incognito != null) { activity?.moveTaskToBack(true) }
     BackHandler(
         enabled = tab != Tab.HOME && settingsPage == null && openManga == null && libraryPage == null &&
             AnimeNav.openAnime == null && AnimeNav.libraryPage == null && AnimeNav.playEpisode == null,

@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,12 +70,13 @@ fun AnalyticsPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as SumikaApplication
     var anime by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var loaded by remember { mutableStateOf<Loaded?>(null) }
+    val session by io.github.cascodombra.sumika.data.Incognito.session.collectAsState()
+    var loaded by remember(session?.id) { mutableStateOf<Loaded?>(null) }
     val scope = rememberCoroutineScope()
 
     // Settings stay alive behind the other tabs: read the numbers again every time the page is shown, and put
     // the anime engine back to sleep whenever it is left, if it was woken in Manga mode just for this.
-    LifecycleStartEffect(anime) {
+    LifecycleStartEffect(anime, session?.id) {
         var woke = false
         val job = scope.launch {
             // First opened on the side of the current mode.

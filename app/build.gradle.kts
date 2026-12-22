@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.cascodombra.sumika"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.06(alpha)"
+        versionCode = 7
+        versionName = "0.07(alpha)"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

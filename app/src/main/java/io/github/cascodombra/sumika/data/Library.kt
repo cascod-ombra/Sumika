@@ -268,14 +268,14 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         }
     }
 
-    /** [private]: the page was opened in incognito. Then it never reaches the database, even if the session has just ended. */
-    suspend fun saveProgress(chapterId: Long, page: Int, count: Int, private: Boolean) {
+    /** [session]: the incognito session the page was opened in. Then it never reaches the database, even if the session has just ended. */
+    suspend fun saveProgress(chapterId: Long, page: Int, count: Int, session: Int?) {
         // Ultima pagina vista = capitolo letto.
         val read = count > 0 && page >= count - 1
         val now = System.currentTimeMillis()
-        if (private) {
+        if (session != null) {
             val blank = chapterDao.get(chapterId)?.blank() ?: return
-            return Incognito.updateManga { it.progress(chapterId, blank, page.toLong(), count.toLong(), read, now) }
+            return Incognito.updateManga(session) { it.progress(chapterId, blank, page.toLong(), count.toLong(), read, now) }
         }
         recordCompletion(context, db, "manga", listOf(chapterId), read) {
             chapterDao.saveProgress(chapterId, page, count, read = read, now = now)
@@ -287,12 +287,12 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         io.github.cascodombra.sumika.data.computeStats(activityDao.manga(Int.MIN_VALUE, Int.MAX_VALUE), ActivityEntity.KIND_MANGA)
     }
 
-    suspend fun addReadTime(chapterId: Long, mangaId: Long, ms: Long, private: Boolean) {
+    suspend fun addReadTime(chapterId: Long, mangaId: Long, ms: Long, session: Int?) {
         if (ms <= 0) return
         val now = System.currentTimeMillis()
-        if (private) {
+        if (session != null) {
             val blank = chapterDao.get(chapterId)?.blank() ?: return
-            return Incognito.updateManga { it.addTime(chapterId, blank, ms, now) }
+            return Incognito.updateManga(session) { it.addTime(chapterId, blank, ms, now) }
         }
         chapterDao.addReadTime(chapterId, ms, now)
         mangaDao.addReadTime(mangaId, ms, now)

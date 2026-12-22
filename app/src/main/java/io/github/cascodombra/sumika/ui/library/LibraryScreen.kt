@@ -37,6 +37,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import io.github.cascodombra.sumika.data.Incognito
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -129,7 +131,9 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     val app = context.applicationContext as SumikaApplication
     val library = app.library
     val scope = rememberCoroutineScope()
-    val rows by remember { library.library() }.collectAsStateWithLifecycle(null)
+    // Started again with the incognito session, so the badges of one are never shown in the other.
+    val session by Incognito.session.collectAsStateWithLifecycle()
+    val rows by key(session?.id) { remember { library.library() }.collectAsStateWithLifecycle(null) }
     val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
     val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
     val progress by app.libraryUpdater.progress.collectAsState()

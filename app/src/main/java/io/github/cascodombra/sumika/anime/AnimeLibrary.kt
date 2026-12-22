@@ -257,13 +257,13 @@ class AnimeLibrary(
     }
 
     /** Saves where playback is. Past the "watched" share of the length (85% by default) it counts as watched. */
-    suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long, private: Boolean, allowAutoDelete: Boolean = true) {
+    suspend fun saveProgress(episodeId: Long, positionMs: Long, durationMs: Long, session: Int?, allowAutoDelete: Boolean = true) {
         if (durationMs <= 0) return
         val seen = positionMs >= durationMs * (PlayerSettings.seenPercent(context) / 100.0)
         // Played in incognito: it never reaches the database, even if the session has just ended.
-        if (private) {
+        if (session != null) {
             val blank = episodeDao.get(episodeId)?.blank() ?: return
-            return Incognito.updateAnime { it.progress(episodeId, blank, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis()) }
+            return Incognito.updateAnime(session) { it.progress(episodeId, blank, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis()) }
         }
         recordCompletion(context, db, "anime", listOf(episodeId), seen) {
             episodeDao.saveProgress(episodeId, positionMs.coerceAtLeast(0), durationMs, seen, System.currentTimeMillis())
@@ -278,12 +278,12 @@ class AnimeLibrary(
         io.github.cascodombra.sumika.data.computeStats(activityDao.anime(Int.MIN_VALUE, Int.MAX_VALUE), io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME)
     }
 
-    suspend fun addWatchTime(episodeId: Long, animeId: Long, ms: Long, private: Boolean) {
+    suspend fun addWatchTime(episodeId: Long, animeId: Long, ms: Long, session: Int?) {
         if (ms <= 0) return
         val now = System.currentTimeMillis()
-        if (private) {
+        if (session != null) {
             val blank = episodeDao.get(episodeId)?.blank() ?: return
-            return Incognito.updateAnime { it.addTime(episodeId, blank, ms, now) }
+            return Incognito.updateAnime(session) { it.addTime(episodeId, blank, ms, now) }
         }
         episodeDao.addWatchTime(episodeId, ms, now)
         animeDao.addWatchTime(animeId, ms, now)

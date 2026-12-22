@@ -285,7 +285,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var controls by remember { mutableStateOf(true) }
     var settings by remember { mutableStateOf(false) }
     var fill by remember { mutableStateOf(false) }
-    val privatePlayback = remember { io.github.cascodombra.sumika.data.Incognito.on }
+    val privateSession = remember { io.github.cascodombra.sumika.data.Incognito.session.value?.id }
+    val privatePlayback = privateSession != null
     var speed by remember { mutableFloatStateOf(io.github.cascodombra.sumika.AppPrefs.playerSpeed(context)) }
     var sheetMode by remember { mutableStateOf(SheetMode.ALL) }
     var buffered by remember { mutableLongStateOf(0L) }
@@ -356,7 +357,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     duration = player.duration.coerceAtLeast(0)
                 }
                 if (s == Player.STATE_ENDED) {
-                    scope.launch { library.saveProgress(episode.id, player.duration, player.duration, privatePlayback) }
+                    scope.launch { library.saveProgress(episode.id, player.duration, player.duration, privateSession) }
                     if (sleepAtEnd) { sleepAtEnd = false; controls = true }
                     else if (next != null && autoplay) upNext = true else controls = true
                 }
@@ -432,7 +433,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             activity?.resetPlayerBrightness()
             val pos = player.currentPosition
             val dur = player.duration
-            if (dur > 0) engineScopeSave(engine, episode.id, pos, dur, privatePlayback)
+            if (dur > 0) engineScopeSave(engine, episode.id, pos, dur, privateSession)
             player.removeListener(listener)
             activeProbeJob?.cancel()
             player.release()
@@ -586,8 +587,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
             if (now - lastSave > 5_000 && duration > 0) {
                 lastSave = now
-                library.saveProgress(episode.id, position, duration, privatePlayback, allowAutoDelete = false)
-                if (watched > 0) { library.addWatchTime(episode.id, episode.animeId, watched, privatePlayback); watched = 0 }
+                library.saveProgress(episode.id, position, duration, privateSession, allowAutoDelete = false)
+                if (watched > 0) { library.addWatchTime(episode.id, episode.animeId, watched, privateSession); watched = 0 }
             }
         }
     }
@@ -843,9 +844,9 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
 }
 
 /** Saves the last position after the screen is gone (the composition scope is already cancelled). */
-private fun engineScopeSave(engine: AnimeEngine, episodeId: Long, position: Long, duration: Long, private: Boolean) {
+private fun engineScopeSave(engine: AnimeEngine, episodeId: Long, position: Long, duration: Long, session: Int?) {
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-        runCatching { engine.library.saveProgress(episodeId, position, duration, private) }
+        runCatching { engine.library.saveProgress(episodeId, position, duration, session) }
     }
 }
 

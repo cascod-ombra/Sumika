@@ -858,6 +858,7 @@
     <string name="series_continue">Continue</string>
     <string name="series_start_reading">Start reading</string>
     <string name="series_start_watching">Start watching</string>
+    <string name="tags_all">Show all</string>
     <string name="tags_less">Show less</string>
     <plurals name="tags_more">
         <item quantity="one">Show %1$d more tag</item>

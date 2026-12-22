@@ -90,9 +90,11 @@ object Incognito {
         state.value = if (on) Session(++count) else null
     }
 
-    /** Changes one side of the session. After the session has ended this does nothing: what was left to save is lost, on purpose. */
-    fun updateManga(change: (Shelf) -> Shelf) = state.update { it?.copy(manga = change(it.manga)) }
-    fun updateAnime(change: (Shelf) -> Shelf) = state.update { it?.copy(anime = change(it.anime)) }
+    /**
+     * Changes one side of the session. After the session has ended this does nothing: what was left to save is
+     * lost, on purpose. With an [id], the same goes for a session that is not that one. */
+    fun updateManga(id: Int? = null, change: (Shelf) -> Shelf) = state.update { if (it == null || (id != null && id != it.id)) it else it.copy(manga = change(it.manga)) }
+    fun updateAnime(id: Int? = null, change: (Shelf) -> Shelf) = state.update { if (it == null || (id != null && id != it.id)) it else it.copy(anime = change(it.anime)) }
 }
 
 // What the pages see: the row from the database with the session's progress in place of the real one.

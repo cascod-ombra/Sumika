@@ -76,7 +76,8 @@ fun TrackingButton(id: Long, kind: String, title: String) {
                     Spacer(Modifier.height(12.dp))
                     if (linked != null) {
                         Text(linked.title, style = MaterialTheme.typography.titleMedium)
-                        Text("Progress: ${linked.progress} / ${linked.total.takeIf { it > 0 } ?: "?"}")
+                        // The account knows the real progress: not to be shown in incognito.
+                        if (!io.github.cascodombra.sumika.data.Incognito.on) Text("Progress: ${linked.progress} / ${linked.total.takeIf { it > 0 } ?: "?"}")
                         TextButton(onClick = { scope.launch { dao.unlink(linked) } }) { Text("Unlink") }
                     } else {
                         SearchField(query, { query = it }, "Series title", { attempt++ }, onClear = { query = "" })

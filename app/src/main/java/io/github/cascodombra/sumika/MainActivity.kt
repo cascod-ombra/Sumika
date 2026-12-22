@@ -17,6 +17,7 @@ import io.github.cascodombra.sumika.designsystem.theme.SumikaTheme
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.data.Incognito
 import io.github.cascodombra.sumika.security.AppLock
+import io.github.cascodombra.sumika.ui.anime.AnimeNav
 import io.github.cascodombra.sumika.ui.SumikaApp
 import io.github.cascodombra.sumika.ui.security.LockScreen
 import io.github.cascodombra.sumika.ui.settings.applySecureScreen
@@ -125,7 +126,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         // Closed for good (swiped away or left with Back) while a download or a job keeps the process alive.
-        if (isFinishing) Incognito.set(false)
+        if (isFinishing && Incognito.on) {
+            Incognito.set(false)
+            // The pages of the anime side outlive the activity: left open, they would start again outside the session.
+            AnimeNav.reset()
+        }
         AppLock.onActivityDestroyed(isChangingConfigurations)
         super.onDestroy()
     }

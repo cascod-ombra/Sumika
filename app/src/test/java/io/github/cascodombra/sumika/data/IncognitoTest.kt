@@ -84,5 +84,7 @@ class IncognitoTest {
         Incognito.set(true)
         assertTrue(Incognito.session.value!!.manga.series.isEmpty())
         assertTrue(Incognito.session.value!!.id != first)
+        Incognito.updateManga(first) { it.addTime(5, b, 1000, 1) } // saved late, when the next session is already on
+        assertTrue(Incognito.session.value!!.manga.series.isEmpty())
     }
 }

@@ -62,6 +62,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import io.github.cascodombra.sumika.data.Incognito
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -441,7 +443,9 @@ fun AnimeLibrary() {
     val context = LocalContext.current
     val engine = engine()
     val library = engine.library
-    val rows by remember { library.library() }.collectAsStateWithLifecycle(null)
+    // Started again with the incognito session, so the badges of one are never shown in the other.
+    val session by Incognito.session.collectAsStateWithLifecycle()
+    val rows by key(session?.id) { remember { library.library() }.collectAsStateWithLifecycle(null) }
     val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
     val linkList by remember { library.categoryLinks() }.collectAsStateWithLifecycle(emptyList())
     val progress by engine.updater.progress.collectAsStateWithLifecycle()
