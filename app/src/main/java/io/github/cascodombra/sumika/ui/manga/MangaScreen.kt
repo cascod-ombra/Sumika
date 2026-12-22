@@ -583,7 +583,7 @@ internal fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
     io.github.cascodombra.sumika.ui.library.CategoryPickDialog(
         categories = categories?.map { it.id to it.name },
         chosen = chosen,
-        onCreate = { scope.launch { library.addCategory(it) } },
+        onCreate = { scope.launch { chosen.add(library.addCategory(it)) } },
         onSave = { scope.launch { library.setCategories(mangaId, chosen.toList()); onDismiss() } },
         onDismiss = onDismiss,
     )

@@ -7,8 +7,8 @@ import io.github.cascodombra.sumika.mode.ModeStore
 import io.github.cascodombra.sumika.ContentMode
 import java.time.LocalDate
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.Canvas
@@ -71,19 +71,25 @@ fun AnalyticsPage(onBack: () -> Unit) {
     val app = context.applicationContext as SumikaApplication
     var anime by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var loaded by remember { mutableStateOf<Loaded?>(null) }
-    var wokeAnime by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(anime) {
-        // First opened on the side of the current mode.
-        val side = anime ?: run { anime = ModeStore.get(context) == ContentMode.ANIME; return@LaunchedEffect }
-        if (side && !app.animeEngineRunning) wokeAnime = true
-        val stats = if (side) app.animeEngine().library.stats() else app.library.stats()
-        loaded = Loaded(side, stats)
-    }
-    // Woken in Manga mode just for these numbers: put it back to sleep when the page closes.
-    DisposableEffect(Unit) {
-        onDispose {
-            if (wokeAnime) app.appScope.launch { if (ModeStore.get(context) != ContentMode.ANIME) app.releaseAnimeEngine() }
+    // Settings stay alive behind the other tabs: read the numbers again every time the page is shown, and put
+    // the anime engine back to sleep whenever it is left, if it was woken in Manga mode just for this.
+    LifecycleStartEffect(anime) {
+        var woke = false
+        val job = scope.launch {
+            // First opened on the side of the current mode.
+            val side = anime ?: run { anime = ModeStore.get(context) == ContentMode.ANIME; return@launch }
+            woke = side && !app.animeEngineRunning
+            val stats = if (side) app.animeEngine().library.stats() else app.library.stats()
+            loaded = Loaded(side, stats)
+        }
+        onStopOrDispose {
+            job.cancel()
+            if (woke) {
+                loaded = null // Its covers would wake the engine again.
+                app.appScope.launch { if (ModeStore.get(context) != ContentMode.ANIME) app.releaseAnimeEngine() }
+            }
         }
     }
 

@@ -77,19 +77,21 @@ val GlassPopupBorder: BorderStroke get() = BorderStroke(0.8.dp, Glass.rim)
 
 val GlassPopupShape = RoundedCornerShape(26.dp)
 
-/** Asks the system to blur the app behind the current dialog window (Android 12+); no-op elsewhere. */
+/** Dims the app behind the current dialog window and, on Android 12+, asks the system to blur it. */
 @Composable
 fun BlurBehindWindow(radiusDp: Int = 28) {
     val view = LocalView.current
     val density = view.resources.displayMetrics.density
     SideEffect {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@SideEffect
         val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        // Sheets draw no scrim of their own: without this flag the dim would be ignored.
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        // Without blur only the dim separates the pane from the page.
+        val dim = if (ThemeState.light) 0.22f else 0.38f
+        window.setDimAmount(if (WindowBlur.on) dim else dim + 0.14f)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@SideEffect
         window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-        window.attributes = window.attributes.apply {
-            blurBehindRadius = (radiusDp * density).toInt()
-            dimAmount = if (ThemeState.light) 0.22f else 0.38f
-        }
+        window.attributes = window.attributes.apply { blurBehindRadius = (radiusDp * density).toInt() }
     }
 }
 
