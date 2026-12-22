@@ -106,6 +106,11 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
+import io.github.cascodombra.sumika.anime.AutoResume
+import io.github.cascodombra.sumika.anime.PlaybackFailure
+import io.github.cascodombra.sumika.anime.awaitInternet
+import io.github.cascodombra.sumika.anime.failure
+import io.github.cascodombra.sumika.anime.isConnectionProblem
 import io.github.cascodombra.sumika.anime.VideoOption
 import io.github.cascodombra.sumika.anime.selectInitialVideoIndex
 import io.github.cascodombra.sumika.anime.streamChoices
@@ -120,6 +125,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -269,6 +275,15 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var cues by remember { mutableStateOf("") }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var error by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<PlaybackFailure?>(null) }
+    // Asking again: the tick reloads the video, from where it stopped and paused if it was paused.
+    var retryTick by remember { mutableIntStateOf(0) }
+    var handledRetry by remember { mutableIntStateOf(0) }
+    var playAfterRetry by remember { mutableStateOf(true) }
+    var resuming by remember { mutableStateOf(false) }
+    val autoResume = remember(state.episode.id) { AutoResume() }
+    // The server or quality in use, found again by name in a refreshed list.
+    var wantedLabel by remember(state.episode.id) { mutableStateOf<String?>(null) }
     var controls by remember { mutableStateOf(true) }
     var settings by remember { mutableStateOf(false) }
     var fill by remember { mutableStateOf(false) }
@@ -290,7 +305,32 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var inPip by remember { mutableStateOf(false) }
     var aspect by remember { mutableStateOf(Rational(16, 9)) }
     val episode = state.episode
+    val lifecycleOwner = LocalLifecycleOwner.current
     val next by rememberUpdatedState(state.next)
+
+    fun retry(play: Boolean = true) {
+        playAfterRetry = play
+        // Without a list, or with a link the server refuses, the source is asked again.
+        if (!playingOffline && failure != PlaybackFailure.NETWORK) {
+            streamVideos.getOrNull(videoIndex)?.let { wantedLabel = it.label }
+            engine.invalidateVideos(episode.id)
+            streamVideos = emptyList()
+            // What was found out about the old links says nothing about the new ones.
+            probedMimeOverride = null
+            probedAudioMimes = null
+            fallbackProbeDone = false
+            pendingProbeError = null
+        }
+        retryTick++
+    }
+    fun togglePlay() {
+        when {
+            error != null -> retry()
+            player.isPlaying -> player.pause()
+            else -> { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }
+        }
+    }
+    val togglePlayNow by rememberUpdatedState(::togglePlay)
 
     // Player lifecycle: listener, resume position, release with the screen.
     DisposableEffect(player) {
@@ -320,6 +360,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                         e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
                         e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
                         e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+                    failure = e.failure()
                     val msg = e.errorCodeName + (e.cause?.message?.let { ": $it" } ?: "")
                     val currentVideo = streamVideos.getOrNull(videoIndex)?.video
                     if (isFormatError && activeProbeJob?.isActive == true) {
@@ -366,7 +407,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         // Play/pause buttons inside the Picture in Picture window.
         val receiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context, i: android.content.Intent) {
-                if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }
+                togglePlayNow()
             }
         }
         androidx.core.content.ContextCompat.registerReceiver(
@@ -389,11 +430,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
 
     // (Re)load immediately when offline mode or chosen video changes without blocking on MIME probing.
     // When the URL does not identify its container/playlist, probe in parallel and switch if HLS/DASH.
-    LaunchedEffect(playingOffline, videoIndex, probedMimeOverride, probedAudioMimes) {
+    LaunchedEffect(playingOffline, videoIndex, probedMimeOverride, probedAudioMimes, retryTick) {
         activeProbeJob?.cancel()
         playbackReady = false
         val keep = player.currentPosition.takeIf { player.mediaItemCount > 0 && it > 0 }
         error = null
+        failure = null
         val sourceToPlay = if (playingOffline && state.offlineSource != null) {
             state.offlineSource
         } else {
@@ -402,7 +444,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     buffering = true
                     engine.awaitVideos(episode, state.anime).also { loaded ->
                         streamVideos = loaded
-                        val preferred = selectInitialVideoIndex(streamChoices(loaded), meteredCap)
+                        val preferred = loaded.indexOfFirst { it.label == wantedLabel }.takeIf { it >= 0 }
+                            ?: selectInitialVideoIndex(streamChoices(loaded), meteredCap)
                         if (preferred != videoIndex) {
                             videoIndex = preferred
                             return@LaunchedEffect
@@ -412,6 +455,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     throw e
                 } catch (e: Throwable) {
                     val root = generateSequence(e) { it.cause }.last()
+                    failure = if (isConnectionProblem(e)) PlaybackFailure.NETWORK else PlaybackFailure.OTHER
                     error = root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName
                     buffering = false
                     return@LaunchedEffect
@@ -457,7 +501,21 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         player.prepare()
         val resume = keep ?: episode.positionMs.takeIf { !episode.seen && it > 0 && (episode.durationMs == 0L || it < episode.durationMs * 0.95) } ?: 0L
         if (resume > 0) player.seekTo(resume)
-        player.playWhenReady = true
+        // Links can take a while: by now the user may have left the app, and nothing must play there.
+        player.playWhenReady = (handledRetry == retryTick || playAfterRetry) && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        handledRetry = retryTick
+    }
+
+    // The connection dropped: start again by itself when it is back, with the player on screen.
+    LaunchedEffect(error, failure) {
+        resuming = false
+        if (error == null || failure != PlaybackFailure.NETWORK) return@LaunchedEffect
+        val wait = autoResume.nextDelayMs(player.currentPosition) ?: return@LaunchedEffect
+        resuming = true
+        awaitInternet(context)
+        delay(wait)
+        lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+        retry(play = player.playWhenReady)
     }
 
     // Position ticker, progress saving, watch time, and next-episode video-list prefetch.
@@ -497,7 +555,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     }
 
     // Pause when the screen goes to the background (not when it shrinks into Picture in Picture).
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycle = lifecycleOwner.lifecycle
     DisposableEffect(lifecycle) {
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) player.pause() }
         lifecycle.addObserver(obs)
@@ -581,7 +639,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 nextName = state.next?.name,
                 upNext = upNext,
                 cues = cues,
-                error = error,
+                error = if (resuming && error != null) stringResource(R.string.player_no_connection) else error?.let { stringResource(R.string.player_error, it) },
                 canChooseQuality = streamVideos.size > 1,
                 segments = segments,
                 skip = currentSkip,
@@ -594,7 +652,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             ),
             a = OverlayActions(
                 back = onBack,
-                playPause = { if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() } },
+                playPause = ::togglePlay,
+                retry = { retry() },
                 seekTo = { player.seekTo(it); position = it },
                 seekBy = { d ->
                     val t = (player.currentPosition + d).coerceIn(0L, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)

@@ -15,8 +15,10 @@ import androidx.work.WorkerParameters
 import eu.kanade.tachiyomi.source.online.HttpSource
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.BuildConfig
+import io.github.cascodombra.sumika.work.ForegroundRefused
 import io.github.cascodombra.sumika.work.UniqueWork
 import io.github.cascodombra.sumika.work.downloadConstraints
+import io.github.cascodombra.sumika.work.tryForeground
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.work.UpdateWorker
@@ -137,6 +139,13 @@ internal fun summarizeActive(activeItems: List<DownloadItem>): DownloadProgressS
         percent = percent,
     )
 }
+
+/** Whether Android can read the size of the image in [file]. */
+internal fun decodeImageBoundsValid(file: File): Boolean = runCatching {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    file.inputStream().buffered().use { BitmapFactory.decodeStream(it, null, opts) }
+    opts.outWidth > 0 && opts.outHeight > 0
+}.getOrDefault(false)
 
 /**
  * Chapter downloads. Pages go to the app's own folder (downloads/<series>/<chapter>/<page>), with a
@@ -490,12 +499,6 @@ class Downloads(private val context: Context) {
         }
     }
 
-    private fun decodeImageBoundsValid(file: File): Boolean = runCatching {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        file.inputStream().buffered().use { BitmapFactory.decodeStream(it, null, opts) }
-        opts.outWidth > 0 && opts.outHeight > 0
-    }.getOrDefault(false)
-
     private class PermanentChapterError(message: String) : Exception(message)
 
     private fun scan(): Set<Long> =
@@ -529,14 +532,23 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val indeterminate: Boolean,
     )
 
-    override suspend fun doWork(): Result {
-        val downloads = (applicationContext as SumikaApplication).downloads
+    override suspend fun doWork(): Result = try {
+        drain()
+    } catch (_: ForegroundRefused) {
+        Result.retry()
+    }
+
+    private suspend fun drain(): Result {
+        val app = applicationContext as SumikaApplication
+        val downloads = app.downloads
         // A follower job chained while the previous one was finishing may find nothing left to do:
         // leave at once without posting a foreground notification.
         if (downloads.queue.value.none { it.error == null }) return Result.success()
         var lastRendered = render(null)
         var lastUpdatedAt = SystemClock.elapsedRealtime()
-        setForeground(info(lastRendered))
+        tryForeground(info(lastRendered))
+        // This job may be what started the app: without this, series look like their extension is missing.
+        app.extensions.awaitLoaded()
         downloads.drainQueue(
             parallelLimit = { AppPrefs.downloadParallel(applicationContext) },
         ) { summary ->
@@ -545,7 +557,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (rendered != lastRendered && now - lastUpdatedAt >= MIN_NOTIFY_INTERVAL_MS) {
                 lastRendered = rendered
                 lastUpdatedAt = now
-                setForeground(info(rendered))
+                tryForeground(info(rendered))
             }
         }
         return if (downloads.queue.value.any { it.error == null }) Result.retry() else Result.success()

@@ -11,8 +11,10 @@ import androidx.work.WorkerParameters
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.PlayerSettings
+import io.github.cascodombra.sumika.work.ForegroundRefused
 import io.github.cascodombra.sumika.work.UpdateWorker
 import io.github.cascodombra.sumika.work.UpdateWorker.Companion.hideTitlesWhenLocked
+import io.github.cascodombra.sumika.work.tryForeground
 
 /**
  * Drains the anime download queue in the foreground as a data-sync service, holding [AnimeEngine]
@@ -26,14 +28,20 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         val indeterminate: Boolean,
     )
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = try {
+        drain()
+    } catch (_: ForegroundRefused) {
+        Result.retry()
+    }
+
+    private suspend fun drain(): Result {
         val app = applicationContext as SumikaApplication
         // Nothing left (e.g. a follower job chained while the last one was finishing): leave at once
         // without a foreground notification and without waking the anime engine.
         if (AnimeDownloadScheduler.loadQueue(applicationContext).none { it.error == null }) return Result.success()
         var lastRendered = render(null)
         var lastUpdatedAt = SystemClock.elapsedRealtime()
-        setForeground(foregroundInfo(lastRendered))
+        tryForeground(foregroundInfo(lastRendered))
         app.withAnimeEngineHold { engine ->
             engine.extensions.awaitLoaded()
             do {
@@ -43,7 +51,7 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                     if (rendered != lastRendered && now - lastUpdatedAt >= MIN_NOTIFY_INTERVAL_MS) {
                         lastRendered = rendered
                         lastUpdatedAt = now
-                        setForeground(foregroundInfo(rendered))
+                        tryForeground(foregroundInfo(rendered))
                     }
                 }
             } while (engine.downloads.hasPendingWork() && !isStopped)

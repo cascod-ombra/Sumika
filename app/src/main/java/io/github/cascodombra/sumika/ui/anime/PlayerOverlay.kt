@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -126,6 +127,8 @@ internal class OverlayState(
 internal class OverlayActions(
     val back: () -> Unit,
     val playPause: () -> Unit,
+    /** Loads the video again after an error, from where it stopped. */
+    val retry: () -> Unit,
     val seekTo: (Long) -> Unit,
     val seekBy: (Long) -> Unit,
     val toggleFill: () -> Unit,
@@ -234,9 +237,11 @@ internal fun PlayerOverlay(
                     .background(DarkColors.darkSurface.copy(alpha = 0.92f), RoundedCornerShape(18.dp)).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(stringResource(R.string.player_error, it), color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp)
+                Text(it, color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                ActionPill(Icons.Rounded.Refresh, stringResource(R.string.update_retry), accent = !s.canChooseQuality) { a.retry() }
                 if (s.canChooseQuality) {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     ActionPill(Icons.Outlined.Tune, stringResource(R.string.player_try_other), accent = true) { a.sheet(SheetMode.ALL) }
                 }
             }

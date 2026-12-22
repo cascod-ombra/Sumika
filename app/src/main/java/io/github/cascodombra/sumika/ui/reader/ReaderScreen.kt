@@ -343,7 +343,7 @@ private fun ChapterReader(
             }
             if (pages.isEmpty()) error(noPages)
             val (next, previous) = library.neighbours(chapter)
-            Load.Ready(manga, chapter, PageLoader(source, pages, dir, scope, session), next, previous)
+            Load.Ready(manga, chapter, PageLoader(source, pages, dir, scope, session, stored = offline != null && offline > 0), next, previous)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -492,7 +492,8 @@ private fun LoadedReader(
         lastActivity = System.currentTimeMillis()
         val spread = currentSpread
         if (spread != null) loader.focus(spread.first, spread.last)
-        else loader.focus(current.coerceAtMost(count - 1))
+        // The strip says by itself which pages are on screen: with short ones there are many.
+        else if (mode != ReaderMode.LONG_STRIP) loader.focus(current.coerceAtMost(count - 1))
         delay(400)
         library.saveProgress(state.chapter.id, current.coerceAtMost(count - 1), count)
     }
@@ -1049,6 +1050,14 @@ private fun StripReader(
             // Arrivati alla scheda finale il capitolo è letto tutto.
             if (last >= count) count - 1 else list.firstVisibleItemIndex.coerceAtMost(count - 1)
         }.collect(onPage)
+    }
+    LaunchedEffect(list, loader) {
+        snapshotFlow {
+            val visible = list.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull()?.index ?: list.firstVisibleItemIndex
+            val last = visible.lastOrNull()?.index ?: first
+            first.coerceAtMost(count - 1) to last.coerceAtMost(count - 1)
+        }.collect { (first, last) -> loader.focus(first, last) }
     }
     LaunchedEffect(jumpTo) {
         val target = jumpTo
