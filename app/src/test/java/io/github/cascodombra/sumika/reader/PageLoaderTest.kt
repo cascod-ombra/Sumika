@@ -166,6 +166,15 @@ class PageLoaderTest {
         assertEquals("<html>", damaged.readText())
     }
 
+    @Test fun `on mobile data fewer pages are fetched ahead`() = runBlocking<Unit> {
+        val l = loader(20) { PNG.inputStream() }
+        l.ahead = PageLoader.AHEAD_METERED
+        l.focus(5)
+        for (i in 4..7) assertTrue(l.settled(i) is PageState.Ready)
+        delay(100)
+        assertEquals(setOf(4, 5, 6, 7), opened.toSet())
+    }
+
     @Test fun `hammering focus and retry never loses a page`() = runBlocking<Unit> {
         val n = AtomicInteger()
         val l = loader(60, delays = { _, _ -> 1L }) { if (n.incrementAndGet() % 4 == 0) throw IOException("hiccup"); Thread.sleep(1); PNG.inputStream() }

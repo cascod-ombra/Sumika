@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
  * Supera la verifica anti-bot di Cloudflare: se un sito risponde con la pagina di verifica, la apre
  * in una WebView invisibile con lo stesso User-Agent, aspetta il cookie `cf_clearance` e ripete la
  * richiesta. I cookie stanno nel CookieManager di Android, condiviso con il client HTTP.
+ * One check at a time per site: the other requests that ran into it wait and use the same cookie.
  * Le estensioni Keiyoushi ne controllano la presenza per nome di classe: il nome non va cambiato.
  */
 class CloudflareInterceptor(
@@ -29,13 +30,19 @@ class CloudflareInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        val url = request.url.toString()
+        val sent = cookieValue(url)
         val response = chain.proceed(request)
         if (!isChallenge(response)) return response
         response.close()
 
-        val url = request.url.toString()
-        val before = cookieValue(url)
-        if (!solve(request, before)) throw IOException("Cloudflare: verification did not finish, open the site in WebView")
+        val passed = checks.pass(
+            site = request.url.host,
+            sent = sent,
+            cookie = { cookieValue(url) },
+            canceled = { chain.call().isCanceled() },
+        ) { before -> solve(request, before) { chain.call().isCanceled() } }
+        if (!passed) throw IOException("Cloudflare: verification did not finish, open the site in WebView")
         return chain.proceed(request)
     }
 
@@ -50,7 +57,7 @@ class CloudflareInterceptor(
             ?.firstOrNull { it.startsWith("cf_clearance=") }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun solve(request: Request, before: String?): Boolean {
+    private fun solve(request: Request, before: String?, canceled: () -> Boolean): Boolean {
         val url = request.url.toString()
         val done = CountDownLatch(1)
         var webView: WebView? = null
@@ -77,7 +84,7 @@ class CloudflareInterceptor(
         // Il cookie può arrivare dopo onPageFinished (redirect interni): controllo anche a intervalli.
         var solved = false
         val deadline = System.currentTimeMillis() + TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
+        while (System.currentTimeMillis() < deadline && !canceled()) {
             if (done.await(1, TimeUnit.SECONDS)) {
                 solved = true
                 break
@@ -99,6 +106,8 @@ class CloudflareInterceptor(
     }
 
     private companion object {
+        /** Shared by every client: extensions build their own from this one. */
+        val checks = SiteChecks()
         val CHALLENGE_CODES = setOf(403, 503)
         const val TIMEOUT_MS = 30_000L
     }

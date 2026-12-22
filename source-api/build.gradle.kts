@@ -36,4 +36,5 @@ dependencies {
     api(libs.androidx.preference)
     // Local server some anime extensions start (Aniyomi lib 17 HttpServer).
     api(libs.nanohttpd)
+    testImplementation(libs.junit)
 }

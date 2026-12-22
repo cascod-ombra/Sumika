@@ -26,15 +26,30 @@ data class UpdateProgress(
 /**
  * Checks every library series for new chapters. Used both by the Library button and by the periodic
  * background job; a second call while one is running waits for it instead of doubling the traffic.
+ *
+ * The button always asks about everything. The background job saves battery and data: only the chapter
+ * list on most days, series with nothing new for months less often ([quietLessOften]), and after an
+ * interruption only what was left.
  */
-class LibraryUpdater(private val library: Library) {
+class LibraryUpdater(private val library: Library, context: android.content.Context) {
+    private val halfway = UpdateRun(context, "manga")
     private val mutex = Mutex()
     private val _progress = MutableStateFlow(UpdateProgress())
     val progress: StateFlow<UpdateProgress> = _progress.asStateFlow()
 
-    suspend fun run(skipCompleted: Boolean = false): UpdateProgress = mutex.withLock {
-        val started = System.currentTimeMillis()
-        val series = library.favoritesOnce().filter { !skipCompleted || it.status != STATUS_COMPLETED }
+    suspend fun run(
+        skipCompleted: Boolean = false,
+        background: Boolean = false,
+        quietLessOften: Boolean = false,
+    ): UpdateProgress = mutex.withLock {
+        val now = System.currentTimeMillis()
+        val all = library.favoritesOnce().filter { !skipCompleted || it.status != STATUS_COMPLETED }
+        val plan = if (!background) UpdatePlan(all, now) else {
+            backgroundPlan(all, { it.id }, { it.lastRefresh }, library.newestReleases(now), quietLessOften, halfway.interrupted(now), now)
+        }
+        val started = plan.since
+        val series = plan.series
+        if (background) halfway.begin(started)
         _progress.value = UpdateProgress(running = true, total = series.size, lastRunAt = _progress.value.lastRunAt)
         val failed = java.util.Collections.synchronizedList(ArrayList<String>())
         // Three at a time: fast enough, and gentle with the sites.
@@ -44,7 +59,7 @@ class LibraryUpdater(private val library: Library) {
                 async {
                     gate.withPermit {
                         try {
-                            library.refresh(manga.id)
+                            library.refresh(manga.id, withDetails = !background || detailsDue(manga.id, manga.lastRefresh, now))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {
@@ -64,6 +79,7 @@ class LibraryUpdater(private val library: Library) {
             found = library.foundSince(started),
             failed = failed.toList(),
         )
+        halfway.end()
         _progress.value = result
         result
     }

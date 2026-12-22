@@ -128,6 +128,9 @@ interface AnimeDao {
     @Update
     suspend fun update(anime: AnimeEntity)
 
+    @Query("UPDATE anime SET last_refresh = :now WHERE id = :id")
+    suspend fun setLastRefresh(id: Long, now: Long)
+
     @Query("UPDATE anime SET favorite = :favorite, date_added = :now WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean, now: Long)
 
@@ -237,6 +240,16 @@ interface EpisodeDao {
         ORDER BY e.date_upload DESC""",
     )
     suspend fun foundSince(since: Long): List<EpisodeUpdateRow>
+
+    /** When something last came out for each library series, to check quiet ones less often. */
+    @Query(
+        """SELECT e.anime_id AS id,
+            MAX(CASE WHEN e.date_upload > 0 AND e.date_upload <= :now THEN e.date_upload ELSE 0 END) AS released,
+            MAX(CASE WHEN e.date_fetch > s.date_added THEN e.date_fetch ELSE 0 END) AS found,
+            MAX(e.date_fetch) AS fetched
+        FROM episode e JOIN anime s ON s.id = e.anime_id WHERE s.favorite = 1 GROUP BY e.anime_id""",
+    )
+    suspend fun newestReleases(now: Long): List<NewestRelease>
 
     /** Replaces the episode list keeping watch state (same rules as chapters). */
     @Transaction

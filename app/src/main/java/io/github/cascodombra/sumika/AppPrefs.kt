@@ -72,6 +72,8 @@ object AppPrefs {
     fun setCheckBothModes(context: Context, on: Boolean) = prefs(context).edit().putBoolean("update_both", on).apply()
     fun skipCompleted(context: Context): Boolean = prefs(context).getBoolean("update_skip_completed", true)
     fun setSkipCompleted(context: Context, on: Boolean) = prefs(context).edit().putBoolean("update_skip_completed", on).apply()
+    fun quietLessOften(context: Context): Boolean = prefs(context).getBoolean("update_quiet_less", true)
+    fun setQuietLessOften(context: Context, on: Boolean) = prefs(context).edit().putBoolean("update_quiet_less", on).apply()
 
     /**
      * Favourite sources: each gets its own "Popular on" row in Home, in the order they were starred.

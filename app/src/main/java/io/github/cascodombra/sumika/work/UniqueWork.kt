@@ -40,13 +40,15 @@ internal object UniqueWork {
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "sumika-work-scheduler").apply { isDaemon = true } }
 
     /**
-     * Enqueues [request] under [name] if [stillNeeded] is still true when the call runs.
+     * Hands the queue [kind] to a [DownloadJobs] job where Android allows it, otherwise enqueues [request]
+     * under its name, if [stillNeeded] is still true when the call runs.
      * [restartRunning] restarts a running job, so a stricter network setting applies at once
      * (finished parts stay on disk and the download resumes from there).
      */
     fun enqueue(
         context: Context,
-        name: String,
+        kind: DownloadKind,
+        unmeteredOnly: Boolean,
         restartRunning: Boolean = false,
         stillNeeded: () -> Boolean,
         request: () -> OneTimeWorkRequest,
@@ -56,10 +58,26 @@ internal object UniqueWork {
             runCatching {
                 if (!stillNeeded()) return@runCatching
                 val wm = WorkManager.getInstance(app)
+                val name = kind.work
                 val states = wm.getWorkInfosForUniqueWork(name).get().map { it.state }
+                if (DownloadJobs.schedule(app, kind, unmeteredOnly, restartRunning)) {
+                    if (states.any { !it.isFinished }) wm.cancelUniqueWork(name).result.get()
+                    return@runCatching
+                }
                 val policy = uniqueWorkPolicy(states, restartRunning) ?: return@runCatching
                 wm.enqueueUniqueWork(name, policy, request()).result.get()
-            }.onFailure { Log.w(TAG, "Could not schedule $name", it) }
+            }.onFailure { Log.w(TAG, "Could not schedule ${kind.work}", it) }
+        }
+    }
+
+    fun cancel(context: Context, kind: DownloadKind) {
+        val app = context.applicationContext
+        // In line with the requests above, so that an older one cannot come after the cancellation.
+        executor.execute {
+            runCatching {
+                DownloadJobs.cancel(app, kind)
+                WorkManager.getInstance(app).cancelUniqueWork(kind.work).result.get()
+            }.onFailure { Log.w(TAG, "Could not cancel ${kind.work}", it) }
         }
     }
 }

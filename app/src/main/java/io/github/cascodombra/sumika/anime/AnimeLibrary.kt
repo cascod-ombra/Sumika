@@ -68,6 +68,7 @@ class AnimeLibrary(
         animeDao.customCovers().map { list -> list.associate { (it.source to it.url) to it.customCover } }
     suspend fun favoritesOnce(): List<AnimeEntity> = animeDao.favoritesOnce()
     suspend fun foundSince(since: Long): List<EpisodeUpdateRow> = episodeDao.foundSince(since)
+    suspend fun newestReleases(now: Long): Map<Long, io.github.cascodombra.sumika.data.NewestRelease> = episodeDao.newestReleases(now).associateBy { it.id }
     suspend fun animeOnce(id: Long): AnimeEntity? = animeDao.get(id)
     suspend fun episode(id: Long): EpisodeEntity? = episodeDao.get(id)
     suspend fun episodesOnce(animeId: Long): List<EpisodeEntity> = episodeDao.list(animeId)
@@ -98,14 +99,17 @@ class AnimeLibrary(
     }
 
     /** Downloads details and episodes from the source and saves them. Errors reach the caller. */
-    suspend fun refresh(animeId: Long) = withContext(Dispatchers.IO) {
+    /** Without [withDetails] only the episode list is asked for (one request instead of two for most sources). */
+    suspend fun refresh(animeId: Long, withDetails: Boolean = true) = withContext(Dispatchers.IO) {
         val entity = animeDao.get(animeId) ?: error("Anime not found")
         val source = source(entity.source) ?: throw MissingSourceException()
         val existing = episodeDao.list(animeId).map { it.toSEpisode() }
-        val update = source.getAnimeEpisodeUpdate(entity.toSAnime(), existing, fetchDetails = true, fetchEpisodes = true)
-        val details = update.anime
+        val askDetails = withDetails || !entity.initialized
+        val sAnime = entity.toSAnime()
+        val update = source.getAnimeEpisodeUpdate(sAnime, existing, fetchDetails = askDetails, fetchEpisodes = true)
+        val details = if (askDetails) update.anime else sAnime
         val now = System.currentTimeMillis()
-        animeDao.update(
+        if (!askDetails) animeDao.setLastRefresh(animeId, now) else animeDao.update(
             entity.copy(
                 title = details.title.ifBlank { entity.title },
                 author = details.author ?: entity.author,

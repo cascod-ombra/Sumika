@@ -72,6 +72,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         guardRecents(leaving = false)
+        (application as SumikaApplication).resumeDownloads()
         AppLock.refreshAvailability(this)
         if (AppLock.consumeAutoPrompt()) {
             AppLock.unlock(this)

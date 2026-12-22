@@ -7,14 +7,18 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import eu.kanade.tachiyomi.source.online.HttpSource
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.BuildConfig
+import io.github.cascodombra.sumika.net.hasInternet
+import io.github.cascodombra.sumika.reader.PageLoader
+import io.github.cascodombra.sumika.work.DownloadKind
+import io.github.cascodombra.sumika.work.DownloadRun
 import io.github.cascodombra.sumika.work.ForegroundRefused
 import io.github.cascodombra.sumika.work.UniqueWork
 import io.github.cascodombra.sumika.work.downloadConstraints
@@ -35,12 +39,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val MAX_CHAPTERS_PER_SOURCE = 2
@@ -147,6 +154,26 @@ internal fun decodeImageBoundsValid(file: File): Boolean = runCatching {
     opts.outWidth > 0 && opts.outHeight > 0
 }.getOrDefault(false)
 
+/** Reader pages older than this are fetched again: the site may have replaced the chapter since. */
+private const val REUSE_WITHIN_MS = 24 * 60 * 60_000L
+
+/** Copies into [to] the pages of [count] that the reader saved in [from] a short while ago. */
+internal fun reuseReadPages(from: File, to: File, count: Int, now: Long = System.currentTimeMillis()) {
+    for (i in 0 until count) {
+        val read = File(from, i.toString())
+        val page = File(to, i.toString())
+        if (page.exists() || read.length() == 0L || now - read.lastModified() !in 0..REUSE_WITHIN_MS) continue
+        val tmp = File(to, "$i.copy")
+        try {
+            read.copyTo(tmp, overwrite = true)
+            if (!moveAtomically(tmp, page)) tmp.delete()
+        } catch (_: java.io.IOException) {
+            // The reader's cache may be cleared at any time: the page is downloaded.
+            tmp.delete()
+        }
+    }
+}
+
 /**
  * Chapter downloads. Pages go to the app's own folder (downloads/<series>/<chapter>/<page>), with a
  * ".done" marker holding the page count once complete. The queue is saved, so it resumes after a
@@ -158,6 +185,7 @@ class Downloads(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
 
     private val queueLock = Any()
+    private val draining = Mutex()
     private val activeJobs = HashMap<Long, Job>()
     private val queueChanged = Channel<Unit>(Channel.CONFLATED)
 
@@ -205,7 +233,7 @@ class Downloads(private val context: Context) {
         }
         jobs.forEach { it.cancel(CancellationException(CANCELLED)) }
         queueChanged.trySend(Unit)
-        WorkManager.getInstance(context).cancelUniqueWork(WORK)
+        UniqueWork.cancel(context, DownloadKind.MANGA)
     }
 
     fun delete(mangaId: Long, chapterId: Long) {
@@ -232,12 +260,15 @@ class Downloads(private val context: Context) {
         // A waiting job is replaced so it always uses the current "Only on Wi-Fi" setting.
         UniqueWork.enqueue(
             context = context,
-            name = WORK,
+            kind = DownloadKind.MANGA,
+            unmeteredOnly = AppPrefs.downloadWifiOnly(context),
             restartRunning = restartRunning,
             stillNeeded = { _queue.value.any { it.error == null } },
         ) {
             OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setConstraints(downloadConstraints(AppPrefs.downloadWifiOnly(context)))
+                // Linear: after a few hours without a connection it must not take hours more to notice it is back.
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 30L, TimeUnit.SECONDS)
                 .build()
         }
     }
@@ -246,12 +277,17 @@ class Downloads(private val context: Context) {
      * Drains all pending chapters respecting [parallelLimit], [MAX_CHAPTERS_PER_SOURCE], and
      * a global concurrent page cap ([MAX_GLOBAL_PAGE_DOWNLOADS]). Failed chapters get one
      * automatic retry later in the same run before being marked with their error.
+     *
+     * Returns true if it stopped because the internet connection is gone: the chapters stay in the
+     * queue, without an error, for when it is back.
      */
     internal suspend fun drainQueue(
         parallelLimit: () -> Int,
         onProgress: suspend (DownloadProgressSummary?) -> Unit,
-    ) = withContext(Dispatchers.IO) {
-        coroutineScope {
+    ): Boolean = withContext(Dispatchers.IO) {
+        // Two jobs may overlap for a moment while one takes over from the other.
+        draining.withLock { coroutineScope {
+            val offline = AtomicBoolean(false)
             val app = context.applicationContext as SumikaApplication
             val sourceCache = HashMap<Long, Long>()
             val activeSources = LinkedHashMap<Long, Long>()
@@ -305,7 +341,7 @@ class Downloads(private val context: Context) {
                         }
                     }
 
-                    val toStart = synchronized(queueLock) {
+                    val toStart = if (offline.get()) emptyList() else synchronized(queueLock) {
                         selectNextChapters(
                             queue = resolvedQueue,
                             active = activeSources,
@@ -333,6 +369,7 @@ class Downloads(private val context: Context) {
                                                 SystemClock.elapsedRealtime() + CHAPTER_RETRY_DELAY_MS
                                         }
                                     },
+                                    onOffline = { offline.set(true) },
                                     onCompleted = {
                                         synchronized(queueLock) {
                                             retriedChapters.remove(item.chapterId)
@@ -363,7 +400,7 @@ class Downloads(private val context: Context) {
                     val activeCount = synchronized(queueLock) { activeSources.size }
                     val hasMorePending = _queue.value.any { it.error == null }
                     if (activeCount == 0 && toStart.isEmpty()) {
-                        if (!hasMorePending) break
+                        if (!hasMorePending || offline.get()) break
                         val nextRetryAt = synchronized(queueLock) {
                             _queue.value
                                 .filter { it.error == null }
@@ -382,7 +419,8 @@ class Downloads(private val context: Context) {
                 progressTrigger.close()
                 reporter.cancelAndJoin()
             }
-        }
+            offline.get()
+        } }
     }
 
     /** Downloads all missing/invalid pages of a single chapter in parallel with validation and retries. */
@@ -391,6 +429,7 @@ class Downloads(private val context: Context) {
         globalPageLimiter: Semaphore,
         canAutoRetry: () -> Boolean,
         onAutoRetryScheduled: () -> Unit,
+        onOffline: () -> Unit,
         onCompleted: () -> Unit,
         onProgressTick: () -> Unit,
     ) {
@@ -408,6 +447,8 @@ class Downloads(private val context: Context) {
             val pages = app.library.pages(chapter, manga)
             if (pages.isEmpty()) throw PermanentChapterError("No pages")
             val dir = chapterDir(item.mangaId, item.chapterId).apply { mkdirs() }
+            // Pages just read need not be downloaded a second time (they are checked like the others below).
+            reuseReadPages(PageLoader.existingChapterDir(context.cacheDir, item.chapterId), dir, pages.size)
             val initialProgress = AtomicBoolean(true)
             val stats = downloadChapterPages(
                 dir = dir,
@@ -470,6 +511,11 @@ class Downloads(private val context: Context) {
                 synchronized(queueLock) { saveQueue() }
                 return
             }
+            if (e !is PermanentChapterError && !hasInternet(context)) {
+                // Not the chapter's fault: it stays in the queue as it is, with the pages it already has.
+                onOffline()
+                return
+            }
             val errorMsg = when (e) {
                 is PermanentChapterError -> e.message ?: "Download failed"
                 is ChapterDownloadException -> e.message ?: "Download failed"
@@ -513,7 +559,6 @@ class Downloads(private val context: Context) {
     private fun saveQueue() = prefs.edit().putString(KEY, json.encodeToString(_queue.value)).apply()
 
     companion object {
-        const val WORK = "downloads"
         private const val TAG = "Downloads"
         private const val KEY = "queue"
         private const val DONE = ".done"
@@ -524,6 +569,20 @@ class Downloads(private val context: Context) {
 
 /** Drains the download queue in the foreground, with a throttled progress notification. */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    private val run = MangaDownloadRun(context)
+
+    override suspend fun doWork(): Result = try {
+        run.drain { tryForeground(it) }
+        if (run.hasPending()) Result.retry() else Result.success()
+    } catch (_: ForegroundRefused) {
+        Result.retry()
+    }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo = run.firstNotification()
+}
+
+/** One pass over the manga queue with its notification, whatever kind of Android job it runs in. */
+internal class MangaDownloadRun(private val context: Context) : DownloadRun {
     private data class RenderedNotification(
         val title: String,
         val text: String?,
@@ -532,49 +591,44 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val indeterminate: Boolean,
     )
 
-    override suspend fun doWork(): Result = try {
-        drain()
-    } catch (_: ForegroundRefused) {
-        Result.retry()
-    }
+    private val app get() = context.applicationContext as SumikaApplication
 
-    private suspend fun drain(): Result {
-        val app = applicationContext as SumikaApplication
-        val downloads = app.downloads
+    override fun hasPending(): Boolean = app.downloads.queue.value.any { it.error == null }
+
+    override fun firstNotification(): ForegroundInfo = info(render(null))
+
+    override suspend fun drain(show: suspend (ForegroundInfo) -> Unit): Boolean {
         // A follower job chained while the previous one was finishing may find nothing left to do:
         // leave at once without posting a foreground notification.
-        if (downloads.queue.value.none { it.error == null }) return Result.success()
+        if (!hasPending()) return false
         var lastRendered = render(null)
         var lastUpdatedAt = SystemClock.elapsedRealtime()
-        tryForeground(info(lastRendered))
+        show(info(lastRendered))
         // This job may be what started the app: without this, series look like their extension is missing.
         app.extensions.awaitLoaded()
-        downloads.drainQueue(
-            parallelLimit = { AppPrefs.downloadParallel(applicationContext) },
+        return app.downloads.drainQueue(
+            parallelLimit = { AppPrefs.downloadParallel(context) },
         ) { summary ->
             val rendered = render(summary)
             val now = SystemClock.elapsedRealtime()
             if (rendered != lastRendered && now - lastUpdatedAt >= MIN_NOTIFY_INTERVAL_MS) {
                 lastRendered = rendered
                 lastUpdatedAt = now
-                tryForeground(info(rendered))
+                show(info(rendered))
             }
         }
-        return if (downloads.queue.value.any { it.error == null }) Result.retry() else Result.success()
     }
-
-    override suspend fun getForegroundInfo(): ForegroundInfo = info(render(null))
 
     private fun render(summary: DownloadProgressSummary?): RenderedNotification = when {
         summary == null -> RenderedNotification(
-            title = applicationContext.getString(R.string.downloads_title),
+            title = context.getString(R.string.downloads_title),
             text = null,
             max = 0,
             progress = 0,
             indeterminate = true,
         )
         summary.activeCount == 1 -> RenderedNotification(
-            title = summary.singleTitle ?: applicationContext.getString(R.string.downloads_title),
+            title = summary.singleTitle ?: context.getString(R.string.downloads_title),
             text = if (summary.singleTotal > 0) {
                 "${summary.singleChapter} · ${summary.singleDone}/${summary.singleTotal}"
             } else {
@@ -587,11 +641,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         else -> {
             val pct = summary.percent
             RenderedNotification(
-                title = applicationContext.getString(R.string.downloads_title),
+                title = context.getString(R.string.downloads_title),
                 text = if (pct != null) {
-                    applicationContext.resources.getQuantityString(R.plurals.download_active, summary.activeCount, summary.activeCount, pct)
+                    context.resources.getQuantityString(R.plurals.download_active, summary.activeCount, summary.activeCount, pct)
                 } else {
-                    applicationContext.resources.getQuantityString(R.plurals.download_active_count, summary.activeCount, summary.activeCount)
+                    context.resources.getQuantityString(R.plurals.download_active_count, summary.activeCount, summary.activeCount)
                 },
                 max = 100,
                 progress = pct ?: 0,
@@ -601,15 +655,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun info(rendered: RenderedNotification): ForegroundInfo {
-        UpdateWorker.ensureChannel(applicationContext)
-        val n = NotificationCompat.Builder(applicationContext, UpdateWorker.CHANNEL)
+        UpdateWorker.ensureChannel(context)
+        val n = NotificationCompat.Builder(context, UpdateWorker.CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(rendered.title)
             .setContentText(rendered.text)
             .setProgress(rendered.max, rendered.progress, rendered.indeterminate)
             .setOngoing(true)
             .setSilent(true)
-            .hideTitlesWhenLocked(applicationContext, applicationContext.getString(R.string.downloads_title))
+            .hideTitlesWhenLocked(context, context.getString(R.string.downloads_title))
             .build()
         return if (Build.VERSION.SDK_INT >= 29) {
             ForegroundInfo(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)

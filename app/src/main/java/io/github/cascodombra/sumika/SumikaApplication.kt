@@ -25,8 +25,17 @@ import java.util.concurrent.TimeUnit
 private const val ANIME_GRACE_MS = 3 * 60_000L
 
 /** User-Agent da browser mobile: molti siti rifiutano client che si dichiarano come app. */
-private const val DEFAULT_USER_AGENT =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+private fun browserUserAgent(chromeMajor: Int) =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeMajor.0.0.0 Mobile Safari/537.36"
+
+private const val DEFAULT_CHROME = 131
+
+/**
+ * Chrome version of the phone's own WebView. A site check done in the WebView is then answered and used
+ * with the same version. Read from the package, which does not load the WebView itself.
+ */
+internal fun chromeMajor(webViewVersion: String?): Int =
+    webViewVersion?.substringBefore('.')?.toIntOrNull()?.takeIf { it in 100..400 } ?: DEFAULT_CHROME
 
 /** Oggetti che vivono quanto il processo: client HTTP, aggiornamento dall'app ed estensioni. */
 class SumikaApplication : Application(), SingletonImageLoader.Factory {
@@ -49,9 +58,13 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
 
     val scores: ScoreClient by lazy { ScoreClient(http) }
 
-    val libraryUpdater: LibraryUpdater by lazy { LibraryUpdater(library) }
+    val libraryUpdater: LibraryUpdater by lazy { LibraryUpdater(library, this) }
 
     val downloads: Downloads by lazy { Downloads(this) }
+
+    private val userAgent: String by lazy {
+        browserUserAgent(chromeMajor(runCatching { android.webkit.WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()))
+    }
 
     /** Anime engine: stays null in manga mode. */
     @Volatile
@@ -165,11 +178,16 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         io.github.cascodombra.sumika.reader.ReaderPrefs.migrateIfNeeded(this)
         io.github.cascodombra.sumika.security.AppLock.init(this)
         // Prima di caricare le estensioni: gli oggetti che chiederanno a Injekt.
-        SourceRuntime.init(this, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) { DEFAULT_USER_AGENT }
+        SourceRuntime.init(this, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) { userAgent }
         updater.start()
         extensions.start()
         UpdateScheduler.apply(this)
         io.github.cascodombra.sumika.backup.AutoBackup.schedule(this, replace = false)
+        resumeDownloads()
+    }
+
+    /** Queues left from last time go on. With the app on screen they also move to the better kind of job. */
+    fun resumeDownloads() {
         downloads.start()
         io.github.cascodombra.sumika.anime.download.AnimeDownloadScheduler.resumeIfPending(this)
     }

@@ -545,12 +545,15 @@ class AnimeDownloads(
 
     /**
      * Drains all pending (non-errored) items in the queue using up to [parallel] concurrent
-     * workers. Called by [AnimeDownloadWorker].
+     * workers. Called by [AnimeDownloadRun]. Returns true if it stopped because the internet connection
+     * is gone: the episodes stay in the queue, without an error, for when it is back.
      */
     internal suspend fun drainQueue(
         parallel: Int,
         onProgress: suspend (DownloadProgressSummary?) -> Unit,
-    ) = coroutineScope {
+    // Two jobs may overlap for a moment while one takes over from the other.
+    ): Boolean = oneDrain.withLock { coroutineScope {
+        val offline = java.util.concurrent.atomic.AtomicBoolean(false)
         val workers = parallel.coerceIn(1, 3)
         val inFlight = HashSet<Long>()
         val progressTrigger = Channel<Unit>(Channel.CONFLATED)
@@ -584,7 +587,7 @@ class AnimeDownloads(
         draining.incrementAndGet()
         val jobs = (0 until workers).map {
             launch(Dispatchers.IO) {
-                while (!released) {
+                while (!released && !offline.get()) {
                     val next = synchronized(queueLock) {
                         val candidate = _queue.value.firstOrNull { it.error == null && it.episodeId !in inFlight }
                         if (candidate != null) inFlight.add(candidate.episodeId)
@@ -595,7 +598,7 @@ class AnimeDownloads(
                     val episodeJob = launch(start = CoroutineStart.LAZY) {
                         episodeLocks.withLock(next.episodeId) {
                             if (released || !isQueued(next.episodeId)) return@withLock
-                            downloadEpisode(next, activeDownload) {
+                            downloadEpisode(next, activeDownload, onOffline = { offline.set(true) }) {
                                 progressTrigger.trySend(Unit)
                             }
                         }
@@ -631,11 +634,13 @@ class AnimeDownloads(
                 maybeCleanupOrphans()
             }
         }
-    }
+        offline.get()
+    } }
 
     private suspend fun downloadEpisode(
         item: QueuedEpisode,
         activeDownload: ActiveDownload,
+        onOffline: () -> Unit,
         onProgressTick: () -> Unit,
     ) {
         val episodeId = item.episodeId
@@ -872,6 +877,11 @@ class AnimeDownloads(
             cleanupPartialSubtitleParts(episodeId)
             val host = currentUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }.orEmpty().ifBlank { "unknown" }
             Log.w(TAG, "Download failed ep=$episodeId phase=$phase host=$host", e)
+            if (e !is MissingSourceException && !io.github.cascodombra.sumika.net.hasInternet(context)) {
+                // Not the episode's fault: it stays in the queue, with what it already has.
+                onOffline()
+                return
+            }
             val message = friendlyDownloadError(phase, e)
             synchronized(queueLock) {
                 _queue.value = moveFailedToEnd(_queue.value, episodeId, message)
@@ -1965,11 +1975,11 @@ class AnimeDownloads(
     }
 
     companion object {
+        /** Shared by every engine of the process: an old one may still be finishing while a new one starts. */
+        private val oneDrain = Mutex()
         private const val TAG = "AnimeDownloads"
         private const val PROGRESS_INTERVAL_MS = 1000L
         private const val MAX_VERIFY_RETRIES = 2
-
-        const val WORK = AnimeDownloadScheduler.WORK
 
         fun metaFile(context: Context, episodeId: Long): File =
             File(File(File(context.filesDir, "anime-downloads"), "meta"), "$episodeId.json")

@@ -44,6 +44,7 @@ fun LibrarySettingsPage() {
     var wifi by remember { mutableStateOf(AppPrefs.updateWifiOnly(context)) }
     var both by remember { mutableStateOf(AppPrefs.checkBothModes(context)) }
     var skip by remember { mutableStateOf(AppPrefs.skipCompleted(context)) }
+    var quiet by remember { mutableStateOf(AppPrefs.quietLessOften(context)) }
     CardGroup(stringResource(R.string.settings_updates_group)) {
         ChoiceValueRow(
             title = stringResource(R.string.settings_update_interval),
@@ -66,6 +67,9 @@ fun LibrarySettingsPage() {
         }
         SwitchRow(stringResource(R.string.settings_update_skip_completed), stringResource(R.string.settings_update_skip_completed_hint), skip) {
             skip = it; AppPrefs.setSkipCompleted(context, it)
+        }
+        SwitchRow(stringResource(R.string.settings_update_quiet), stringResource(R.string.settings_update_quiet_hint), quiet) {
+            quiet = it; AppPrefs.setQuietLessOften(context, it)
         }
         if (io.github.cascodombra.sumika.BuildConfig.DEBUG) {
             ActionValueRow("Debug: background check", null, "Run now") { UpdateScheduler.runOnceNow(context) }

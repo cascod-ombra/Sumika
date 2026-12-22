@@ -3,8 +3,8 @@ package io.github.cascodombra.sumika.anime.download
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
 import io.github.cascodombra.sumika.anime.PlayerSettings
+import io.github.cascodombra.sumika.work.DownloadKind
 import io.github.cascodombra.sumika.work.UniqueWork
 import io.github.cascodombra.sumika.work.downloadConstraints
 import kotlinx.serialization.json.Json
@@ -15,7 +15,6 @@ import java.util.concurrent.TimeUnit
  * Kept separate from Media3 so app startup can resume pending downloads without waking the anime engine.
  */
 object AnimeDownloadScheduler {
-    const val WORK = "anime-downloads"
     const val PREFS_FILE = "anime_downloads"
     const val KEY_QUEUE = "queue"
 
@@ -43,19 +42,20 @@ object AnimeDownloadScheduler {
         val app = context.applicationContext
         UniqueWork.enqueue(
             context = app,
-            name = WORK,
+            kind = DownloadKind.ANIME,
+            unmeteredOnly = PlayerSettings.downloadWifiOnly(app),
             restartRunning = restartRunning,
             stillNeeded = { loadQueue(app).any { it.error == null } },
         ) {
             OneTimeWorkRequestBuilder<AnimeDownloadWorker>()
                 .setConstraints(downloadConstraints(PlayerSettings.downloadWifiOnly(app)))
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 30L, TimeUnit.SECONDS)
                 .build()
         }
     }
 
     fun cancelWork(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(WORK)
+        UniqueWork.cancel(context, DownloadKind.ANIME)
     }
 
     /** Schedules the worker on app startup only if there are queued items without errors. */

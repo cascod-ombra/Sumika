@@ -53,6 +53,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     fun categoryLinks(): Flow<List<MangaCategory>> = categoryDao.links()
     suspend fun favoritesOnce(): List<MangaEntity> = mangaDao.favoritesOnce()
     suspend fun foundSince(since: Long): List<UpdateRow> = chapterDao.foundSince(since)
+    suspend fun newestReleases(now: Long): Map<Long, NewestRelease> = chapterDao.newestReleases(now).associateBy { it.id }
 
     suspend fun addCategory(name: String) = categoryDao.insert(CategoryEntity(name = name.trim()))
     suspend fun renameCategory(id: Long, name: String) = categoryDao.rename(id, name.trim())
@@ -107,17 +108,19 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     /**
      * Scarica dalla sorgente dettagli e capitoli e li salva. Gli errori arrivano al chiamante, che
      * li mostra: una serie che non si aggiorna non deve sembrare vuota senza spiegazione.
+     * Without [withDetails] only the chapter list is asked for, which for most sources is one request instead of two.
      */
-    suspend fun refresh(mangaId: Long) = withContext(Dispatchers.IO) {
+    suspend fun refresh(mangaId: Long, withDetails: Boolean = true) = withContext(Dispatchers.IO) {
         val entity = mangaDao.get(mangaId) ?: error("Series not found")
         val source = source(entity.source) ?: throw MissingSourceException()
         val sManga = entity.toSManga()
         val existing = chapterDao.list(mangaId).map { it.toSChapter() }
-        val update = source.getMangaUpdate(sManga, existing, fetchDetails = true, fetchChapters = true)
-        val details = update.manga()
+        val askDetails = withDetails || !entity.initialized
+        val update = source.getMangaUpdate(sManga, existing, fetchDetails = askDetails, fetchChapters = true)
+        val details = if (askDetails) update.manga() else sManga
         val chapters = update.chapters()
         val now = System.currentTimeMillis()
-        mangaDao.update(
+        if (!askDetails) mangaDao.setLastRefresh(mangaId, now) else mangaDao.update(
             entity.copy(
                 title = details.title.ifBlank { entity.title },
                 author = details.author ?: entity.author,

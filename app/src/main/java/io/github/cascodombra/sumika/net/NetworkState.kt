@@ -32,6 +32,13 @@ fun currentNetworkCost(context: Context): NetworkCost {
     return networkCost(cm.getNetworkCapabilities(network))
 }
 
+/** Whether the phone has an internet connection that Android found to be working. */
+fun hasInternet(context: Context): Boolean {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+    val caps = cm.activeNetwork?.let(cm::getNetworkCapabilities) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}
+
 /** Cost of the default network, kept up to date while the caller is on screen. */
 @Composable
 fun rememberNetworkCost(): NetworkCost {

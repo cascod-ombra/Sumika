@@ -375,6 +375,8 @@
     <string name="settings_update_both_hint">Off: only the mode in use (Manga or Anime) is checked, to save data and battery.</string>
     <string name="settings_update_skip_completed">Skip completed series</string>
     <string name="settings_update_skip_completed_hint">Series marked as completed by the site are not checked.</string>
+    <string name="settings_update_quiet">Check quiet series less often</string>
+    <string name="settings_update_quiet_hint">Series with nothing new for over 45 days are checked in the background every 3 days, after 6 months once a week. Saves battery and data. Updating by hand always checks everything.</string>
     <string name="settings_download_wifi">Only on Wi-Fi</string>
     <string name="settings_download_wifi_hint">Downloads run only on networks that aren\'t metered. A Wi-Fi marked as metered (phone hotspot, 4G/5G router) counts as mobile data, so downloads wait there.</string>
     <string name="settings_download_parallel">Chapters at the same time</string>

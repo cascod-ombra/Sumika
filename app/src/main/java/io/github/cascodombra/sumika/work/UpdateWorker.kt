@@ -40,7 +40,11 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val db = app.library.db
         if (ContentMode.MANGA in modes) {
             app.extensions.awaitLoaded()
-            val result = app.libraryUpdater.run(skipCompleted = AppPrefs.skipCompleted(applicationContext))
+            val result = app.libraryUpdater.run(
+                skipCompleted = AppPrefs.skipCompleted(applicationContext),
+                background = true,
+                quietLessOften = AppPrefs.quietLessOften(applicationContext),
+            )
             // Series kept in hidden categories never show up in a notification, not even as a count.
             val hidden = hiddenOnlySeries(
                 db.categories().linksOnce(),
@@ -55,7 +59,11 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // The anime engine sleeps in manga mode: woken only for this check, then put back to sleep.
             app.withAnimeEngineHold { engine ->
                 engine.extensions.awaitLoaded()
-                val result = engine.updater.run(skipCompleted = AppPrefs.skipCompleted(applicationContext))
+                val result = engine.updater.run(
+                    skipCompleted = AppPrefs.skipCompleted(applicationContext),
+                    background = true,
+                    quietLessOften = AppPrefs.quietLessOften(applicationContext),
+                )
                 val hidden = hiddenOnlySeries(
                     db.animeCategories().linksOnce(),
                     db.animeCategories().allOnce().filter { it.hidden }.map { it.id }.toSet(),

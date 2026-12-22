@@ -114,6 +114,9 @@ interface MangaDao {
     @Update
     suspend fun update(manga: MangaEntity)
 
+    @Query("UPDATE manga SET last_refresh = :now WHERE id = :id")
+    suspend fun setLastRefresh(id: Long, now: Long)
+
     @Query("UPDATE manga SET favorite = :favorite, date_added = :now WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean, now: Long)
 
@@ -231,6 +234,16 @@ interface ChapterDao {
         ORDER BY c.date_upload DESC""",
     )
     suspend fun foundSince(since: Long): List<UpdateRow>
+
+    /** When something last came out for each library series, to check quiet ones less often. */
+    @Query(
+        """SELECT c.manga_id AS id,
+            MAX(CASE WHEN c.date_upload > 0 AND c.date_upload <= :now THEN c.date_upload ELSE 0 END) AS released,
+            MAX(CASE WHEN c.date_fetch > s.date_added THEN c.date_fetch ELSE 0 END) AS found,
+            MAX(c.date_fetch) AS fetched
+        FROM chapter c JOIN manga s ON s.id = c.manga_id WHERE s.favorite = 1 GROUP BY c.manga_id""",
+    )
+    suspend fun newestReleases(now: Long): List<NewestRelease>
 
     @Query("UPDATE chapter SET last_read_at = 0, read_millis = 0 WHERE manga_id = :mangaId")
     suspend fun clearHistory(mangaId: Long)
