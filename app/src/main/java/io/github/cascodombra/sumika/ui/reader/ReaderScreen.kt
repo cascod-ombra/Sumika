@@ -1401,6 +1401,7 @@ private fun ChapterListSheet(
                         ).joinToString(" · ")
                         if (sub.isNotEmpty()) Text(sub, color = DarkColors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    Spacer(Modifier.width(10.dp))
                     when {
                         current -> Text(stringResource(R.string.reader_reading_now), color = DarkColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         c.read -> Text(stringResource(R.string.reader_read), color = DarkColors.textSecondary, fontSize = 12.sp)
