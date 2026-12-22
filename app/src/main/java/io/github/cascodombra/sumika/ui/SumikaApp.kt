@@ -1,5 +1,8 @@
 package io.github.cascodombra.sumika.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.outlined.Explore
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.layout.asPaddingValues
 import io.github.cascodombra.sumika.designsystem.components.TrackWindowBlur
@@ -91,7 +94,7 @@ import kotlinx.coroutines.launch
 /** Schede in basso: icona a contorno, piena quando la scheda è aperta. */
 enum class Tab(val label: Int, val icon: ImageVector, val selectedIcon: ImageVector) {
     HOME(R.string.tab_home, SumikaIcons.Home, SumikaIcons.HomeSolid),
-    EXPLORE(R.string.tab_explore, SumikaIcons.Explore, SumikaIcons.ExploreSolid),
+    EXPLORE(R.string.tab_explore, Icons.Outlined.Explore, Icons.Filled.Explore),
     LIBRARY(R.string.tab_library, SumikaIcons.Library, SumikaIcons.LibrarySolid),
     SETTINGS(R.string.tab_settings, SumikaIcons.Settings, SumikaIcons.SettingsSolid),
 }
