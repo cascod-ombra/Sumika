@@ -337,7 +337,8 @@ internal fun PlayerOverlay(
         }
         AnimatedVisibility(
             visible = s.notice != null, enter = fadeIn(), exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp),
+            // Below the title when the controls are on screen.
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (controls) 80.dp else 28.dp),
         ) {
             Text(
                 s.notice.orEmpty(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
