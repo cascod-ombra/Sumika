@@ -48,3 +48,7 @@ buttons over a cover, reader bars, selection bar. Never for cards or rows.
 
 "Panels": a page of comic panels (`SumikaMarkPath.kt`, `logo_path.xml`). It takes the theme accent
 inside the app; the launcher icon has eight colour variants chosen in Settings.
+
+All the other icons are our own set, `SumikaIcons`: a rounded 1.8 line on a 24 grid. Solid versions only mark
+what is active (open tab, favourite) and the playback controls. Do not mix in Material icons;
+the only one kept, by choice, is the compass of the Explore tab.

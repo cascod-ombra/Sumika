@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import android.content.Intent
 import android.net.Uri
@@ -10,8 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -52,7 +51,7 @@ fun UpdateRow() {
     val state by updater.state.collectAsStateWithLifecycle()
     val release = state.available ?: return
     NavigationRow(
-        Icons.Outlined.SystemUpdate,
+        SumikaIcons.AppUpdate,
         stringResource(R.string.update_row_title),
         stringResource(R.string.update_row_sub, release.label),
     ) { updater.openDialog() }

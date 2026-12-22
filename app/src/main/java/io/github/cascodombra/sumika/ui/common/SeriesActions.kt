@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,9 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,7 +78,7 @@ fun SeriesActions(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                if (favorite) SumikaIcons.HeartSolid else SumikaIcons.Heart,
                 stringResource(if (favorite) R.string.manga_in_library else R.string.manga_add_library),
                 tint = tint, modifier = Modifier.size(24.dp),
             )

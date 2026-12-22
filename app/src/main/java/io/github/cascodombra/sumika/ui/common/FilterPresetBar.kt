@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,12 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkAdd
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -69,7 +64,7 @@ fun FilterPresetBar(
                 border = BorderStroke(1.dp, SumikaColors.textPrimary.copy(alpha = 0.25f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = SumikaColors.textPrimary),
             ) {
-                Icon(Icons.Outlined.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(SumikaIcons.SaveFilter, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.filters_save), fontSize = 13.sp)
             }
@@ -94,7 +89,7 @@ fun FilterPresetBar(
                         },
                         leadingIcon = {
                             Icon(
-                                if (preset.isDefault) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                if (preset.isDefault) SumikaIcons.StarSolid else SumikaIcons.Star,
                                 null,
                                 tint = if (preset.isDefault) SumikaColors.accent else SumikaColors.textPrimary,
                             )
@@ -106,7 +101,7 @@ fun FilterPresetBar(
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.filters_preset_rename), color = SumikaColors.textPrimary) },
-                        leadingIcon = { Icon(Icons.Outlined.Edit, null, tint = SumikaColors.textPrimary) },
+                        leadingIcon = { Icon(SumikaIcons.Edit, null, tint = SumikaColors.textPrimary) },
                         onClick = {
                             menuOpen = false
                             renaming = preset
@@ -114,7 +109,7 @@ fun FilterPresetBar(
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.filters_preset_delete), color = SumikaColors.textPrimary) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = SumikaColors.textPrimary) },
+                        leadingIcon = { Icon(SumikaIcons.Delete, null, tint = SumikaColors.textPrimary) },
                         onClick = {
                             menuOpen = false
                             onDelete(preset.name)

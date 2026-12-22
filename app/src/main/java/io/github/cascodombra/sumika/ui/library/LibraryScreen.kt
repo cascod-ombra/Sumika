@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.library
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,21 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material.icons.outlined.SwapHoriz
 import io.github.cascodombra.sumika.ui.explore.safeFilters
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -178,21 +165,21 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     val fresh = visibleRows.orEmpty().sumOf { it.fresh }
     val menuEntries = buildList {
         add(
-            LibraryMenuEntry(Icons.Outlined.NewReleases, stringResource(R.string.library_updates), fresh) {
+            LibraryMenuEntry(SumikaIcons.Updates, stringResource(R.string.library_updates), fresh) {
                 if (!progress.running) scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) }
                 onPage(LibraryPage.UPDATES)
             },
         )
-        add(LibraryMenuEntry(Icons.Rounded.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) })
-        add(LibraryMenuEntry(Icons.Outlined.Category, stringResource(R.string.library_categories)) { onPage(LibraryPage.CATEGORIES) })
-        if (!visibleRows.isNullOrEmpty()) add(LibraryMenuEntry(Icons.Outlined.SwapHoriz, stringResource(R.string.bulk_menu)) { bulkMigrating = true })
+        add(LibraryMenuEntry(SumikaIcons.Download, stringResource(R.string.library_downloads)) { onPage(LibraryPage.DOWNLOADS) })
+        add(LibraryMenuEntry(SumikaIcons.Tag, stringResource(R.string.library_categories)) { onPage(LibraryPage.CATEGORIES) })
+        if (!visibleRows.isNullOrEmpty()) add(LibraryMenuEntry(SumikaIcons.Migrate, stringResource(R.string.bulk_menu)) { bulkMigrating = true })
         if (hiddenIds.isNotEmpty() || hiddenRevealed) {
             if (hiddenRevealed) {
-                add(LibraryMenuEntry(Icons.Outlined.VisibilityOff, stringResource(R.string.library_hide_hidden)) {
+                add(LibraryMenuEntry(SumikaIcons.Hide, stringResource(R.string.library_hide_hidden)) {
                     AppLock.setHiddenRevealed(false)
                 })
             } else {
-                add(LibraryMenuEntry(Icons.Outlined.Visibility, stringResource(R.string.library_show_hidden)) {
+                add(LibraryMenuEntry(SumikaIcons.Show, stringResource(R.string.library_show_hidden)) {
                     if (AppLock.canAuthenticate(context)) {
                         val activity = context.findFragmentActivity() ?: return@LibraryMenuEntry
                         AppLock.authenticate(
@@ -255,7 +242,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                 EmptyState(
                     title = stringResource(R.string.library_empty_title),
                     body = stringResource(if (visibleRows.isEmpty()) R.string.library_empty_body else R.string.library_empty_filtered),
-                    icon = Icons.AutoMirrored.Outlined.LibraryBooks,
+                    icon = SumikaIcons.Library,
                 )
             }
         } else if (shown.isNotEmpty()) {

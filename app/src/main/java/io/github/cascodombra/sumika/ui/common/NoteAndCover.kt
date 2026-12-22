@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -11,9 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -61,7 +59,7 @@ fun SeriesNoteCard(
         verticalAlignment = Alignment.Top,
     ) {
         Icon(
-            Icons.Outlined.EditNote,
+            SumikaIcons.Edit,
             contentDescription = stringResource(R.string.series_note_edit),
             tint = accent,
             modifier = Modifier.padding(top = 1.dp).size(20.dp),
@@ -143,7 +141,7 @@ fun SeriesNoteDialog(
                         modifier = Modifier.align(Alignment.Start),
                     ) {
                         Icon(
-                            Icons.Outlined.DeleteOutline,
+                            SumikaIcons.Delete,
                             contentDescription = null,
                             tint = destructive,
                             modifier = Modifier.size(18.dp),

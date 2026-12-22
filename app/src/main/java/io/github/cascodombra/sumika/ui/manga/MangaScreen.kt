@@ -1,21 +1,11 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import dev.chrisbanes.haze.rememberHazeState
 import dev.chrisbanes.haze.hazeSource
 import io.github.cascodombra.sumika.designsystem.components.GlassIconButton
 import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.HideImage
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.rounded.Download
 import io.github.cascodombra.sumika.ui.common.DownloadState
 import io.github.cascodombra.sumika.ui.common.ItemDownload
 import androidx.compose.material3.IconButton
@@ -51,25 +41,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.RemoveDone
-import androidx.compose.material.icons.outlined.DoneAll
-import androidx.compose.material.icons.outlined.Done
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,10 +75,6 @@ import coil3.SingletonImageLoader
 import io.github.cascodombra.sumika.ui.common.ListAction
 import io.github.cascodombra.sumika.ui.common.DetailHeader
 import io.github.cascodombra.sumika.ui.common.HeaderLine
-import androidx.compose.material.icons.outlined.Autorenew
-import androidx.compose.material.icons.outlined.PauseCircleOutline
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.ui.draw.alpha
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -364,7 +331,7 @@ fun MangaScreen(
             }
             visibleChapters.isEmpty() && error != null -> item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = Icons.Outlined.CloudOff)
+                    EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = SumikaIcons.Offline)
                     TextButton(onClick = { refreshTick++ }) {
                         Text(stringResource(R.string.update_retry), color = accent, fontWeight = FontWeight.Bold)
                     }
@@ -404,16 +371,16 @@ fun MangaScreen(
                         },
                         download = if (isLocal) null else state,
                         menu = buildList {
-                            if (chapter.read) add(ListAction(Icons.Outlined.RemoveDone, res.getString(R.string.chapter_mark_unread)) { scope.launch { library.setRead(listOf(chapter.id), false) } })
-                            else add(ListAction(Icons.Outlined.Done, res.getString(R.string.chapter_mark_read)) { scope.launch { library.setRead(listOf(chapter.id), true) } })
+                            if (chapter.read) add(ListAction(SumikaIcons.Undo, res.getString(R.string.chapter_mark_unread)) { scope.launch { library.setRead(listOf(chapter.id), false) } })
+                            else add(ListAction(SumikaIcons.Done, res.getString(R.string.chapter_mark_read)) { scope.launch { library.setRead(listOf(chapter.id), true) } })
                             // Chapters come newest first: the ones after this are the earlier ones.
                             val earlier = visibleChapters.dropWhile { it.id != chapter.id }.drop(1)
-                            if (earlier.isNotEmpty()) add(ListAction(Icons.Outlined.DoneAll, res.getString(R.string.chapter_mark_previous_read)) { scope.launch { library.setRead(earlier.map { it.id }, true) } })
+                            if (earlier.isNotEmpty()) add(ListAction(SumikaIcons.DoneAll, res.getString(R.string.chapter_mark_previous_read)) { scope.launch { library.setRead(earlier.map { it.id }, true) } })
                             if (!isLocal) add(
                                 when (state) {
-                                    ItemDownload.Done -> ListAction(Icons.Outlined.Delete, res.getString(R.string.download_delete)) { downloads.delete(m.id, chapter.id) }
-                                    is ItemDownload.Queued -> ListAction(Icons.Outlined.Close, res.getString(R.string.download_cancel)) { downloads.cancel(chapter.id) }
-                                    ItemDownload.None -> ListAction(Icons.Rounded.Download, res.getString(R.string.manga_download)) { download(listOf(chapter)) }
+                                    ItemDownload.Done -> ListAction(SumikaIcons.Delete, res.getString(R.string.download_delete)) { downloads.delete(m.id, chapter.id) }
+                                    is ItemDownload.Queued -> ListAction(SumikaIcons.Close, res.getString(R.string.download_cancel)) { downloads.cancel(chapter.id) }
+                                    ItemDownload.None -> ListAction(SumikaIcons.Download, res.getString(R.string.manga_download)) { download(listOf(chapter)) }
                                 },
                             )
                         },
@@ -446,11 +413,11 @@ fun MangaScreen(
         onClose = { endSelection() },
         actions = buildList {
             val picked = { visibleChapters.filter { it.id in selected } }
-            if (!isLocal) add(ListAction(Icons.Rounded.Download, stringResource(R.string.manga_download)) {
+            if (!isLocal) add(ListAction(SumikaIcons.Download, stringResource(R.string.manga_download)) {
                 download(picked().filter { it.id !in downloaded && queued[it.id] == null }.asReversed()); endSelection()
             })
-            add(ListAction(Icons.Outlined.DoneAll, stringResource(R.string.selection_read)) { val ids = selected.toList(); scope.launch { library.setRead(ids, true) }; endSelection() })
-            add(ListAction(Icons.Outlined.RemoveDone, stringResource(R.string.selection_unread)) { val ids = selected.toList(); scope.launch { library.setRead(ids, false) }; endSelection() })
+            add(ListAction(SumikaIcons.DoneAll, stringResource(R.string.selection_read)) { val ids = selected.toList(); scope.launch { library.setRead(ids, true) }; endSelection() })
+            add(ListAction(SumikaIcons.Undo, stringResource(R.string.selection_unread)) { val ids = selected.toList(); scope.launch { library.setRead(ids, false) }; endSelection() })
         },
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarInset.current + 8.dp),
     )
@@ -541,7 +508,7 @@ private fun SeriesMenu(
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
-        GlassIconButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
+        GlassIconButton(SumikaIcons.More, stringResource(R.string.more_options)) { open = true }
         GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             @Composable
             fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
@@ -550,20 +517,20 @@ private fun SeriesMenu(
                     leadingIcon = { Icon(icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { open = false; action() },
                 )
-            item(R.string.series_note_edit, Icons.Outlined.EditNote, onEditNote)
-            item(R.string.series_cover_change, Icons.Outlined.Image, onChangeCover)
-            if (hasCustomCover) item(R.string.series_cover_reset, Icons.Outlined.HideImage, onResetCover)
-            if (canMigrate) item(R.string.migrate_title, Icons.Outlined.SwapHoriz, onMigrate)
-            onCategories?.let { item(R.string.library_categories, Icons.Outlined.Category, it) }
-            item(R.string.scanlator_priority_title, Icons.Outlined.Groups, onScanlatorPriority)
-            item(R.string.series_mark_all_read, Icons.Outlined.DoneAll, onAllRead)
-            item(R.string.series_mark_all_unread, Icons.Outlined.RemoveDone, onAllUnread)
-            item(R.string.series_clear_history, Icons.Outlined.History, onClearHistory)
+            item(R.string.series_note_edit, SumikaIcons.Edit, onEditNote)
+            item(R.string.series_cover_change, SumikaIcons.Image, onChangeCover)
+            if (hasCustomCover) item(R.string.series_cover_reset, SumikaIcons.ImageOff, onResetCover)
+            if (canMigrate) item(R.string.migrate_title, SumikaIcons.Migrate, onMigrate)
+            onCategories?.let { item(R.string.library_categories, SumikaIcons.Tag, it) }
+            item(R.string.scanlator_priority_title, SumikaIcons.People, onScanlatorPriority)
+            item(R.string.series_mark_all_read, SumikaIcons.DoneAll, onAllRead)
+            item(R.string.series_mark_all_unread, SumikaIcons.Undo, onAllUnread)
+            item(R.string.series_clear_history, SumikaIcons.History, onClearHistory)
             if (webUrl != null) {
-                item(R.string.series_open_web, Icons.Outlined.OpenInBrowser) {
+                item(R.string.series_open_web, SumikaIcons.OpenWeb) {
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(webUrl))) }
                 }
-                item(R.string.series_share, Icons.Outlined.Share) {
+                item(R.string.series_share, SumikaIcons.Share) {
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(android.content.Intent.EXTRA_TEXT, "$title\n$webUrl")
                     context.startActivity(android.content.Intent.createChooser(send, null))
@@ -702,7 +669,7 @@ private fun ScanlatorPriorityDialog(
                                     },
                                 ) {
                                     Icon(
-                                        Icons.Rounded.KeyboardArrowUp,
+                                        SumikaIcons.Up,
                                         stringResource(R.string.scanlator_move_up),
                                         tint = if (canMoveUp) SumikaColors.textPrimary else SumikaColors.textSecondary.copy(alpha = 0.35f),
                                     )
@@ -716,7 +683,7 @@ private fun ScanlatorPriorityDialog(
                                     },
                                 ) {
                                     Icon(
-                                        Icons.Rounded.KeyboardArrowDown,
+                                        SumikaIcons.Down,
                                         stringResource(R.string.scanlator_move_down),
                                         tint = if (canMoveDown) SumikaColors.textPrimary else SumikaColors.textSecondary.copy(alpha = 0.35f),
                                     )
@@ -783,17 +750,17 @@ private fun Header(
     val status = statusLabel(manga.status)
     val lines = buildList {
         add(HeaderLine(statusIcon(manga.status), listOfNotNull(status, sourceName).joinToString(" · ")))
-        if (manga.readMillis > 0) add(HeaderLine(Icons.Outlined.Schedule, res.getString(R.string.manga_read_time, TimeFormat.duration(res, manga.readMillis), TimeFormat.ago(res, manga.lastReadAt))))
+        if (manga.readMillis > 0) add(HeaderLine(SumikaIcons.Clock, res.getString(R.string.manga_read_time, TimeFormat.duration(res, manga.readMillis), TimeFormat.ago(res, manga.lastReadAt))))
     }
     DetailHeader(manga.title, cover = request, backdrop = request, lines = lines, onGlobalSearch = onGlobalSearch) {
-        GlassIconButton(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), onClick = onBack)
+        GlassIconButton(SumikaIcons.Back, stringResource(R.string.back), onClick = onBack)
         Spacer(Modifier.weight(1f))
         if (refreshing) {
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = SumikaColors.textPrimary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
             }
         } else {
-            GlassIconButton(Icons.Outlined.Refresh, stringResource(R.string.manga_refresh), onClick = onRefresh)
+            GlassIconButton(SumikaIcons.Refresh, stringResource(R.string.manga_refresh), onClick = onRefresh)
         }
         Spacer(Modifier.width(4.dp))
         menu()
@@ -802,11 +769,11 @@ private fun Header(
 
 /** Icon for a publishing status, shown before it in the header. */
 internal fun statusIcon(status: Int): androidx.compose.ui.graphics.vector.ImageVector = when (status) {
-    SManga.COMPLETED, SManga.PUBLISHING_FINISHED -> Icons.Outlined.DoneAll
-    SManga.ONGOING -> Icons.Outlined.Autorenew
-    SManga.ON_HIATUS -> Icons.Outlined.PauseCircleOutline
-    SManga.CANCELLED, SManga.DROPPED -> Icons.Outlined.Block
-    else -> Icons.Outlined.Public
+    SManga.COMPLETED, SManga.PUBLISHING_FINISHED -> SumikaIcons.DoneAll
+    SManga.ONGOING -> SumikaIcons.Ongoing
+    SManga.ON_HIATUS -> SumikaIcons.Hiatus
+    SManga.CANCELLED, SManga.DROPPED -> SumikaIcons.Cancelled
+    else -> SumikaIcons.Info
 }
 
 @Composable
@@ -824,7 +791,7 @@ private fun InfoRow(
         io.github.cascodombra.sumika.ui.common.PublicScores("manga", manga.anilistId, manga.anilistScore, manga.malId, manga.malScore)
         Spacer(Modifier.height(12.dp))
         io.github.cascodombra.sumika.ui.common.SeriesActions(
-            icon = Icons.AutoMirrored.Outlined.MenuBook,
+            icon = SumikaIcons.Book,
             label = stringResource(if (continueWith != null && continueWith.lastReadAt > 0 && !continueWith.read) R.string.series_continue else R.string.series_start_reading),
             item = continueWith?.name,
             accent = accent, onAccent = onAccent,
@@ -891,16 +858,16 @@ private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit,
         )
         if (byVolume != null) IconButton(onClick = { onByVolume(!byVolume) }) {
             Icon(
-                if (byVolume) Icons.AutoMirrored.Outlined.List else Icons.Outlined.CollectionsBookmark,
+                if (byVolume) SumikaIcons.ListLines else SumikaIcons.Volumes,
                 stringResource(if (byVolume) R.string.manga_view_chapters else R.string.manga_view_volumes),
                 tint = if (byVolume) SumikaColors.accent else SumikaColors.textSecondary,
             )
         }
         if (onDownloadUnread != null) IconButton(onClick = onDownloadUnread) {
-            Icon(Icons.Rounded.Download, stringResource(R.string.manga_download_unread), tint = SumikaColors.textSecondary)
+            Icon(SumikaIcons.Download, stringResource(R.string.manga_download_unread), tint = SumikaColors.textSecondary)
         }
         TextButton(onClick = onSort) {
-            Icon(Icons.Outlined.SwapVert, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
+            Icon(SumikaIcons.Sort, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
             Text(
                 stringResource(if (newestFirst) R.string.manga_sort_newest else R.string.manga_sort_oldest),
@@ -979,7 +946,7 @@ private fun ChapterRow(
         }
         if (chapter.read) {
             Spacer(Modifier.width(8.dp))
-            Icon(Icons.Outlined.CheckCircle, stringResource(R.string.manga_read_mark), tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
+            Icon(SumikaIcons.CheckCircle, stringResource(R.string.manga_read_mark), tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
         }
         if (download != null && download != ItemDownload.None) {
             Spacer(Modifier.width(8.dp))
@@ -1028,7 +995,7 @@ private fun VolumeHeader(volume: String?, count: Int, read: Int, open: Boolean, 
             )
         }
         Icon(
-            if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            if (open) SumikaIcons.Up else SumikaIcons.Down,
             null, tint = SumikaColors.textSecondary,
         )
     }

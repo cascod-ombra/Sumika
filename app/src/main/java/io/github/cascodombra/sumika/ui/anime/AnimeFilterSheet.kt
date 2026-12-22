@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.GlassSheet
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -22,13 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -179,7 +173,7 @@ private fun GroupItem(group: AnimeFilter.Group<*>, version: Int, onChanged: () -
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
-        Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null)
+        Icon(if (expanded) SumikaIcons.Up else SumikaIcons.Down, contentDescription = null)
     }
     if (!expanded) return
     val chips = children.all { it is AnimeFilter.TriState || it is AnimeFilter.CheckBox }
@@ -218,8 +212,8 @@ private fun TagChip(label: String, state: Int, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (state) {
-            AnimeFilter.TriState.STATE_INCLUDE -> Icon(Icons.Outlined.Check, null, tint = fg, modifier = Modifier.size(16.dp))
-            AnimeFilter.TriState.STATE_EXCLUDE -> Icon(Icons.Outlined.Block, null, tint = fg, modifier = Modifier.size(16.dp))
+            AnimeFilter.TriState.STATE_INCLUDE -> Icon(SumikaIcons.Done, null, tint = fg, modifier = Modifier.size(16.dp))
+            AnimeFilter.TriState.STATE_EXCLUDE -> Icon(SumikaIcons.Cancelled, null, tint = fg, modifier = Modifier.size(16.dp))
             else -> Unit
         }
         if (state != 0) Spacer(Modifier.width(4.dp))
@@ -237,7 +231,7 @@ private fun SortChip(label: String, selected: Boolean, ascending: Boolean, onCli
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected) {
-            Icon(if (ascending) Icons.Outlined.ArrowUpward else Icons.Outlined.ArrowDownward, null, tint = fg, modifier = Modifier.size(16.dp))
+            Icon(if (ascending) SumikaIcons.ArrowUp else SumikaIcons.ArrowDown, null, tint = fg, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
         }
         Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)

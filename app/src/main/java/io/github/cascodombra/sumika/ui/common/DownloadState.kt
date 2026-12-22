@@ -1,10 +1,8 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -33,9 +31,9 @@ fun DownloadState(
     Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
         when (state) {
             ItemDownload.None -> Unit
-            ItemDownload.Done -> Icon(Icons.Rounded.DownloadDone, doneDescription, tint = accent, modifier = Modifier.size(20.dp))
+            ItemDownload.Done -> Icon(SumikaIcons.Downloaded, doneDescription, tint = accent, modifier = Modifier.size(20.dp))
             is ItemDownload.Queued -> if (state.error != null) {
-                Icon(Icons.Outlined.ErrorOutline, state.error, tint = SumikaColors.danger, modifier = Modifier.size(22.dp))
+                Icon(SumikaIcons.Error, state.error, tint = SumikaColors.danger, modifier = Modifier.size(22.dp))
             } else if (state.total > 0) {
                 CircularProgressIndicator(
                     progress = { state.done / state.total.toFloat() },

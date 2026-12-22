@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,8 +23,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -181,7 +180,7 @@ fun <S : Any, T> BulkMigrateScreen(
         Column(Modifier.fillMaxSize().background(SumikaColors.background).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { back() }, enabled = step != BulkStep.RUNNING) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = SumikaColors.textPrimary)
+                    Icon(SumikaIcons.Back, stringResource(R.string.back), tint = SumikaColors.textPrimary)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.bulk_title), color = SumikaColors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Black)

@@ -1,10 +1,8 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.filled.Star
 import io.github.cascodombra.sumika.AppPrefs
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -28,9 +26,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -147,7 +142,7 @@ fun AnimeExploreScreen(
         item {
             ScreenHeader(stringResource(R.string.tab_explore)) {
                 if (allLangs.size > 1) IconButton(onClick = { showLangs = true }) {
-                    Icon(androidx.compose.material.icons.Icons.Outlined.Translate, stringResource(R.string.explore_languages), tint = SumikaColors.textPrimary)
+                    Icon(SumikaIcons.Globe, stringResource(R.string.explore_languages), tint = SumikaColors.textPrimary)
                 }
             }
         }
@@ -179,7 +174,7 @@ fun AnimeExploreScreen(
                     EmptyState(
                         title = stringResource(R.string.explore_empty_title),
                         body = stringResource(R.string.anime_explore_empty_body),
-                        icon = Icons.Outlined.Extension,
+                        icon = SumikaIcons.Puzzle,
                     )
                     Button(
                         onClick = onOpenExtensions,
@@ -270,7 +265,7 @@ private fun AnimeSourceBrowser(source: AnimeSource, initialQuery: String, initia
                 AppPrefs.setFavorite(context, true, source.id, favorite)
             }) {
                 Icon(
-                    if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    if (favorite) SumikaIcons.StarSolid else SumikaIcons.Star,
                     stringResource(if (favorite) R.string.source_unfavorite else R.string.source_favorite),
                     tint = if (favorite) SumikaColors.accent else SumikaColors.textPrimary,
                 )
@@ -428,7 +423,7 @@ private fun AnimeGrid(source: AnimeSource, listing: Listing, search: SearchReque
             CircularProgressIndicator(color = SumikaColors.accent)
         }
         items.isEmpty() && error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-            EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = Icons.Outlined.CloudOff)
+            EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = SumikaIcons.Offline)
             Button(
                 onClick = { retry++ },
                 colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
