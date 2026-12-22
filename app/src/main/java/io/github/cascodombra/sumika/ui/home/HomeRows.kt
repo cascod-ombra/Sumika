@@ -16,7 +16,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cascodombra.sumika.R
-import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.Recommendation
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.ui.common.CoverCard
@@ -96,7 +95,7 @@ fun AniListRow(title: String, items: List<Recommendation>, onTap: (Recommendatio
     Column {
         SectionHeader(title)
         CoverRow(items, key = { it.anilistId }) { r ->
-            CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) { onTap(r) }
+            CoverCard(title = r.title, cover = r.cover) { onTap(r) }
         }
     }
 }

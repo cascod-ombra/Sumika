@@ -1,5 +1,9 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.hazeSource
+import io.github.cascodombra.sumika.designsystem.components.GlassIconButton
+import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -14,8 +18,6 @@ import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.rounded.Download
 import io.github.cascodombra.sumika.ui.common.DownloadState
 import io.github.cascodombra.sumika.ui.common.ItemDownload
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -44,20 +46,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.OpenInBrowser
@@ -89,11 +87,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
@@ -105,7 +101,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
-import coil3.compose.AsyncImage
 import io.github.cascodombra.sumika.ui.common.ListAction
 import io.github.cascodombra.sumika.ui.common.DetailHeader
 import io.github.cascodombra.sumika.ui.common.HeaderLine
@@ -113,12 +108,9 @@ import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
-import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
-import coil3.network.httpHeaders
 import coil3.toBitmap
 import eu.kanade.tachiyomi.source.model.SManga
 import io.github.cascodombra.sumika.R
@@ -242,7 +234,7 @@ fun MangaScreen(
         }.onSuccess { if (it != null) library.saveScores(m.id, it, SCORES_AFTER_MS, 3 * 3600 * 1000L) }
     }
 
-    val target = m.coverColor?.takeIf { ThemeState.coverColors }?.let { Color(it) } ?: SumikaColors.accent
+    val target = ThemeState.coverAccent(m.coverColor)
     val accent by animateColorAsState(target, label = "coverAccent")
     val onAccent = onColorFor(accent)
     val ordered = if (newestFirst) visibleChapters else visibleChapters.asReversed()
@@ -296,9 +288,10 @@ fun MangaScreen(
     }
     androidx.activity.compose.BackHandler(selecting) { endSelection() }
 
+    val listGlass = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        Modifier.fillMaxSize().background(SumikaColors.background),
+        Modifier.fillMaxSize().then(if (selecting) Modifier.hazeSource(listGlass) else Modifier).background(SumikaColors.background),
         contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else 24.dp),
     ) {
         item {
@@ -444,6 +437,7 @@ fun MangaScreen(
         }
     }
     io.github.cascodombra.sumika.ui.common.SelectionBar(
+        glass = listGlass,
         visible = selecting,
         count = selected.size,
         allSelected = visibleChapters.isNotEmpty() && selected.size == visibleChapters.size,
@@ -547,8 +541,8 @@ private fun SeriesMenu(
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
-        CircleButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
+        GlassIconButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
+        GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             @Composable
             fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
                 androidx.compose.material3.DropdownMenuItem(
@@ -583,36 +577,15 @@ private fun SeriesMenu(
 internal fun CategoryDialog(mangaId: Long, onDismiss: () -> Unit) {
     val library = (LocalContext.current.applicationContext as SumikaApplication).library
     val scope = rememberCoroutineScope()
-    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(null)
     val chosen = remember { mutableStateListOf<Long>() }
     LaunchedEffect(mangaId) { chosen.clear(); chosen.addAll(library.categoriesOf(mangaId)) }
-    GlassDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SumikaColors.elevatedSurface,
-        title = { Text(stringResource(R.string.categories_pick), color = SumikaColors.textPrimary) },
-        text = {
-            Column {
-                categories.forEach { c ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { if (c.id in chosen) chosen.remove(c.id) else chosen.add(c.id) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = c.id in chosen,
-                            onCheckedChange = { if (it) chosen.add(c.id) else chosen.remove(c.id) },
-                            colors = CheckboxDefaults.colors(checkedColor = SumikaColors.accent, checkmarkColor = SumikaColors.onAccent),
-                        )
-                        Text(c.name, color = SumikaColors.textPrimary)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { scope.launch { library.setCategories(mangaId, chosen.toList()); onDismiss() } }) {
-                Text(stringResource(R.string.ok), color = SumikaColors.accent)
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
+    io.github.cascodombra.sumika.ui.library.CategoryPickDialog(
+        categories = categories?.map { it.id to it.name },
+        chosen = chosen,
+        onCreate = { scope.launch { chosen.add(library.addCategory(it)) } },
+        onSave = { scope.launch { library.setCategories(mangaId, chosen.toList()); onDismiss() } },
+        onDismiss = onDismiss,
     )
 }
 
@@ -813,19 +786,17 @@ private fun Header(
         if (manga.readMillis > 0) add(HeaderLine(Icons.Outlined.Schedule, res.getString(R.string.manga_read_time, TimeFormat.duration(res, manga.readMillis), TimeFormat.ago(res, manga.lastReadAt))))
     }
     DetailHeader(manga.title, cover = request, backdrop = request, lines = lines, onGlobalSearch = onGlobalSearch) {
-        Row(Modifier.fillMaxWidth().padding(4.dp)) {
-            CircleButton(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), onBack)
-            Spacer(Modifier.weight(1f))
-            if (refreshing) {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                }
-            } else {
-                CircleButton(Icons.Outlined.Refresh, stringResource(R.string.manga_refresh), onRefresh)
+        GlassIconButton(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), onClick = onBack)
+        Spacer(Modifier.weight(1f))
+        if (refreshing) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = SumikaColors.textPrimary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
             }
-            Spacer(Modifier.width(6.dp))
-            menu()
+        } else {
+            GlassIconButton(Icons.Outlined.Refresh, stringResource(R.string.manga_refresh), onClick = onRefresh)
         }
+        Spacer(Modifier.width(4.dp))
+        menu()
     }
 }
 
@@ -836,13 +807,6 @@ internal fun statusIcon(status: Int): androidx.compose.ui.graphics.vector.ImageV
     SManga.ON_HIATUS -> Icons.Outlined.PauseCircleOutline
     SManga.CANCELLED, SManga.DROPPED -> Icons.Outlined.Block
     else -> Icons.Outlined.Public
-}
-
-@Composable
-private fun CircleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))) {
-        Icon(icon, label, tint = Color.White)
-    }
 }
 
 @Composable
@@ -858,58 +822,16 @@ private fun InfoRow(
         val by = listOfNotNull(manga.author, manga.artist?.takeIf { it != manga.author }).joinToString(" · ")
         if (by.isNotBlank()) Text(by, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
         io.github.cascodombra.sumika.ui.common.PublicScores("manga", manga.anilistId, manga.anilistScore, manga.malId, manga.malScore)
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        Modifier.weight(1f, fill = false)
-                            .clip(RoundedCornerShape(50))
-                            .border(1.dp, if (manga.favorite) accent else SumikaColors.textSecondary, RoundedCornerShape(50))
-                            .clickable(onClick = onFavorite)
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            if (manga.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = null,
-                            tint = if (manga.favorite) accent else SumikaColors.textPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            stringResource(if (manga.favorite) R.string.manga_in_library else R.string.manga_add_library),
-                            color = if (manga.favorite) accent else SumikaColors.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    io.github.cascodombra.sumika.tracking.TrackingButton(manga.id, "manga", manga.title)
-                }
-                if (continueWith != null) {
-                    Spacer(Modifier.height(8.dp))
-                    val label = if (continueWith.lastReadAt > 0 && !continueWith.read) R.string.manga_continue else R.string.manga_start
-                    Text(
-                        stringResource(label, continueWith.name),
-                        color = SumikaColors.textSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Box(
-                Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(if (continueWith != null) accent else SumikaColors.elevatedSurface)
-                    .clickable(enabled = continueWith != null, onClick = onRead),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.MenuBook, stringResource(R.string.manga_read), tint = onAccent, modifier = Modifier.size(28.dp))
-            }
-        }
+        Spacer(Modifier.height(12.dp))
+        io.github.cascodombra.sumika.ui.common.SeriesActions(
+            icon = Icons.AutoMirrored.Outlined.MenuBook,
+            label = stringResource(if (continueWith != null && continueWith.lastReadAt > 0 && !continueWith.read) R.string.series_continue else R.string.series_start_reading),
+            item = continueWith?.name,
+            accent = accent, onAccent = onAccent,
+            favorite = manga.favorite,
+            onOpen = onRead, onFavorite = onFavorite,
+            seriesId = manga.id, kind = "manga", title = manga.title,
+        )
     }
 }
 

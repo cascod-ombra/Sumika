@@ -55,7 +55,7 @@ fun LockScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        SumikaLogo(92.dp)
+        SumikaLogo(72.dp)
         Spacer(Modifier.height(28.dp))
         Text(
             text = stringResource(R.string.app_lock_title),

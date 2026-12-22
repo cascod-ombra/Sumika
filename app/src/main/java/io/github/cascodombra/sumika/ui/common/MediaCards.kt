@@ -63,27 +63,28 @@ fun CoverCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(SumikaColors.cardSurface),
             )
             if (badge != null) {
                 Text(
                     badge,
                     color = if (badgeAccent) SumikaColors.onAccent else Color.White,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(50))
                         .background(if (badgeAccent) SumikaColors.accent else Color.Black.copy(alpha = 0.72f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
         Spacer(Modifier.height(6.dp))
         Text(title, color = SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
         if (subtitle != null) {
-            Text(subtitle, color = SumikaColors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = SumikaColors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

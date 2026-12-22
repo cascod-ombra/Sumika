@@ -1,5 +1,10 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.LocalButtonGlass
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.RowScope
+import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -50,29 +55,37 @@ fun DetailHeader(
     backdrop: Any?,
     lines: List<HeaderLine>,
     onGlobalSearch: () -> Unit,
-    topBar: @Composable () -> Unit,
+    topBar: @Composable RowScope.() -> Unit,
 ) {
     val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val glass = rememberHazeState()
     Box(Modifier.fillMaxWidth()) {
+        // Cover and veil together: what the glass buttons on top of them blur.
+        Box(Modifier.matchParentSize().hazeSource(glass)) {
         AsyncImage(
             model = backdrop,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
-            modifier = Modifier.matchParentSize().background(SumikaColors.cardSurface).blur(3.dp),
+            modifier = Modifier.matchParentSize().background(SumikaColors.cardSurface).blur(16.dp),
         )
         // A veil in the page colour keeps the picture visible and the text readable in both themes.
         Box(
             Modifier.matchParentSize().background(
                 Brush.verticalGradient(
-                    0f to SumikaColors.background.copy(alpha = 0.55f),
-                    0.55f to SumikaColors.background.copy(alpha = 0.62f),
+                    0f to SumikaColors.background.copy(alpha = 0.50f),
+                    0.30f to SumikaColors.background.copy(alpha = 0.64f),
+                    0.70f to SumikaColors.background.copy(alpha = 0.76f),
                     1f to SumikaColors.background,
                 ),
             ),
         )
+        }
         Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-            topBar()
+            CompositionLocalProvider(LocalButtonGlass provides glass) {
+                // 48 dp to touch, 42 to see: 13 dp here puts the circles on the 16 dp margin of the page.
+                Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 4.dp)) { topBar() }
+            }
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp)) {
                 AsyncImage(
                     model = cover,
@@ -91,7 +104,7 @@ fun DetailHeader(
                         color = SumikaColors.textPrimary,
                         fontSize = if (title.length > 40) 22.sp else 26.sp,
                         lineHeight = if (title.length > 40) 27.sp else 31.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -112,9 +125,9 @@ fun DetailHeader(
                             .padding(vertical = 6.dp, horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Outlined.Search, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.Search, null, tint = SumikaColors.textPrimary.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.series_global_search), color = SumikaColors.textSecondary, fontSize = 15.sp)
+                        Text(stringResource(R.string.series_global_search), color = SumikaColors.textPrimary.copy(alpha = 0.85f), fontSize = 15.sp)
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika
 
+import io.github.cascodombra.sumika.designsystem.theme.ThemeChoice
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -12,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.cascodombra.sumika.designsystem.components.LogoState
 import io.github.cascodombra.sumika.designsystem.theme.SumikaTheme
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.security.AppLock
@@ -25,15 +25,14 @@ class MainActivity : FragmentActivity() {
     private val openUpdates = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        ThemeState.light = AppPrefs.lightTheme(this)
+        ThemeState.systemDark = nightMode(resources.configuration)
+        AppPrefs.loadTheme(this)
         applySystemBars()
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) AppLock.reattachIfNeeded(this)
         AppLock.onForegroundCheck()
         handleLogin(intent)
-        ThemeState.choice = AppPrefs.theme(this)
         ThemeState.coverColors = AppPrefs.coverColors(this)
-        LogoState.color = AppPrefs.logo(this)
         applySecureScreen(window, AppPrefs.secureScreen(this) || AppLock.locked.value)
         openUpdates.value = intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) == true
         // Show the launch logo only on a real start when unlocked, never after rotation or while locked.
@@ -43,7 +42,7 @@ class MainActivity : FragmentActivity() {
             val lockError by AppLock.lockError.collectAsStateWithLifecycle()
             val stateHolder = rememberSaveableStateHolder()
             val showSplash by rememberSaveable { mutableStateOf(showSplashOnStart) }
-            LaunchedEffect(ThemeState.light) { applySystemBars() }
+            LaunchedEffect(ThemeState.choice) { applySystemBars() }
             LaunchedEffect(locked) {
                 applySecureScreen(window, AppPrefs.secureScreen(this@MainActivity) || locked)
             }
@@ -119,15 +118,33 @@ class MainActivity : FragmentActivity() {
         super.onDestroy()
     }
 
-    /** Dark status bar icons on the white theme, light ones on the black theme. */
+    /** Dark status bar icons on the light themes, light ones on the dark themes. */
     private fun applySystemBars() {
         val clear = android.graphics.Color.TRANSPARENT
         val style = if (ThemeState.light) androidx.activity.SystemBarStyle.light(clear, clear) else androidx.activity.SystemBarStyle.dark(clear)
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
         // The system launch screen is drawn before the app runs: tell Android which one to use next time.
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            splashScreen.setSplashScreenTheme(if (ThemeState.light) R.style.Theme_Sumika_Light else R.style.Theme_Sumika)
+            splashScreen.setSplashScreenTheme(
+                when (ThemeState.choice) {
+                    ThemeChoice.DARK -> R.style.Theme_Sumika
+                    ThemeChoice.INDIGO -> R.style.Theme_Sumika_Indigo
+                    ThemeChoice.PLUM -> R.style.Theme_Sumika_Plum
+                    ThemeChoice.WHITE -> R.style.Theme_Sumika_Light
+                    ThemeChoice.PINK -> R.style.Theme_Sumika_Pink
+                    ThemeChoice.GREEN -> R.style.Theme_Sumika_Green
+                },
+            )
         }
+    }
+
+    private fun nightMode(c: android.content.res.Configuration): Boolean =
+        c.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    /** Day and night change without restarting the activity, so an open page or video is not lost. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ThemeState.systemDark = nightMode(newConfig)
     }
 
     override fun onNewIntent(intent: Intent) {

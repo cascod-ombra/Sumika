@@ -1,5 +1,12 @@
 package io.github.cascodombra.sumika.ui.reader
 
+import io.github.cascodombra.sumika.designsystem.components.sumikaGlass
+import io.github.cascodombra.sumika.designsystem.components.GlassDark
+import androidx.compose.animation.core.MutableTransitionState
+import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.HazeState
+import io.github.cascodombra.sumika.designsystem.components.GlassSheet
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -22,9 +29,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.withFrameNanos
@@ -574,6 +579,9 @@ private fun LoadedReader(
     val end: @Composable () -> Unit = {
         EndCard(state.chapter, state.next, onNext = { state.next?.let { onOpenChapter(it.id) } }, onBack = onBack)
     }
+    val pageGlass = rememberHazeState()
+    val bars = remember { MutableTransitionState(false) }
+    bars.targetState = showUi
 
     Box(
         Modifier
@@ -600,6 +608,8 @@ private fun LoadedReader(
                 }
             },
     ) {
+        // The pages are captured for the glass bars only while the bars are on screen: reading costs nothing more.
+        Box(Modifier.fillMaxSize().then(if (bars.currentState || bars.targetState) Modifier.hazeSource(pageGlass) else Modifier)) {
         if (mode == ReaderMode.LONG_STRIP) {
             StripReader(
                 loader, anchorPage.coerceIn(0, count - 1), jumpToStrip, look,
@@ -649,6 +659,7 @@ private fun LoadedReader(
         if (settings.dim > 0) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = settings.dim / 100f)))
         }
+        }
         if (settings.showPageNumber && !showUi && current < count) {
             val indicator = currentSpread?.let { formatSpreadIndicator(it, count) } ?: "${current + 1} / $count"
             Text(
@@ -665,8 +676,9 @@ private fun LoadedReader(
             )
         }
 
-        AnimatedVisibility(showUi, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(bars, enter = fadeIn(), exit = fadeOut()) {
             ReaderBars(
+                glass = pageGlass,
                 manga = state.manga,
                 chapter = state.chapter,
                 page = current.coerceAtMost(count - 1),
@@ -708,16 +720,13 @@ private fun LoadedReader(
     }
 
     if (showOptions) {
-        ModalBottomSheet(
-            onDismissRequest = { showOptions = false },
-            containerColor = io.github.cascodombra.sumika.designsystem.components.GlassPopupDark,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        GlassSheet(onDismissRequest = { showOptions = false }, dark = true) {
             Text(
                 stringResource(R.string.ropt_title),
                 color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = 32.dp),
             )
+            Spacer(Modifier.height(14.dp))
             ReaderOptions(
                 settings = settings,
                 onChange = { change -> ReaderPrefs.update(context, change) },
@@ -739,7 +748,7 @@ private fun LoadedReader(
                     onSeriesBackground(chosen)
                     if (!privateReading) scope.launch { library.setReaderBackground(state.manga.id, chosen) }
                 },
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             )
         }
     }
@@ -1239,6 +1248,7 @@ private fun EndCard(chapter: ChapterEntity, next: ChapterEntity?, onNext: () -> 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReaderBars(
+    glass: HazeState,
     manga: MangaEntity,
     chapter: ChapterEntity,
     page: Int,
@@ -1262,8 +1272,7 @@ private fun ReaderBars(
                 .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
                 .padding(horizontal = 14.dp, vertical = 8.dp)
                 .fillMaxWidth()
-                .background(Color(0xF02A2A2C), RoundedCornerShape(28.dp))
-                .border(0.6.dp, io.github.cascodombra.sumika.designsystem.components.GlassEdge, RoundedCornerShape(28.dp))
+                .sumikaGlass(glass, RoundedCornerShape(28.dp), GlassDark)
                 .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1275,12 +1284,12 @@ private fun ReaderBars(
                 Text(manga.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        chapter.name, color = DarkColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        chapter.name, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Icon(
                         androidx.compose.material.icons.Icons.Rounded.KeyboardArrowDown, stringResource(R.string.reader_chapters),
-                        tint = DarkColors.textSecondary, modifier = Modifier.size(18.dp),
+                        tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -1312,16 +1321,14 @@ private fun ReaderBars(
                     stringResource(R.string.reader_page_of, shownPage + 1, count)
                 },
                 color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.background(Color(0xF02A2A2C), RoundedCornerShape(50))
-                    .border(0.6.dp, io.github.cascodombra.sumika.designsystem.components.GlassEdge, RoundedCornerShape(50))
+                modifier = Modifier.sumikaGlass(glass, RoundedCornerShape(50), GlassDark)
                     .padding(horizontal = 14.dp, vertical = 5.dp),
             )
             Spacer(Modifier.height(8.dp))
             // In manga the bar runs right to left, like the pages.
             CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                 Row(
-                    Modifier.fillMaxWidth().background(Color(0xF02A2A2C), RoundedCornerShape(28.dp))
-                        .border(0.6.dp, io.github.cascodombra.sumika.designsystem.components.GlassEdge, RoundedCornerShape(28.dp))
+                    Modifier.fillMaxWidth().sumikaGlass(glass, RoundedCornerShape(28.dp), GlassDark)
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1344,7 +1351,7 @@ private fun ReaderBars(
                         valueRange = 0f..(count - 1).coerceAtLeast(1).toFloat(),
                         modifier = Modifier.weight(1f),
                     )
-                    Text("$count", color = DarkColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
+                    Text("$count", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
                     ChapterButton(
                         if (rtl) Icons.Outlined.SkipPrevious else Icons.Outlined.SkipNext,
                         stringResource(R.string.reader_next_chapter), hasNext, onNext,
@@ -1381,11 +1388,7 @@ private fun ChapterListSheet(
         val i = chapters?.indexOfFirst { it.id == currentId } ?: -1
         if (i > 2) listState.scrollToItem(i - 2)
     }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = io.github.cascodombra.sumika.designsystem.components.GlassPopupDark,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
+    GlassSheet(onDismissRequest = onDismiss, dark = true) {
         Text(
             stringResource(R.string.reader_chapters), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 20.dp, bottom = 8.dp),

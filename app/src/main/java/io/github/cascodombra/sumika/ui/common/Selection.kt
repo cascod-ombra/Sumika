@@ -1,5 +1,8 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.sumikaGlass
+import dev.chrisbanes.haze.HazeState
+import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
@@ -29,11 +32,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,9 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cascodombra.sumika.R
-import io.github.cascodombra.sumika.designsystem.components.GlassMenu
-import io.github.cascodombra.sumika.designsystem.components.GlassPopup
-import io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder
 import io.github.cascodombra.sumika.designsystem.components.GlassPopupShape
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 
@@ -71,10 +69,7 @@ fun RowMenu(actions: List<ListAction>) {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_options), tint = SumikaColors.textSecondary)
         }
-        DropdownMenu(
-            expanded = open, onDismissRequest = { open = false },
-            containerColor = GlassMenu, shape = RoundedCornerShape(18.dp), border = GlassPopupBorder,
-        ) {
+        GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             actions.forEach { a ->
                 DropdownMenuItem(
                     text = { Text(a.label, color = SumikaColors.textPrimary) },
@@ -116,6 +111,7 @@ fun SelectTick(visible: Boolean, checked: Boolean, accent: Color, onAccent: Colo
  */
 @Composable
 fun SelectionBar(
+    glass: HazeState,
     visible: Boolean,
     count: Int,
     allSelected: Boolean,
@@ -130,10 +126,7 @@ fun SelectionBar(
         enter = slideInVertically(spring(stiffness = 400f)) { it } + fadeIn(),
         exit = slideOutVertically { it } + fadeOut(),
     ) {
-        Surface(
-            color = GlassPopup, shape = GlassPopupShape, border = GlassPopupBorder, shadowElevation = 10.dp,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        ) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).sumikaGlass(glass, GlassPopupShape)) {
             Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.close), tint = SumikaColors.textPrimary) }

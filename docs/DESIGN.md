@@ -1,41 +1,50 @@
 # Sumika – visual language
 
-Sumika adopts the visual language of Hybris Android (Material 3 Expressive structure, a character
-halfway between Spotify and Apple Music). The code is rewritten: Hybris is GPL-3.0, Sumika Apache-2.0.
+Sumika started from the visual language of Hybris Android and has its own look since 0.06. The code is
+rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core/designsystem`.
 
 ## Structure
 
-- **Four tabs** in a floating glass bar (pill, blur behind, thin light
-  border). Outline icon, filled when the tab is open; dark pill behind the open one;
-  slight shrink on touch.
-  - **Home** – continue reading, latest library updates, shortcuts.
-  - **Explore** – sources, global search, extensions.
-  - **Library** – your series, pill filters, categories, downloads, history.
-  - **Settings** – hub-style list.
-- **Tab header**: large title on the left (26 sp, ExtraBold, spacing -0.5),
-  actions and logo at the top right. In Home the logo is on the left and the filters are in the center.
-- **Hub-style settings**: app card at the top (logo, name, version, theme), then groups with
-  a bold title; each row has a white outline icon, title, gray subtitle and arrow, and
-  opens its page. A category can contain other pages. Back returns to the category.
-- **Inner pages**: back arrow and title; sections with a title and a short gray explanation.
-- **Glass windows and panels**: dark semi-transparent background, system blur behind
-  (Android 12+), almost opaque where blur isn't available.
-- **Splash**: the logo for about a second on opening (slight zoom, then fade),
-  only on a real start.
+- **Four tabs** in a floating glass bar: Home, Explore, Library, Settings. Filled icon and a tinted pill
+  on the open one. Lists end above the bar and the system navigation (`LocalBarInset`).
+- **One header.** Tabs: title 28 sp on the left, actions on the right, no logo (`ScreenHeader`).
+  Inner pages: back arrow, title 22 sp, actions (`PageHeader`). Both 56 dp high, always in the same place.
+  In Home: logo, the Manga/Anime switch in the exact centre, incognito (accent only while on).
+- **Settings**: three groups of cards (Reading, Library and data, App). Every choice is a row with its
+  current value; tapping it opens a glass sheet (`SettingRows.kt`). No rows of chips cut at the edge.
+- **Series page**: the blurred cover stays behind the header, under a veil in the page colour. One wide
+  button names the chapter or episode it opens; next to it the library heart and tracking.
+- **Destructive actions** use the danger colour, stay away from harmless ones and ask first.
+- **Reader and player** are always dark (`SumikaDarkTheme`), whatever the theme.
 
-## Colors
+## Themes
 
-- Solid black background `#000000` (OLED); surfaces `#0D0D0D`, `#161616`, `#242424` with a hint of
-  the theme color (2–5 %); secondary text `#B3B3B3`; borders `#3E3E3E`.
-- Each theme comes from a single color: solid accent only on small elements (buttons, active
-  icons, bars), light and dark versions derived.
-- **Adaptive** theme (default): the accent follows the cover of the series you're reading, with
-  a smooth transition (1.2 s). Without a cover: Crimson `#EE2A4A`.
-- Other themes: Green `#1DB954`, Emerald `#10B981`, Indigo `#6366F1`, Cyan `#06B6D4`,
-  Amber `#F59E0B`, Coral `#FF7A59`, Lavender `#A78BFA`, Crimson `#EE2A4A`.
+Six, in `ThemeChoice`: Dark (`#18181A`), Indigo, Plum; White, Pink, Green. A theme is a complete palette,
+not an accent over black. With "Follow the system" one dark and one light theme are used in turn.
+"Cover colours" gives each series page the colour of its cover, corrected to stay readable.
+
+`ThemeTest` checks every palette: text and danger at least 4.5:1, open tab readable on glass over pure white
+and pure black. Never write a fixed white or black in a screen: use `SumikaColors`, or `pagePalette` in
+components that are also used by the reader.
+
+## Glass
+
+`Modifier.sumikaGlass`: real blur of what is behind, more saturation, a veil in the card colour, a light
+from the top and a thin bright rim. Used only for what floats: tab bar, menus, sheets, dialogs, round
+buttons over a cover, reader bars, selection bar. Never for cards or rows.
+
+- A glass element must never sample a source that contains itself: the page is captured by one
+  `hazeSource`, the glass is drawn outside it. Header buttons blur the header picture (`LocalButtonGlass`).
+- Dialogs and sheets are separate windows: the system blurs behind them (Android 12+).
+- Without blur (older phones, battery saver) the pane is almost solid, so text stays readable.
 
 ## Shapes and text
 
-- Corners: 12, 14, 18, 24, 28 dp (smallest to largest); covers 12 dp; pills 50 %.
-- Section title 22 sp ExtraBold; rows 16 sp Medium with 13 sp subtitle; filters 13 sp SemiBold.
-- System Roboto font.
+- Corners: 12 covers, 14 fields and options, 18 main button, 20 cards, 26 menus and dialogs, 28 sheets; pills 50 %.
+- 28 tab title, 22 page and section title, 20 heading, 16 row, 14 group title and value, 13 hint, 12 smallest.
+- System Roboto font. Everything that can be tapped is at least 44 dp.
+
+## Logo
+
+"Panels": a page of comic panels (`SumikaMarkPath.kt`, `logo_path.xml`). It takes the theme accent
+inside the app; the launcher icon has eight colour variants chosen in Settings.

@@ -19,7 +19,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -110,7 +109,7 @@ fun LanguagesDialog(available: List<String>, enabled: Set<String>, onChange: (Se
                         Switch(
                             checked = on,
                             onCheckedChange = { onChange(if (on) enabled - code else enabled + code) },
-                            colors = SwitchDefaults.colors(checkedTrackColor = SumikaColors.accent, checkedThumbColor = Color.White),
+                            colors = SwitchDefaults.colors(checkedTrackColor = SumikaColors.accent, checkedThumbColor = SumikaColors.onAccent),
                         )
                     }
                 }

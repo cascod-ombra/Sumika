@@ -1,8 +1,8 @@
 package io.github.cascodombra.sumika
 
+import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import android.content.Context
 import android.content.SharedPreferences
-import io.github.cascodombra.sumika.designsystem.components.LogoColor
 import io.github.cascodombra.sumika.designsystem.theme.ThemeChoice
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -12,24 +12,30 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 /** Preferenze semplici dell'app (in seguito passeranno a un archivio dedicato). */
 object AppPrefs {
     private const val FILE = "sumika_prefs"
-    private const val KEY_THEME = "theme"
     private const val KEY_COVER_COLORS = "cover_colors"
     private const val KEY_READER_MODE = "reader_mode"
-    private const val KEY_LOGO = "logo_color"
 
-    fun theme(context: Context): ThemeChoice =
-        ThemeChoice.fromKey(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_THEME, null))
-
-    fun setTheme(context: Context, choice: ThemeChoice) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_THEME, choice.key).apply()
+    /** Loads the saved theme into [ThemeState]; the first time it converts the choice of older versions. */
+    fun loadTheme(context: Context) {
+        val p = prefs(context)
+        val old = ThemeChoice.fromOld(p.getString("theme", null), p.getBoolean("light_theme", false))
+        val picked = ThemeChoice.fromKey(p.getString("theme_picked", null)) ?: old
+        ThemeState.darkPick = ThemeChoice.fromKey(p.getString("theme_dark", null))?.takeIf { !it.light }
+            ?: picked.takeIf { !it.light } ?: ThemeChoice.DARK
+        ThemeState.lightPick = ThemeChoice.fromKey(p.getString("theme_light", null))?.takeIf { it.light }
+            ?: picked.takeIf { it.light } ?: ThemeChoice.WHITE
+        ThemeState.picked = picked
+        ThemeState.followSystem = p.getBoolean("theme_follow_system", false)
     }
 
-    /** Black theme unless the user picked the white one. */
-    fun lightTheme(context: Context): Boolean =
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("light_theme", false)
-
-    fun setLightTheme(context: Context, on: Boolean) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean("light_theme", on).apply()
+    /** Saves the theme now in [ThemeState]. */
+    fun saveTheme(context: Context) {
+        prefs(context).edit()
+            .putString("theme_picked", ThemeState.picked.key)
+            .putString("theme_dark", ThemeState.darkPick.key)
+            .putString("theme_light", ThemeState.lightPick.key)
+            .putBoolean("theme_follow_system", ThemeState.followSystem)
+            .apply()
     }
 
     fun coverColors(context: Context): Boolean =
@@ -53,13 +59,6 @@ object AppPrefs {
 
     fun setPlayerSpeed(context: Context, speed: Float) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat("player_speed", speed).apply()
-    }
-
-    fun logo(context: Context): LogoColor =
-        LogoColor.fromKey(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_LOGO, null))
-
-    fun setLogo(context: Context, color: LogoColor) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_LOGO, color.key).apply()
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

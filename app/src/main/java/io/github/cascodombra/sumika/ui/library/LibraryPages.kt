@@ -1,5 +1,20 @@
 package io.github.cascodombra.sumika.ui.library
 
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.LaunchedEffect
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,7 +63,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -84,10 +98,7 @@ fun SubPage(
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(SumikaColors.background).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f)) { PageHeader(title, stringResource(R.string.back), onBack) }
-            actions()
-        }
+        PageHeader(title, stringResource(R.string.back), onBack, actions = { actions() })
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp), content = content)
     }
 }
@@ -99,7 +110,7 @@ private fun dayLabel(res: android.content.res.Resources, at: Long): String {
     return when {
         at <= 0 -> res.getString(R.string.updates_unknown_date)
         android.text.format.DateUtils.isToday(at) -> res.getString(R.string.time_today)
-        android.text.format.DateUtils.isToday(at + 24 * 3600 * 1000L) -> res.getString(R.string.time_yesterday)
+        android.text.format.DateUtils.isToday(at + 24 * 3600 * 1000L) -> res.getString(R.string.time_yesterday).replaceFirstChar { it.titlecase() }
         now - at < 7L * 24 * 3600 * 1000 -> ago
         else -> TimeFormat.date(at)
     }
@@ -158,14 +169,16 @@ fun UpdatesPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
                         color = SumikaColors.accent, trackColor = SumikaColors.outline, modifier = Modifier.fillMaxWidth(),
                     )
                 } else if (progress.lastRunAt > 0) {
+                    // With nothing new the page says so below: here only when it was checked.
                     Text(
-                        pluralStringResource(R.plurals.updates_result, visibleFoundCount, visibleFoundCount, TimeFormat.ago(res, progress.lastRunAt)),
+                        if (visibleFoundCount == 0) stringResource(R.string.updates_checked, TimeFormat.ago(res, progress.lastRunAt))
+                        else pluralStringResource(R.plurals.updates_result, visibleFoundCount, visibleFoundCount, TimeFormat.ago(res, progress.lastRunAt)),
                         color = SumikaColors.textSecondary, fontSize = 13.sp,
                     )
                     if (progress.failed.isNotEmpty()) {
                         Text(
                             stringResource(R.string.updates_failed, progress.failed.joinToString(", ")),
-                            color = Color(0xFFFF8A95), fontSize = 12.sp, maxLines = 3,
+                            color = SumikaColors.danger, fontSize = 12.sp, maxLines = 3,
                         )
                     }
                 }
@@ -292,7 +305,7 @@ fun DownloadsPage(onBack: () -> Unit) {
         onBack = onBack,
         actions = {
             if (queue.isNotEmpty()) {
-                TextButton(onClick = { app.downloads.clearQueue() }) { Text(stringResource(R.string.downloads_cancel_all), color = SumikaColors.accent) }
+                TextButton(onClick = { app.downloads.clearQueue() }) { Text(stringResource(R.string.downloads_cancel_all), color = SumikaColors.danger) }
             }
         },
     ) {
@@ -320,7 +333,7 @@ fun DownloadsPage(onBack: () -> Unit) {
                     Text(d.mangaTitle, color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(
                         d.error ?: if (d.total > 0) "${d.chapterName} · ${d.done}/${d.total}" else d.chapterName,
-                        color = if (d.error != null) Color(0xFFFF8A95) else SumikaColors.textSecondary,
+                        color = if (d.error != null) SumikaColors.danger else SumikaColors.textSecondary,
                         fontSize = 13.sp, maxLines = 2,
                     )
                     if (d.error == null) {
@@ -404,6 +417,18 @@ fun CategoryManageRow(
     onDelete: () -> Unit,
     onToggleHidden: (Boolean) -> Unit,
 ) {
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm) GlassDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(stringResource(R.string.categories_delete_title, name)) },
+        text = { Text(stringResource(R.string.categories_delete_body)) },
+        confirmButton = {
+            TextButton(onClick = { confirm = false; onDelete() }) {
+                Text(stringResource(R.string.delete), color = SumikaColors.danger, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
+    )
     Column(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -417,8 +442,8 @@ fun CategoryManageRow(
             }
             Icon(Icons.Outlined.Edit, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.categories_delete), tint = SumikaColors.textSecondary)
+            IconButton(onClick = { confirm = true }) {
+                Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.categories_delete), tint = SumikaColors.danger)
             }
         }
         Row(
@@ -520,27 +545,92 @@ fun CategoriesPage(onBack: () -> Unit) {
     }
 }
 
+/** Asks for a name. The button says what it does: Create for something new, Save for a new name. */
 @Composable
 fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     GlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = SumikaColors.elevatedSurface,
-        title = { Text(title, color = SumikaColors.textPrimary) },
+        title = { Text(title) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
+                label = { Text(stringResource(R.string.name_label)) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions.Default,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) onDone(text.trim()) }),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = SumikaColors.textPrimary, unfocusedTextColor = SumikaColors.textPrimary,
-                    focusedBorderColor = SumikaColors.accent, cursorColor = SumikaColors.accent,
+                    focusedBorderColor = SumikaColors.accent, unfocusedBorderColor = SumikaColors.textSecondary,
+                    focusedLabelColor = SumikaColors.accent, unfocusedLabelColor = SumikaColors.textSecondary,
+                    cursorColor = SumikaColors.accent,
                 ),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         },
         confirmButton = {
-            TextButton(enabled = text.isNotBlank(), onClick = { onDone(text.trim()) }) { Text(stringResource(R.string.ok), color = SumikaColors.accent) }
+            TextButton(enabled = text.isNotBlank(), onClick = { onDone(text.trim()) }) {
+                Text(
+                    stringResource(if (initial.isEmpty()) R.string.create else R.string.save),
+                    color = if (text.isNotBlank()) SumikaColors.accent else SumikaColors.textSecondary, fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
+    )
+}
+
+/** Picks the categories of one series, manga or anime. With none yet, it offers to create the first. */
+@Composable
+fun CategoryPickDialog(
+    categories: List<Pair<Long, String>>?,
+    chosen: MutableList<Long>,
+    onCreate: (String) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var creating by remember { mutableStateOf(false) }
+    if (categories == null) return // Still reading them: no flash of the empty message.
+    if (creating) {
+        NameDialog(stringResource(R.string.categories_add), "", onDismiss = { creating = false }) { creating = false; onCreate(it) }
+        return
+    }
+    val empty = categories.isEmpty()
+    GlassDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(if (empty) R.string.categories_empty_title else R.string.categories_pick)) },
+        text = {
+            if (empty) Text(stringResource(R.string.categories_pick_empty))
+            else Column(Modifier.verticalScroll(rememberScrollState())) {
+                categories.forEach { (id, name) ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .toggleable(id in chosen, role = Role.Checkbox) { if (it) chosen.add(id) else chosen.remove(id) }
+                            .heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = id in chosen, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp),
+                            colors = CheckboxDefaults.colors(checkedColor = SumikaColors.accent, checkmarkColor = SumikaColors.onAccent, uncheckedColor = SumikaColors.textSecondary),
+                        )
+                        Text(name, color = SumikaColors.textPrimary, fontSize = 16.sp)
+                    }
+                }
+                TextButton(onClick = { creating = true }) {
+                    Icon(Icons.Outlined.Add, null, tint = SumikaColors.accent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.categories_add), color = SumikaColors.accent)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (empty) creating = true else onSave() }) {
+                Text(stringResource(if (empty) R.string.categories_add else R.string.save), color = SumikaColors.accent, fontWeight = FontWeight.Bold)
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
     )

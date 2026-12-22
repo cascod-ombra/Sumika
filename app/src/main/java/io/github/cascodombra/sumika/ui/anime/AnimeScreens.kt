@@ -1,5 +1,10 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import androidx.compose.material.icons.outlined.SwapVert
+import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.hazeSource
+import io.github.cascodombra.sumika.designsystem.components.GlassIconButton
+import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
 import io.github.cascodombra.sumika.ui.library.LibraryActions
 import io.github.cascodombra.sumika.ui.library.LibraryMenuEntry
 import io.github.cascodombra.sumika.ui.library.CategoryChips
@@ -25,14 +30,12 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Download
 import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,12 +50,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -63,8 +62,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.NewReleases
@@ -75,7 +72,6 @@ import androidx.compose.material.icons.outlined.RemoveDone
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -95,10 +91,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -109,9 +103,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
-import coil3.compose.AsyncImage
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
@@ -120,7 +111,6 @@ import eu.kanade.tachiyomi.animesource.model.SAnime
 import io.github.cascodombra.sumika.AppPrefs
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.Image
@@ -128,15 +118,11 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
-import io.github.cascodombra.sumika.data.AnimeEntity
 import io.github.cascodombra.sumika.data.AnimeHistoryRow
 import io.github.cascodombra.sumika.data.EpisodeEntity
 import io.github.cascodombra.sumika.data.MissingSourceException
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
-import io.github.cascodombra.sumika.designsystem.components.NavigationRow
-import io.github.cascodombra.sumika.designsystem.components.PageHeader
-import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
 import io.github.cascodombra.sumika.designsystem.components.SearchField
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
@@ -262,7 +248,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
         val cont = list.firstOrNull()
         if (cont != null) {
             item(key = "continue") {
-                val color = cont.anime.coverColor?.takeIf { ThemeState.coverColors }?.let { Color(it) } ?: SumikaColors.accent
+                val color = ThemeState.coverAccent(cont.anime.coverColor)
                 Column {
                     SectionHeader(stringResource(R.string.anime_continue_watching))
                     ContinueCard(
@@ -331,7 +317,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 Column {
                     SectionHeader(stringResource(R.string.home_recommended))
                     CoverRow(recs, key = { it.anilistId }) { r ->
-                        CoverCard(title = r.title, cover = r.cover, subtitle = stringResource(R.string.home_rec_tap)) {
+                        CoverCard(title = r.title, cover = r.cover) {
                             AnimeNav.pendingSearch = r.title
                             onOpenExplore()
                         }
@@ -367,13 +353,14 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit, onOpenL
                 }
             }
         }
-        if (visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true) {
+        val nothingYet = visibleHistory?.isEmpty() == true && visibleUpdates?.isEmpty() == true && visibleRows?.isEmpty() == true
+        if (nothingYet) {
             item {
                 EmptyState(stringResource(R.string.anime_home_empty_title), stringResource(R.string.anime_home_empty_body), icon = Icons.Outlined.Movie)
             }
         }
-        // Only once the page has its content: drawn alone first, it flashed as a different screen.
-        if (favorites.isEmpty() && extensions.isNotEmpty() && visibleHistory != null && visibleRows != null) {
+        // Only once the page has its content (alone it flashed as a different screen), and never under the empty-page message.
+        if (!nothingYet && favorites.isEmpty() && extensions.isNotEmpty() && visibleHistory != null && visibleRows != null) {
             item(key = "popular-hint") {
                 HintCard(stringResource(R.string.home_favorite_hint_title), stringResource(R.string.anime_favorite_hint_body))
             }
@@ -697,7 +684,7 @@ private fun AnimeDownloadsPage() {
             }
             if (queue.isNotEmpty()) {
                 TextButton(onClick = { downloads.cancelAll() }) {
-                    Text(stringResource(R.string.downloads_cancel_all), color = SumikaColors.accent)
+                    Text(stringResource(R.string.downloads_cancel_all), color = SumikaColors.danger)
                 }
             }
         },
@@ -754,7 +741,7 @@ private fun AnimeDownloadsPage() {
                         )
                         Text(
                             err,
-                            color = Color(0xFFFF8A95),
+                            color = SumikaColors.danger,
                             fontSize = 13.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -927,37 +914,15 @@ private fun AnimeCategoriesPage() {
 internal fun AnimeCategoryDialog(animeId: Long, onDismiss: () -> Unit) {
     val library = engine().library
     val scope = rememberCoroutineScope()
-    val categories by remember { library.categories() }.collectAsStateWithLifecycle(emptyList())
+    val categories by remember { library.categories() }.collectAsStateWithLifecycle(null)
     val chosen = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
     LaunchedEffect(animeId) { chosen.clear(); chosen.addAll(library.categoriesOf(animeId)) }
-    io.github.cascodombra.sumika.designsystem.components.GlassDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SumikaColors.elevatedSurface,
-        title = { Text(stringResource(R.string.categories_pick), color = SumikaColors.textPrimary) },
-        text = {
-            Column {
-                if (categories.isEmpty()) Text(stringResource(R.string.categories_empty_body), color = SumikaColors.textSecondary)
-                categories.forEach { c ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { if (c.id in chosen) chosen.remove(c.id) else chosen.add(c.id) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.Checkbox(
-                            checked = c.id in chosen,
-                            onCheckedChange = { if (it) chosen.add(c.id) else chosen.remove(c.id) },
-                            colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = SumikaColors.accent, checkmarkColor = SumikaColors.onAccent),
-                        )
-                        Text(c.name, color = SumikaColors.textPrimary)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(onClick = { scope.launch { library.setCategories(animeId, chosen.toList()); onDismiss() } }) {
-                Text(stringResource(R.string.ok), color = SumikaColors.accent)
-            }
-        },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
+    io.github.cascodombra.sumika.ui.library.CategoryPickDialog(
+        categories = categories?.map { it.id to it.name },
+        chosen = chosen,
+        onCreate = { scope.launch { chosen.add(library.addCategory(it)) } },
+        onSave = { scope.launch { library.setCategories(animeId, chosen.toList()); onDismiss() } },
+        onDismiss = onDismiss,
     )
 }
 
@@ -979,19 +944,19 @@ private fun AnimeUpdatesPage() {
     val progress by engine.updater.progress.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     BackHandler { AnimeNav.libraryPage = null }
-    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
-        item {
-            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { PageHeader(stringResource(R.string.library_updates), stringResource(R.string.back)) { AnimeNav.libraryPage = null } }
-                if (progress.running) {
-                    CircularProgressIndicator(color = SumikaColors.textPrimary, strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(22.dp))
-                } else {
-                    IconButton(onClick = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }) {
-                        Icon(Icons.Outlined.Sync, stringResource(R.string.anime_check_updates), tint = SumikaColors.textPrimary)
-                    }
+    io.github.cascodombra.sumika.ui.library.SubPage(
+        title = stringResource(R.string.library_updates),
+        onBack = { AnimeNav.libraryPage = null },
+        actions = {
+            if (progress.running) {
+                CircularProgressIndicator(color = SumikaColors.textPrimary, strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(22.dp))
+            } else {
+                IconButton(onClick = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }) {
+                    Icon(Icons.Outlined.Refresh, stringResource(R.string.anime_check_updates), tint = SumikaColors.textPrimary)
                 }
             }
-        }
+        },
+    ) {
         if (progress.running) item {
             Text(stringResource(R.string.updates_checking, progress.done, progress.total), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
         }
@@ -1038,12 +1003,7 @@ private fun AnimeHistoryPage() {
     val scope = rememberCoroutineScope()
     var pendingClear by remember { mutableStateOf<Pair<Long, String>?>(null) }
     BackHandler { AnimeNav.libraryPage = null }
-    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
-        item {
-            Box(Modifier.padding(start = 16.dp, top = 16.dp)) {
-                PageHeader(stringResource(R.string.library_history), stringResource(R.string.back)) { AnimeNav.libraryPage = null }
-            }
-        }
+    io.github.cascodombra.sumika.ui.library.SubPage(stringResource(R.string.library_history), onBack = { AnimeNav.libraryPage = null }) {
         if (AppPrefs.incognito(context)) item {
             Text(stringResource(R.string.history_incognito), color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         }
@@ -1059,8 +1019,8 @@ private fun AnimeHistoryPage() {
                 line2 = res.getString(R.string.anime_watch_time, TimeFormat.duration(res, h.anime.watchMillis), TimeFormat.ago(res, h.anime.lastWatchedAt)),
                 onClick = { AnimeNav.openAnime = h.anime.id },
                 trailing = {
-                    TextButton(onClick = { pendingClear = h.anime.id to h.anime.title }) {
-                        Text(stringResource(R.string.history_remove), color = SumikaColors.textSecondary, fontSize = 12.sp)
+                    IconButton(onClick = { pendingClear = h.anime.id to h.anime.title }) {
+                        Icon(Icons.Outlined.Close, stringResource(R.string.history_remove), tint = SumikaColors.textSecondary)
                     }
                 },
             )
@@ -1242,7 +1202,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         }.onSuccess { if (it != null) library.saveScores(a.id, it, SCORES_AFTER_MS, 3 * 3600 * 1000L) }
     }
 
-    val target = a.coverColor?.takeIf { ThemeState.coverColors }?.let { Color(it) } ?: SumikaColors.accent
+    val target = ThemeState.coverAccent(a.coverColor)
     val accent by animateColorAsState(target, label = "animeAccent")
     val onAccent = onColorFor(accent)
     val ordered = if (newestFirst) episodes else episodes.asReversed()
@@ -1255,9 +1215,10 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     fun endSelection() { selecting = false; selected.clear() }
     androidx.activity.compose.BackHandler(selecting) { endSelection() }
 
+    val listGlass = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        Modifier.fillMaxSize().background(SumikaColors.background),
+        Modifier.fillMaxSize().then(if (selecting) Modifier.hazeSource(listGlass) else Modifier).background(SumikaColors.background),
         contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else 24.dp),
     ) {
         item {
@@ -1284,40 +1245,38 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 backdrop = backdrop,
                 lines = lines, onGlobalSearch = { onGlobalSearch(a.title) },
             ) {
-                Row(Modifier.fillMaxWidth().padding(4.dp)) {
-                    CircleButton(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) { AnimeNav.openAnime = null }
-                    Spacer(Modifier.weight(1f))
-                    if (refreshing) {
-                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                        }
-                    } else {
-                        CircleButton(Icons.Outlined.Refresh, stringResource(R.string.manga_refresh)) { refreshTick++ }
+                GlassIconButton(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) { AnimeNav.openAnime = null }
+                Spacer(Modifier.weight(1f))
+                if (refreshing) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = SumikaColors.textPrimary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     }
-                    Spacer(Modifier.width(6.dp))
-                    AnimeMenu(
-                        hasCustomCover = !a.customCover.isNullOrBlank(),
-                        webUrl = remember(a.url, source) {
-                            (source as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.let { s ->
-                                runCatching { s.getAnimeUrl(eu.kanade.tachiyomi.animesource.model.SAnime.create().apply { url = a.url; title = a.title }) }.getOrNull()
-                            }
-                        },
-                        title = a.title,
-                        onEditNote = { editNote = true },
-                        onChangeCover = {
-                            pickCover.launch(
-                                androidx.activity.result.PickVisualMediaRequest(
-                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                ),
-                            )
-                        },
-                        onResetCover = { scope.launch { library.resetCustomCover(a.id); coverVersion++ } },
-                        onMigrate = { migrating = true },
-                        onAllSeen = { scope.launch { library.setSeen(episodes.map { it.id }, true) } },
-                        onAllUnseen = { scope.launch { library.setSeen(episodes.map { it.id }, false) } },
-                        onClearHistory = { confirmClearHistory = true },
-                    )
+                } else {
+                    GlassIconButton(Icons.Outlined.Refresh, stringResource(R.string.manga_refresh)) { refreshTick++ }
                 }
+                Spacer(Modifier.width(4.dp))
+                AnimeMenu(
+                    hasCustomCover = !a.customCover.isNullOrBlank(),
+                    webUrl = remember(a.url, source) {
+                        (source as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.let { s ->
+                            runCatching { s.getAnimeUrl(eu.kanade.tachiyomi.animesource.model.SAnime.create().apply { url = a.url; title = a.title }) }.getOrNull()
+                        }
+                    },
+                    title = a.title,
+                    onEditNote = { editNote = true },
+                    onChangeCover = {
+                        pickCover.launch(
+                            androidx.activity.result.PickVisualMediaRequest(
+                                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                            ),
+                        )
+                    },
+                    onResetCover = { scope.launch { library.resetCustomCover(a.id); coverVersion++ } },
+                    onMigrate = { migrating = true },
+                    onAllSeen = { scope.launch { library.setSeen(episodes.map { it.id }, true) } },
+                    onAllUnseen = { scope.launch { library.setSeen(episodes.map { it.id }, false) } },
+                    onClearHistory = { confirmClearHistory = true },
+                )
             }
         }
         item {
@@ -1325,43 +1284,17 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 val by = listOfNotNull(a.author, a.artist?.takeIf { it != a.author }).joinToString(" · ")
                 if (by.isNotBlank()) Text(by, color = SumikaColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
                 io.github.cascodombra.sumika.ui.common.PublicScores("anime", a.anilistId, a.anilistScore, a.malId, a.malScore)
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Row(
-                                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50))
-                                    .border(1.dp, if (a.favorite) accent else SumikaColors.textSecondary, RoundedCornerShape(50))
-                                    .clickable { scope.launch { library.setFavorite(a.id, !a.favorite) } }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    if (a.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, null,
-                                    tint = if (a.favorite) accent else SumikaColors.textPrimary, modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    stringResource(if (a.favorite) R.string.manga_in_library else R.string.manga_add_library),
-                                    color = if (a.favorite) accent else SumikaColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            io.github.cascodombra.sumika.tracking.TrackingButton(a.id, "anime", a.title)
-                        }
-                        if (next != null) {
-                            Spacer(Modifier.height(8.dp))
-                            val label = if (next.lastWatchedAt > 0 && !next.seen) R.string.anime_continue else R.string.anime_start
-                            Text(stringResource(label, next.name), color = SumikaColors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Box(
-                        Modifier.size(58.dp).clip(CircleShape)
-                            .background(if (next != null) accent else SumikaColors.elevatedSurface)
-                            .clickable(enabled = next != null) { next?.let { AnimeNav.play(animeEngine, it.id) } },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.PlayArrow, stringResource(R.string.anime_watch), tint = onAccent, modifier = Modifier.size(32.dp)) }
-                }
+                Spacer(Modifier.height(12.dp))
+                io.github.cascodombra.sumika.ui.common.SeriesActions(
+                    icon = Icons.Rounded.PlayArrow,
+                    label = stringResource(if (next != null && next.lastWatchedAt > 0 && !next.seen) R.string.series_continue else R.string.series_start_watching),
+                    item = next?.name,
+                    accent = accent, onAccent = onAccent,
+                    favorite = a.favorite,
+                    onOpen = { next?.let { AnimeNav.play(animeEngine, it.id) } },
+                    onFavorite = { scope.launch { library.setFavorite(a.id, !a.favorite) } },
+                    seriesId = a.id, kind = "anime", title = a.title,
+                )
             }
         }
         val description = a.description
@@ -1389,16 +1322,21 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             }
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     pluralStringResource(R.plurals.anime_episodes, episodes.size, episodes.size),
-                    fontSize = 20.sp, fontWeight = FontWeight.Black, color = SumikaColors.textPrimary, modifier = Modifier.weight(1f),
+                    fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SumikaColors.textPrimary, modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { downloads.enqueue(a.id, episodes.filter { !it.seen }.map { it.id }.asReversed()) }) {
                     Icon(Icons.Rounded.Download, stringResource(R.string.anime_download_unwatched), tint = SumikaColors.textSecondary)
                 }
                 TextButton(onClick = { newestFirst = !newestFirst }) {
-                    Text(stringResource(if (newestFirst) R.string.manga_sort_newest else R.string.manga_sort_oldest), color = SumikaColors.textPrimary)
+                    Icon(Icons.Outlined.SwapVert, null, tint = SumikaColors.textSecondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        stringResource(if (newestFirst) R.string.manga_sort_newest else R.string.manga_sort_oldest),
+                        color = SumikaColors.textSecondary, fontSize = 13.sp,
+                    )
                 }
             }
         }
@@ -1463,6 +1401,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         }
     }
     io.github.cascodombra.sumika.ui.common.SelectionBar(
+        glass = listGlass,
         visible = selecting,
         count = selected.size,
         allSelected = episodes.isNotEmpty() && selected.size == episodes.size,
@@ -1574,13 +1513,6 @@ internal fun continueEpisode(episodes: List<EpisodeEntity>): EpisodeEntity? {
     return watching.firstOrNull { !it.seen } ?: watching.first()
 }
 
-@Composable
-private fun CircleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))) {
-        Icon(icon, label, tint = Color.White)
-    }
-}
-
 
 /** The ⋮ menu of an anime page. */
 @Composable
@@ -1599,8 +1531,8 @@ private fun AnimeMenu(
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
-        CircleButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder) {
+        GlassIconButton(Icons.Outlined.MoreVert, stringResource(R.string.more_options)) { open = true }
+        GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             @Composable
             fun item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
                 androidx.compose.material3.DropdownMenuItem(
@@ -1637,25 +1569,6 @@ private fun animeStatusLabel(status: Int): String? = when (status) {
     eu.kanade.tachiyomi.animesource.model.SAnime.CANCELLED -> stringResource(R.string.status_cancelled)
     eu.kanade.tachiyomi.animesource.model.SAnime.ON_HIATUS -> stringResource(R.string.status_hiatus)
     else -> null
-}
-
-/** A glass menu of choices with a tick on the current one. */
-@Composable
-private fun LibraryMenu(open: Boolean, onDismiss: () -> Unit, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
-    androidx.compose.material3.DropdownMenu(
-        expanded = open, onDismissRequest = onDismiss,
-        containerColor = io.github.cascodombra.sumika.designsystem.components.GlassMenu,
-        shape = RoundedCornerShape(18.dp),
-        border = io.github.cascodombra.sumika.designsystem.components.GlassPopupBorder,
-    ) {
-        labels.forEachIndexed { i, label ->
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text(label, color = if (i == selected) SumikaColors.accent else SumikaColors.textPrimary) },
-                trailingIcon = { if (i == selected) Icon(Icons.Outlined.Done, null, tint = SumikaColors.accent) },
-                onClick = { onPick(i); onDismiss() },
-            )
-        }
-    }
 }
 
 /** Bulk migration for the anime library: targets are the anime catalogue sources in the languages shown in Explore. */

@@ -1,5 +1,8 @@
 package io.github.cascodombra.sumika.ui.settings
 
+import io.github.cascodombra.sumika.designsystem.components.ChoiceValueRow
+import io.github.cascodombra.sumika.designsystem.components.CardGroup
+import io.github.cascodombra.sumika.designsystem.components.ActionValueRow
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,7 +34,6 @@ import io.github.cascodombra.sumika.backup.AutoBackup
 import io.github.cascodombra.sumika.backup.AutoBackupFrequency
 import io.github.cascodombra.sumika.backup.Backups
 import io.github.cascodombra.sumika.backup.SumikaBackup
-import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.Dispatchers
@@ -97,31 +99,24 @@ fun BackupSettingsPage() {
         }
     }
 
-    Text(stringResource(R.string.backup_intro), color = SumikaColors.textSecondary, fontSize = 14.sp)
-    Spacer(Modifier.height(12.dp))
-    ActionRow(stringResource(R.string.backup_create), stringResource(R.string.backup_create_sub), stringResource(R.string.backup_create_action), enabled = !busy) {
-        create.launch("sumika_${LocalDate.now()}.sumika")
+    CardGroup(stringResource(R.string.backup_file_group),note = stringResource(R.string.backup_intro)) {
+        ActionValueRow(stringResource(R.string.backup_create), stringResource(R.string.backup_create_sub), stringResource(R.string.backup_create_action), enabled = !busy) {
+            create.launch("sumika_${LocalDate.now()}.sumika")
+        }
+        ActionValueRow(stringResource(R.string.backup_restore), stringResource(R.string.backup_restore_sub), stringResource(R.string.backup_restore_action), enabled = !busy) {
+            open.launch(arrayOf("*/*"))
+        }
+        ActionValueRow(
+            stringResource(R.string.backup_export_other),
+            stringResource(R.string.backup_export_other_sub),
+            stringResource(R.string.backup_export_other_action),
+            enabled = !busy,
+        ) {
+            exportOther.launch("sumika_${LocalDate.now()}.tachibk")
+        }
     }
-    ActionRow(stringResource(R.string.backup_restore), stringResource(R.string.backup_restore_sub), stringResource(R.string.backup_restore_action), enabled = !busy) {
-        open.launch(arrayOf("*/*"))
-    }
-    ActionRow(
-        stringResource(R.string.backup_export_other),
-        stringResource(R.string.backup_export_other_sub),
-        stringResource(R.string.backup_export_other_action),
-        enabled = !busy,
-    ) {
-        exportOther.launch("sumika_${LocalDate.now()}.tachibk")
-    }
-    status?.let {
-        Spacer(Modifier.height(12.dp))
-        Text(it, color = SumikaColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp))
-    }
-
-    Spacer(Modifier.height(20.dp))
+    status?.let { StatusLine(it) }
     AutoBackupSection()
-
-    Spacer(Modifier.height(20.dp))
     FolderSyncSection()
 
     pending?.let { (backup, other) ->
@@ -191,81 +186,70 @@ private fun AutoBackupSection() {
             .onFailure { errorMsg = res.getString(R.string.backup_failed, it.message ?: it.javaClass.simpleName) }
     }
 
-    GroupTitle(stringResource(R.string.auto_backup_title))
-    ChoiceRow(
-        title = stringResource(R.string.auto_backup_frequency),
-        hint = stringResource(R.string.auto_backup_frequency_hint),
-        options = AutoBackupFrequency.entries,
-        selected = frequency,
-        label = { f ->
-            when (f) {
-                AutoBackupFrequency.OFF -> stringResource(R.string.auto_backup_off)
-                AutoBackupFrequency.EVERY_6_HOURS -> stringResource(R.string.auto_backup_6h)
-                AutoBackupFrequency.DAILY -> stringResource(R.string.auto_backup_daily)
-                AutoBackupFrequency.EVERY_2_DAYS -> stringResource(R.string.auto_backup_2days)
-                AutoBackupFrequency.WEEKLY -> stringResource(R.string.auto_backup_weekly)
-            }
-        },
-    ) {
-        frequency = it
-        AutoBackup.setFrequency(context, it)
-        hasPermission = AutoBackup.hasValidFolder(context)
-    }
-    ChoiceRow(
-        title = stringResource(R.string.auto_backup_keep),
-        hint = stringResource(R.string.auto_backup_keep_hint),
-        options = (AutoBackup.MIN_KEEP..AutoBackup.MAX_KEEP).toList(),
-        selected = keepLast,
-        label = { it.toString() },
-    ) {
-        keepLast = it
-        AutoBackup.setKeepLast(context, it)
-    }
-    ActionRow(
-        title = stringResource(R.string.auto_backup_folder),
-        value = folderName ?: folderUri?.let { stringResource(R.string.auto_backup_folder_none) } ?: stringResource(R.string.auto_backup_folder_none),
-        action = stringResource(if (folderUri == null) R.string.sync_choose else R.string.sync_change),
-    ) { pick.launch(null) }
-    if (folderUri != null) {
-        ActionRow(
-            title = stringResource(R.string.auto_backup_folder_remove),
-            value = null,
-            action = stringResource(R.string.auto_backup_folder_remove_action),
+    CardGroup(stringResource(R.string.auto_backup_title),note = stringResource(R.string.auto_backup_last, if (last > 0L) TimeFormat.date(last) else stringResource(R.string.auto_backup_last_never))) {
+        ChoiceValueRow(
+            title = stringResource(R.string.auto_backup_frequency),
+            hint = stringResource(R.string.auto_backup_frequency_hint),
+            options = AutoBackupFrequency.entries,
+            selected = frequency,
+            label = { f ->
+                when (f) {
+                    AutoBackupFrequency.OFF -> stringResource(R.string.auto_backup_off)
+                    AutoBackupFrequency.EVERY_6_HOURS -> stringResource(R.string.auto_backup_6h)
+                    AutoBackupFrequency.DAILY -> stringResource(R.string.auto_backup_daily)
+                    AutoBackupFrequency.EVERY_2_DAYS -> stringResource(R.string.auto_backup_2days)
+                    AutoBackupFrequency.WEEKLY -> stringResource(R.string.auto_backup_weekly)
+                }
+            },
         ) {
-            AutoBackup.setFolder(context, null)
-            folderUri = null
-            folderName = null
-            hasPermission = false
-            errorMsg = null
+            frequency = it
+            AutoBackup.setFrequency(context, it)
+            hasPermission = AutoBackup.hasValidFolder(context)
+        }
+        ChoiceValueRow(
+            title = stringResource(R.string.auto_backup_keep),
+            hint = stringResource(R.string.auto_backup_keep_hint),
+            options = (AutoBackup.MIN_KEEP..AutoBackup.MAX_KEEP).toList(),
+            selected = keepLast,
+            label = { it.toString() },
+        ) {
+            keepLast = it
+            AutoBackup.setKeepLast(context, it)
+        }
+        ActionValueRow(
+            title = stringResource(R.string.auto_backup_folder),
+            value = folderName ?: folderUri?.let { stringResource(R.string.auto_backup_folder_none) } ?: stringResource(R.string.auto_backup_folder_none),
+            action = stringResource(if (folderUri == null) R.string.sync_choose else R.string.sync_change),
+        ) { pick.launch(null) }
+        if (folderUri != null) {
+            ActionValueRow(
+                title = stringResource(R.string.auto_backup_folder_remove),
+                value = null,
+                action = stringResource(R.string.auto_backup_folder_remove_action),
+            ) {
+                AutoBackup.setFolder(context, null)
+                folderUri = null
+                folderName = null
+                hasPermission = false
+                errorMsg = null
+            }
         }
     }
     if (frequency != AutoBackupFrequency.OFF && folderUri == null) {
-        Text(
-            stringResource(R.string.auto_backup_folder_missing),
-            color = SumikaColors.accent,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(vertical = 4.dp),
-        )
+        StatusLine(stringResource(R.string.auto_backup_folder_missing), SumikaColors.danger)
     } else if (folderUri != null && !hasPermission) {
-        Text(
-            stringResource(R.string.auto_backup_permission_lost),
-            color = SumikaColors.accent,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(vertical = 4.dp),
-        )
+        StatusLine(stringResource(R.string.auto_backup_permission_lost), SumikaColors.danger)
     }
-    val lastText = if (last > 0L) TimeFormat.date(last) else stringResource(R.string.auto_backup_last_never)
+    errorMsg?.let { StatusLine(it) }
+}
+
+/** Result of an action, or something to fix, right under its card. */
+@Composable
+private fun StatusLine(text: String, color: androidx.compose.ui.graphics.Color = SumikaColors.textPrimary) {
     Text(
-        stringResource(R.string.auto_backup_last, lastText),
-        color = SumikaColors.textSecondary,
-        fontSize = 13.sp,
-        modifier = Modifier.padding(vertical = 4.dp),
+        text, color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 22.dp),
     )
-    errorMsg?.let {
-        Text(it, color = SumikaColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp))
-    }
 }
 
 /** Sync through a folder the user picks: no server, every device pointing at the folder shares progress. */
@@ -295,26 +279,25 @@ private fun FolderSyncSection() {
             .onSuccess { name = io.github.cascodombra.sumika.backup.FolderSync.folderName(context); syncNow() }
             .onFailure { msg = res.getString(R.string.backup_failed, it.message ?: it.javaClass.simpleName) }
     }
-    io.github.cascodombra.sumika.designsystem.components.GroupTitle(stringResource(R.string.sync_title))
-    Text(stringResource(R.string.sync_intro), color = SumikaColors.textSecondary, fontSize = 14.sp)
-    Spacer(Modifier.height(8.dp))
-    ActionRow(
-        stringResource(R.string.sync_folder),
-        name ?: stringResource(R.string.sync_folder_none),
-        stringResource(if (name == null) R.string.sync_choose else R.string.sync_change),
-        enabled = !busy,
-    ) { pick.launch(null) }
-    if (name != null) {
-        ActionRow(
-            stringResource(R.string.sync_now),
-            if (last > 0) res.getString(R.string.sync_last, io.github.cascodombra.sumika.ui.format.TimeFormat.ago(res, last)) else null,
-            stringResource(R.string.sync_now_action),
+    CardGroup(stringResource(R.string.sync_title),note = stringResource(R.string.sync_intro)) {
+        ActionValueRow(
+            stringResource(R.string.sync_folder),
+            name ?: stringResource(R.string.sync_folder_none),
+            stringResource(if (name == null) R.string.sync_choose else R.string.sync_change),
             enabled = !busy,
-        ) { syncNow() }
-        ActionRow(stringResource(R.string.sync_stop), null, stringResource(R.string.sync_stop_action), enabled = !busy) {
-            io.github.cascodombra.sumika.backup.FolderSync.setFolder(context, null)
-            name = null; last = 0; msg = null
+        ) { pick.launch(null) }
+        if (name != null) {
+            ActionValueRow(
+                stringResource(R.string.sync_now),
+                if (last > 0) res.getString(R.string.sync_last, io.github.cascodombra.sumika.ui.format.TimeFormat.ago(res, last)) else null,
+                stringResource(R.string.sync_now_action),
+                enabled = !busy,
+            ) { syncNow() }
+            ActionValueRow(stringResource(R.string.sync_stop), null, stringResource(R.string.sync_stop_action), enabled = !busy) {
+                io.github.cascodombra.sumika.backup.FolderSync.setFolder(context, null)
+                name = null; last = 0; msg = null
+            }
         }
     }
-    msg?.let { Text(it, color = SumikaColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp)) }
+    msg?.let { StatusLine(it) }
 }

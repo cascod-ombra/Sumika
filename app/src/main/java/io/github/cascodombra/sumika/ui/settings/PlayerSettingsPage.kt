@@ -1,5 +1,8 @@
 package io.github.cascodombra.sumika.ui.settings
 
+import io.github.cascodombra.sumika.designsystem.components.SwitchRow
+import io.github.cascodombra.sumika.designsystem.components.ChoiceValueRow
+import io.github.cascodombra.sumika.designsystem.components.CardGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -10,7 +13,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.anime.PlayerSettings
-import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 
 /** Video player options: gestures, skipping openings, autoplay, when an episode counts as watched. */
 @Composable
@@ -28,50 +30,54 @@ fun PlayerSettingsPage() {
     var brightness by remember { mutableStateOf(PlayerSettings.rememberBrightness(c)) }
     var meteredQuality by remember { mutableStateOf(PlayerSettings.meteredQuality(c)) }
 
-    GroupTitle(stringResource(R.string.pset_group_playback))
-    ToggleRow(stringResource(R.string.pset_autoplay), stringResource(R.string.pset_autoplay_hint), autoplay) {
-        autoplay = it; PlayerSettings.setAutoplayNext(c, it)
-    }
-    ChoiceRow(stringResource(R.string.pset_seen), stringResource(R.string.pset_seen_hint), listOf(70, 80, 85, 90, 95), seen, { "$it %" }) {
-        seen = it; PlayerSettings.setSeenPercent(c, it)
-    }
-    ChoiceRow(stringResource(R.string.pset_hide), null, listOf(2_000, 3_000, 4_000, 6_000, 10_000), hide, { stringResource(R.string.pset_seconds_short, it / 1000) }) {
-        hide = it; PlayerSettings.setHideAfterMs(c, it)
-    }
-
-    GroupTitle(stringResource(R.string.pset_group_data))
-    ChoiceRow(
-        stringResource(R.string.pset_metered_quality),
-        stringResource(R.string.pset_metered_quality_hint),
-        listOf("best", "1080", "720", "480", "360"),
-        meteredQuality,
-        { q -> if (q == "best") stringResource(R.string.pset_metered_quality_off) else "${q}p" },
-    ) {
-        meteredQuality = it; PlayerSettings.setMeteredQuality(c, it)
+    CardGroup(stringResource(R.string.pset_group_playback)) {
+        SwitchRow(stringResource(R.string.pset_autoplay), stringResource(R.string.pset_autoplay_hint), autoplay) {
+            autoplay = it; PlayerSettings.setAutoplayNext(c, it)
+        }
+        ChoiceValueRow(stringResource(R.string.pset_seen), stringResource(R.string.pset_seen_hint), listOf(70, 80, 85, 90, 95), seen, { "$it %" }) {
+            seen = it; PlayerSettings.setSeenPercent(c, it)
+        }
+        ChoiceValueRow(stringResource(R.string.pset_hide), null, listOf(2_000, 3_000, 4_000, 6_000, 10_000), hide, { stringResource(R.string.pset_seconds_short, it / 1000) }) {
+            hide = it; PlayerSettings.setHideAfterMs(c, it)
+        }
     }
 
-    GroupTitle(stringResource(R.string.pset_group_gestures))
-    ChoiceRow(stringResource(R.string.pset_seek), stringResource(R.string.pset_seek_hint), listOf(5, 10, 15, 30), seek, { stringResource(R.string.pset_seconds_short, it) }) {
-        seek = it; PlayerSettings.setSeekSeconds(c, it)
-    }
-    ToggleRow(stringResource(R.string.pset_swap), stringResource(R.string.pset_swap_hint), swap) {
-        swap = it; PlayerSettings.setSwapGestures(c, it)
-    }
-    ToggleRow(stringResource(R.string.pset_brightness), stringResource(R.string.pset_brightness_hint), brightness) {
-        brightness = it; PlayerSettings.setRememberBrightness(c, it)
+    CardGroup(stringResource(R.string.pset_group_data)) {
+        ChoiceValueRow(
+            stringResource(R.string.pset_metered_quality),
+            stringResource(R.string.pset_metered_quality_hint),
+            listOf("best", "1080", "720", "480", "360"),
+            meteredQuality,
+            { q -> if (q == "best") stringResource(R.string.pset_metered_quality_off) else "${q}p" },
+        ) {
+            meteredQuality = it; PlayerSettings.setMeteredQuality(c, it)
+        }
     }
 
-    GroupTitle(stringResource(R.string.pset_group_skip))
-    ToggleRow(stringResource(R.string.pset_skip_buttons), stringResource(R.string.pset_skip_buttons_hint), skipButtons) {
-        skipButtons = it; PlayerSettings.setSkipButtons(c, it)
+    CardGroup(stringResource(R.string.pset_group_gestures)) {
+        ChoiceValueRow(stringResource(R.string.pset_seek), stringResource(R.string.pset_seek_hint), listOf(5, 10, 15, 30), seek, { stringResource(R.string.pset_seconds_short, it) }) {
+            seek = it; PlayerSettings.setSeekSeconds(c, it)
+        }
+        SwitchRow(stringResource(R.string.pset_swap), stringResource(R.string.pset_swap_hint), swap) {
+            swap = it; PlayerSettings.setSwapGestures(c, it)
+        }
+        SwitchRow(stringResource(R.string.pset_brightness), stringResource(R.string.pset_brightness_hint), brightness) {
+            brightness = it; PlayerSettings.setRememberBrightness(c, it)
+        }
     }
-    ToggleRow(stringResource(R.string.pset_auto_skip), stringResource(R.string.pset_auto_skip_hint), autoSkip) {
-        autoSkip = it; PlayerSettings.setAutoSkip(c, it)
-    }
-    ToggleRow(stringResource(R.string.pset_aniskip), stringResource(R.string.pset_aniskip_hint), aniSkip) {
-        aniSkip = it; PlayerSettings.setAniSkip(c, it)
-    }
-    ChoiceRow(stringResource(R.string.pset_intro), stringResource(R.string.pset_intro_hint), listOf(60, 75, 85, 90, 120), intro, { stringResource(R.string.pset_seconds_short, it) }) {
-        intro = it; PlayerSettings.setIntroSeconds(c, it)
+
+    CardGroup(stringResource(R.string.pset_group_skip)) {
+        SwitchRow(stringResource(R.string.pset_skip_buttons), stringResource(R.string.pset_skip_buttons_hint), skipButtons) {
+            skipButtons = it; PlayerSettings.setSkipButtons(c, it)
+        }
+        SwitchRow(stringResource(R.string.pset_auto_skip), stringResource(R.string.pset_auto_skip_hint), autoSkip) {
+            autoSkip = it; PlayerSettings.setAutoSkip(c, it)
+        }
+        SwitchRow(stringResource(R.string.pset_aniskip), stringResource(R.string.pset_aniskip_hint), aniSkip) {
+            aniSkip = it; PlayerSettings.setAniSkip(c, it)
+        }
+        ChoiceValueRow(stringResource(R.string.pset_intro), stringResource(R.string.pset_intro_hint), listOf(60, 75, 85, 90, 120), intro, { stringResource(R.string.pset_seconds_short, it) }) {
+            intro = it; PlayerSettings.setIntroSeconds(c, it)
+        }
     }
 }

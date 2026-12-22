@@ -1,14 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Black by default, like the app: no white flash before the first screen. -->
+    <!-- One per app theme, same background as the app: the system launch screen (Android 13+) does not flash. -->
     <style name="Theme.Sumika" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowBackground">@color/bg_sumika</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
-    <!-- Used for the system launch screen when the white theme is chosen (Android 13+). -->
+    <style name="Theme.Sumika.Indigo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg_indigo</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="Theme.Sumika.Plum" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg_plum</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
     <style name="Theme.Sumika.Light" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowBackground">@color/bg_light</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="Theme.Sumika.Pink" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg_pink</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="Theme.Sumika.Green" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg_green</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
