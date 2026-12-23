@@ -61,6 +61,8 @@ data class MangaEntity(
     @ColumnInfo(name = "custom_cover") val customCover: String? = null,
     @ColumnInfo(name = "reader_orientation") val readerOrientation: String? = null,
     @ColumnInfo(name = "reader_background") val readerBackground: String? = null,
+    /** New chapters found from this time on download by themselves; 0 = off. */
+    @ColumnInfo(name = "auto_download", defaultValue = "0") val autoDownload: Long = 0,
 ) {
     val genreList: List<String> get() = genres?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
 }
@@ -87,6 +89,8 @@ data class ChapterEntity(
     @ColumnInfo(name = "page_count") val pageCount: Int = 0,
     @ColumnInfo(name = "last_read_at") val lastReadAt: Long = 0,
     @ColumnInfo(name = "read_millis") val readMillis: Long = 0,
+    /** Already seen to by the automatic download: deleted or cancelled, it does not come back by itself. */
+    @ColumnInfo(name = "auto_queued", defaultValue = "0") val autoQueued: Boolean = false,
 )
 
 @Dao
@@ -117,8 +121,18 @@ interface MangaDao {
     @Query("UPDATE manga SET last_refresh = :now WHERE id = :id")
     suspend fun setLastRefresh(id: Long, now: Long)
 
-    @Query("UPDATE manga SET favorite = :favorite, date_added = :now WHERE id = :id")
+    /** Out of the library, the automatic download goes off too: it must not start again when the series comes back. */
+    @Query("UPDATE manga SET favorite = :favorite, date_added = :now, auto_download = CASE WHEN :favorite THEN auto_download ELSE 0 END WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean, now: Long)
+
+    @Query("UPDATE manga SET auto_download = :since WHERE id = :id")
+    suspend fun setAutoDownload(id: Long, since: Long)
+
+    @Query("SELECT * FROM manga WHERE favorite = 1 AND auto_download > 0 ORDER BY title COLLATE NOCASE")
+    fun autoDownloads(): Flow<List<MangaEntity>>
+
+    @Query("SELECT * FROM manga WHERE favorite = 1 AND auto_download > 0")
+    suspend fun autoDownloadsOnce(): List<MangaEntity>
 
     @Query("UPDATE manga SET reader_mode = :mode WHERE id = :id")
     suspend fun setReaderMode(id: Long, mode: String?)
@@ -232,6 +246,9 @@ interface ChapterDao {
     @Query("UPDATE chapter SET last_page = :page, page_count = :count, read = read OR :read, last_read_at = :now WHERE id = :id")
     suspend fun saveProgress(id: Long, page: Int, count: Int, read: Boolean, now: Long)
 
+    @Query("UPDATE chapter SET auto_queued = 1 WHERE id IN (:ids)")
+    suspend fun setAutoQueued(ids: List<Long>)
+
     @Query("UPDATE chapter SET bookmark = :on WHERE id IN (:ids)")
     suspend fun setBookmark(ids: List<Long>, on: Boolean)
 
@@ -283,7 +300,8 @@ interface ChapterDao {
      * sorgente ma con lo stesso numero di uno nuovo (ricaricato dal gruppo) passa lo stato al nuovo.
      */
     @Transaction
-    suspend fun sync(mangaId: Long, fresh: List<ChapterEntity>) {
+    /** [readUpTo]: what the user's account says was read already, elsewhere; a chapter that arrives now and is among those is not news. */
+    suspend fun sync(mangaId: Long, fresh: List<ChapterEntity>, readUpTo: Int = 0) {
         val old = list(mangaId)
         val byUrl = old.associateBy { it.url }
         val freshUrls = fresh.mapTo(HashSet()) { it.url }
@@ -304,7 +322,9 @@ interface ChapterDao {
             } else {
                 val moved = goneByNumber[c.number]?.takeIf { c.number >= 0 }
                 inserts += if (moved != null) {
-                    c.copy(dateFetch = moved.dateFetch, read = moved.read, bookmark = moved.bookmark, lastPage = moved.lastPage, pageCount = moved.pageCount, lastReadAt = moved.lastReadAt, readMillis = moved.readMillis)
+                    c.copy(dateFetch = moved.dateFetch, read = moved.read, bookmark = moved.bookmark, lastPage = moved.lastPage, pageCount = moved.pageCount, lastReadAt = moved.lastReadAt, readMillis = moved.readMillis, autoQueued = moved.autoQueued)
+                } else if (readUpTo > 0 && c.number >= 0 && c.number <= readUpTo) {
+                    c.copy(read = true, dateFetch = 0)
                 } else {
                     if (isNewRelease(known, c.number, maxKnown)) c else c.copy(dateFetch = 0)
                 }
@@ -510,6 +530,21 @@ interface ScanlatorPriorityDao {
     }
 }
 
+/** Version 8 -> 9: automatic downloads, and how much of a tracker's progress was already brought here. */
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_8_9_SQL.forEach(db::execSQL)
+    }
+}
+
+internal val MIGRATION_8_9_SQL = listOf(
+    "ALTER TABLE `manga` ADD COLUMN `auto_download` INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE `chapter` ADD COLUMN `auto_queued` INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE `anime` ADD COLUMN `auto_download` INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE `episode` ADD COLUMN `auto_queued` INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE `track` ADD COLUMN `pulled` INTEGER NOT NULL DEFAULT -1",
+)
+
 /** Version 7 -> 8: per-title notes, custom covers, reader options, hidden categories and scanlator priority. */
 val MIGRATION_7_8 = object : Migration(7, 8) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -612,7 +647,7 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         AnimeEntity::class, EpisodeEntity::class, ActivityEntity::class, Track::class,
         AnimeCategoryEntity::class, AnimeCategoryLink::class, ScanlatorPriority::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class SumikaDatabase : RoomDatabase() {
@@ -629,7 +664,7 @@ abstract class SumikaDatabase : RoomDatabase() {
     companion object {
         fun build(context: Context): SumikaDatabase =
             Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build()
     }
 }

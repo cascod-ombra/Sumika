@@ -30,6 +30,17 @@ rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core
 - **Bookmarks**: a small solid mark on the row. The filter in the chapters' header is there only when the
   series has a bookmark, and everything in that header acts on the chapters it shows.
 
+## Things that work by themselves
+
+- Off until asked for, and the switch is where the thing is: automatic downloads in the ⋮ menu of the series,
+  progress from an account under that account, Coming soon among the rows of Home. A page in Settings lists
+  what is on and can turn it off.
+- They use what is already running (the library check, the opening of the app) and add no background work of their own.
+- They only add: automatic downloads never delete to make room, progress never goes back to unread, and what the
+  user undid by hand (a deleted download, a chapter put back to unread) is not done again.
+- Nothing unasked names a series of a hidden category: not in a notification, not in a list.
+- Dates are shown only where they are known. Manga have no reliable ones, so they have no calendar.
+
 ## Themes
 
 Six, in `ThemeChoice`: Dark (`#18181A`), Indigo, Plum; White, Pink, Green. A theme is a complete palette,

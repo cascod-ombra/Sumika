@@ -21,10 +21,12 @@ enum class HomeSwitch(val label: Int, val only: ContentMode? = null) {
 }
 
 /** The rows of Home in their first order, with the name they have in Settings on each side. */
-enum class HomeRow(val manga: Int, val anime: Int) {
+enum class HomeRow(val manga: Int, val anime: Int, val animeOnly: Boolean = false) {
     CONTINUE(R.string.home_row_continue_reading, R.string.anime_continue_watching),
     HISTORY(R.string.home_recent, R.string.anime_recent),
     UPDATES(R.string.home_new_chapters, R.string.anime_new_episodes),
+    /** Only anime have dates that can be known. */
+    SOON(R.string.soon_title, R.string.soon_title, animeOnly = true),
     POPULAR(R.string.home_row_popular, R.string.home_row_popular),
     BECAUSE(R.string.home_row_because_read, R.string.home_row_because_watched),
     RECOMMENDED(R.string.home_recommended, R.string.home_recommended),
@@ -65,7 +67,7 @@ object HomePrefs {
     fun switch(c: Context): HomeSwitch = p(c).getString(KEY_SWITCH, null).let { s -> HomeSwitch.entries.firstOrNull { it.name == s } } ?: HomeSwitch.BOTH
     fun setSwitch(c: Context, value: HomeSwitch) = p(c).edit().putString(KEY_SWITCH, value.name).apply()
 
-    fun rows(c: Context, anime: Boolean): List<HomeRowChoice> = parseHomeRows(p(c).getString(rowsKey(anime), null))
+    fun rows(c: Context, anime: Boolean): List<HomeRowChoice> = parseHomeRows(p(c).getString(rowsKey(anime), null)).filter { anime || !it.row.animeOnly }
     fun setRows(c: Context, anime: Boolean, rows: List<HomeRowChoice>) = p(c).edit().putString(rowsKey(anime), encodeHomeRows(rows)).apply()
     fun resetRows(c: Context, anime: Boolean) = p(c).edit().remove(rowsKey(anime)).apply()
 

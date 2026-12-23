@@ -20,6 +20,8 @@ internal fun progress(number: Float?): Int = number?.takeIf { it.isFinite() && i
 
 internal fun advance(link: Track, highest: Int): Track? {
     if (highest <= 0 || link.status.equals("completed", true)) return null
+    // The account was put back on purpose (started again) after Sumika had seen it further on: only going past that is news.
+    if (link.progress < link.pulled && highest <= link.pulled) return null
     val known = link.total > 0
     val next = if (known) minOf(link.total, highest) else highest
     val done = known && next == link.total
@@ -60,7 +62,8 @@ internal suspend fun recordCompletion(
     }
 }
 
-private val syncLock = Mutex()
+/** One exchange with the accounts at a time, in either direction. */
+internal val syncLock = Mutex()
 
 class TrackingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -92,7 +95,7 @@ class TrackingWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (advance(link, highest) == null) return
         val api = TrackingApi(app.tracking, link.service)
         if (api.owner() != link.owner) return
-        val saved = api.sync(link, highest)
-        dao.synced(id, kind, link.service, link.owner, link.remoteId, saved.progress, saved.status, saved.total)
+        val (saved, before) = api.sync(link, highest)
+        dao.synced(id, kind, link.service, link.owner, link.remoteId, saved.progress, saved.status, saved.total, before)
     }
 }

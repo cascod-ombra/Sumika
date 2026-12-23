@@ -24,6 +24,7 @@ import io.github.cascodombra.sumika.MainActivity
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.mode.ModeStore
 import io.github.cascodombra.sumika.SumikaApplication
+import io.github.cascodombra.sumika.data.SumikaDatabase
 import io.github.cascodombra.sumika.data.UpdateRun
 import io.github.cascodombra.sumika.data.hiddenOnlySeries
 import io.github.cascodombra.sumika.ui.home.HomePrefs
@@ -36,7 +37,7 @@ import java.util.concurrent.TimeUnit
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as SumikaApplication
-        val modes = UpdateScheduler.modesToCheck(applicationContext)
+        val modes = UpdateScheduler.modesToCheck(applicationContext, app.library.db)
         var newItems = 0
         val titles = LinkedHashSet<String>()
         val db = app.library.db
@@ -46,6 +47,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 skipCompleted = AppPrefs.skipCompleted(applicationContext),
                 background = true,
                 quietLessOften = AppPrefs.quietLessOften(applicationContext),
+                onlyAutomatic = modes[ContentMode.MANGA] == false,
             )
             // Series kept in hidden categories never show up in a notification, not even as a count.
             val hidden = hiddenOnlySeries(
@@ -65,6 +67,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     skipCompleted = AppPrefs.skipCompleted(applicationContext),
                     background = true,
                     quietLessOften = AppPrefs.quietLessOften(applicationContext),
+                    onlyAutomatic = modes[ContentMode.ANIME] == false,
                 )
                 val hidden = hiddenOnlySeries(
                     db.animeCategories().linksOnce(),
@@ -140,10 +143,18 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 object UpdateScheduler {
     private const val WORK = "library-updates"
 
-    /** With one side only in Settings › Home, the hidden one is never checked, not even with "Check both" on. */
-    suspend fun modesToCheck(context: Context): Set<ContentMode> {
-        HomePrefs.switch(context).only?.let { return setOf(it) }
-        return if (AppPrefs.checkBothModes(context)) ContentMode.entries.toSet() else setOf(ModeStore.get(context))
+    /**
+     * The sides to check: true for the whole library, false for the series with automatic downloads only, which are
+     * looked at also while the other side is in use. With one side only in Settings › Home, the hidden one is never
+     * checked, not even with "Check both" on.
+     */
+    suspend fun modesToCheck(context: Context, db: SumikaDatabase): Map<ContentMode, Boolean> {
+        HomePrefs.switch(context).only?.let { return mapOf(it to true) }
+        if (AppPrefs.checkBothModes(context)) return ContentMode.entries.associateWith { true }
+        val inUse = ModeStore.get(context)
+        val other = ContentMode.entries.first { it != inUse }
+        val automatic = if (other == ContentMode.ANIME) db.anime().autoDownloadsOnce().isNotEmpty() else db.manga().autoDownloadsOnce().isNotEmpty()
+        return if (automatic) mapOf(inUse to true, other to false) else mapOf(inUse to true)
     }
 
     /** Runs the same background job once, now (debug builds only: used to test the worker for real). */

@@ -89,6 +89,7 @@ fun DownloadSettingsPage() {
     var animeParallel by remember { mutableIntStateOf(PlayerSettings.downloadParallel(context)) }
     var animeDelete by remember { mutableStateOf(PlayerSettings.deleteAfterWatched(context)) }
 
+    io.github.cascodombra.sumika.ui.common.AutoDownloadSettings()
     CardGroup(stringResource(R.string.mode_manga)) {
         SwitchRow(stringResource(R.string.settings_download_wifi), stringResource(R.string.settings_download_wifi_hint), wifi) {
             wifi = it; AppPrefs.setDownloadWifiOnly(context, it)

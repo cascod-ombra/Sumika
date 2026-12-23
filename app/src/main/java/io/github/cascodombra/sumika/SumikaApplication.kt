@@ -66,6 +66,9 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         browserUserAgent(chromeMajor(runCatching { android.webkit.WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()))
     }
 
+    /** Dates of the next episodes: nothing is read or asked until the anime side shows them. */
+    internal val airing by lazy { io.github.cascodombra.sumika.data.AiringCalendar(this, http, library.db) }
+
     /** Anime engine: stays null in manga mode. */
     @Volatile
     private var anime: io.github.cascodombra.sumika.anime.AnimeEngine? = null
@@ -219,6 +222,7 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
     fun onOpened() {
         if (android.os.Build.VERSION.SDK_INT >= 30) getSharedPreferences("app_exit", MODE_PRIVATE).edit().remove("stopped").apply()
         resumeDownloads()
+        io.github.cascodombra.sumika.tracking.TrackPull.onOpened(this)
     }
 
     /** Queues left from last time go on. With the app on screen they also move to the better kind of job. */

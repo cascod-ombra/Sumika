@@ -66,6 +66,8 @@ data class DownloadItem(
     val total: Int = 0,
     val error: String? = null,
     val sourceId: Long = 0L,
+    /** Of a series in a hidden category, queued by itself: the notification does not name it. */
+    val discreet: Boolean = false,
 )
 
 internal data class DownloadProgressSummary(
@@ -126,8 +128,8 @@ internal fun summarizeActive(activeItems: List<DownloadItem>): DownloadProgressS
         val item = activeItems[0]
         return DownloadProgressSummary(
             activeCount = 1,
-            singleTitle = item.mangaTitle,
-            singleChapter = item.chapterName,
+            singleTitle = item.mangaTitle.takeUnless { item.discreet },
+            singleChapter = item.chapterName.takeUnless { item.discreet },
             singleDone = item.done,
             singleTotal = item.total,
             percent = if (item.total > 0) ((item.done * 100L) / item.total).toInt().coerceIn(0, 100) else null,
@@ -307,6 +309,9 @@ class Downloads(private val context: Context) {
         }
     }
 
+    /** Not named in the notification: asked while downloading, since a series may be hidden while it waits. */
+    @Volatile private var hiddenNow: Set<Long> = emptySet()
+
     /**
      * Drains all pending chapters respecting [parallelLimit], [MAX_CHAPTERS_PER_SOURCE], and
      * a global concurrent page cap ([MAX_GLOBAL_PAGE_DOWNLOADS]). Failed chapters get one
@@ -329,12 +334,13 @@ class Downloads(private val context: Context) {
             val retryNotBefore = HashMap<Long, Long>()
             val globalPageLimiter = Semaphore(MAX_GLOBAL_PAGE_DOWNLOADS)
             val progressTrigger = Channel<Unit>(Channel.CONFLATED)
+            hiddenNow = AutoDownload.hiddenManga(app.library.db)
 
             fun currentSummary(): DownloadProgressSummary? {
                 val orderedIds = synchronized(queueLock) { activeSources.keys.toList() }
                 if (orderedIds.isEmpty()) return null
                 val byId = _queue.value.associateBy { it.chapterId }
-                return summarizeActive(orderedIds.mapNotNull { byId[it] })
+                return summarizeActive(orderedIds.mapNotNull { byId[it] }.map { if (it.mangaId in hiddenNow) it.copy(discreet = true) else it })
             }
 
             val reporter = launch {
@@ -470,6 +476,7 @@ class Downloads(private val context: Context) {
         val app = context.applicationContext as SumikaApplication
         val startedAt = SystemClock.elapsedRealtime()
         try {
+            hiddenNow = AutoDownload.hiddenManga(app.library.db)
             val chapter = app.library.chapter(item.chapterId) ?: throw PermanentChapterError("Chapter not found")
             val manga = app.library.mangaOnce(item.mangaId) ?: throw PermanentChapterError("Series not found")
             val any = app.library.source(manga.source)
@@ -673,11 +680,8 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
         )
         summary.activeCount == 1 -> RenderedNotification(
             title = summary.singleTitle ?: context.getString(R.string.downloads_title),
-            text = if (summary.singleTotal > 0) {
-                "${summary.singleChapter} · ${summary.singleDone}/${summary.singleTotal}"
-            } else {
-                summary.singleChapter
-            },
+            text = listOfNotNull(summary.singleChapter, if (summary.singleTotal > 0) "${summary.singleDone}/${summary.singleTotal}" else null)
+                .joinToString(" · ").ifEmpty { null },
             max = summary.singleTotal,
             progress = summary.singleDone,
             indeterminate = summary.singleTotal <= 0,

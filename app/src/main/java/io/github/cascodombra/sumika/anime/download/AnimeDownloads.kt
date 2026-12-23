@@ -42,6 +42,7 @@ import androidx.media3.exoplayer.offline.Downloader
 import androidx.media3.exoplayer.offline.ProgressiveDownloader
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.BuildConfig
 import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.anime.PlayerSettings
@@ -384,11 +385,11 @@ class AnimeDownloads(
 
     fun totalBytes(): Long = _metas.value.values.sumOf { it.bytes }
 
-    fun enqueue(animeId: Long, episodeIds: List<Long>) {
+    fun enqueue(animeId: Long, episodeIds: List<Long>, discreet: Boolean = false) {
         if (episodeIds.isEmpty()) return
         val changed = synchronized(queueLock) {
             val existingIds = _queue.value.mapTo(HashSet()) { it.episodeId }
-            val updated = enqueueQueueItems(_queue.value, _metas.value.keys, animeId, episodeIds)
+            val updated = enqueueQueueItems(_queue.value, _metas.value.keys, animeId, episodeIds, discreet)
             if (updated == _queue.value) return@synchronized false
             updated.forEach { if (it.episodeId !in existingIds) episodeGenerations.next(it.episodeId) }
             _queue.value = updated
@@ -668,7 +669,9 @@ class AnimeDownloads(
         try {
             val episode = engine.library.episode(episodeId) ?: error("Episode not found")
             val anime = engine.library.animeOnce(item.animeId) ?: error("Anime not found")
-            activeTitles[episodeId] = anime.title to episode.name
+            // Asked now: it may have been hidden while it waited.
+            val discreet = item.discreet || item.animeId in io.github.cascodombra.sumika.download.AutoDownload.hiddenAnime((context.applicationContext as io.github.cascodombra.sumika.SumikaApplication).library.db)
+            activeTitles[episodeId] = if (discreet) context.getString(R.string.anime_downloads_title) to "" else anime.title to episode.name
             updateProgress(episodeId, 0)
             onProgressTick()
 

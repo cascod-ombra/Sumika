@@ -92,7 +92,7 @@ internal class AnimeDownloadRun(private val context: Context) : DownloadRun {
                 summary.activeCount,
                 summary.progress,
             )
-            else -> "${summary.episodeName} · ${summary.progress}%"
+            else -> if (summary.episodeName.isEmpty()) "${summary.progress}%" else "${summary.episodeName} · ${summary.progress}%"
         }
         return RenderedNotification(
             title = title,

@@ -307,7 +307,7 @@
     </plurals>
     <string name="downloads_title">Downloads</string>
     <string name="manga_download">Download</string>
-    <string name="manga_downloaded">Downloaded, tap to delete</string>
+    <string name="manga_downloaded">Downloaded</string>
     <string name="manga_download_unread">Download unread chapters</string>
     <string name="categories_pick">Categories</string>
     <string name="cancel">Cancel</string>
@@ -332,6 +332,16 @@
     <string name="library_sort_added">Date added</string>
     <string name="library_check_updates">Check for new chapters</string>
     <string name="library_updates">Updates</string>
+    <string name="soon_title">Coming soon</string>
+    <string name="soon_episode">Episode %1$d</string>
+    <string name="soon_aired">Broadcast at %1$s</string>
+    <string name="soon_note">Broadcast times from AniList, in your time zone. Your source may add the episode later.</string>
+    <string name="soon_empty_title">Nothing scheduled</string>
+    <string name="soon_empty_body">When an anime in your library has a date for its next episode, it shows up here.</string>
+    <string name="soon_failed_title">Could not reach AniList</string>
+    <string name="soon_failed_body">Pull down to try again.</string>
+    <string name="soon_failed">Could not reach AniList. Pull down to try again.</string>
+    <string name="time_tomorrow">Tomorrow</string>
     <string name="library_updates_sub">New chapters of the series you follow</string>
     <string name="library_updates_last">Last checked %1$s</string>
     <string name="library_badge_new">%1$d new</string>
@@ -384,11 +394,25 @@
     <string name="settings_update_wifi">Only on Wi-Fi</string>
     <string name="settings_update_wifi_hint">Automatic checks run only on networks that aren\'t metered. A Wi-Fi marked as metered (phone hotspot, 4G/5G router) counts as mobile data, so checks wait there.</string>
     <string name="settings_update_both">Check manga and anime</string>
-    <string name="settings_update_both_hint">Off: only the mode in use (Manga or Anime) is checked, to save data and battery.</string>
+    <string name="settings_update_both_hint">Off: only the mode in use (Manga or Anime) is checked, to save data and battery. Series with automatic downloads are always checked.</string>
     <string name="settings_update_skip_completed">Skip completed series</string>
     <string name="settings_update_skip_completed_hint">Series marked as completed by the site are not checked.</string>
     <string name="settings_update_quiet">Check quiet series less often</string>
     <string name="settings_update_quiet_hint">Series with nothing new for over 45 days are checked in the background every 3 days, after 6 months once a week. Saves battery and data. Updating by hand always checks everything.</string>
+    <string name="auto_download_group">Automatic downloads</string>
+    <string name="auto_download_chapters">Download new chapters</string>
+    <string name="auto_download_episodes">Download new episodes</string>
+    <string name="auto_download_on">From now on</string>
+    <string name="auto_download_on_by_hand">Only when you refresh: automatic checks are off</string>
+    <string name="auto_download_none">To turn it on, open a series of your library and choose \"Download new chapters\" (or episodes) in its ⋮ menu.</string>
+    <string name="auto_download_note">To add a series, use its ⋮ menu. Downloads follow \"Only on Wi-Fi\" below.</string>
+    <string name="auto_download_keep">How many per series</string>
+    <string name="auto_download_keep_hint">When this many are waiting, the next ones come after you finish some. Nothing is deleted.</string>
+    <string name="auto_download_keep_all">All</string>
+    <string name="auto_download_checks_off">Automatic checks are off</string>
+    <string name="auto_download_checks_off_hint">New ones are downloaded only when you refresh.</string>
+    <string name="auto_download_checks_turn_on">Turn on</string>
+    <string name="auto_download_hidden">Series in a hidden category</string>
     <string name="settings_download_wifi">Only on Wi-Fi</string>
     <string name="settings_download_wifi_hint">Downloads run only on networks that aren\'t metered. A Wi-Fi marked as metered (phone hotspot, 4G/5G router) counts as mobile data, so downloads wait there.</string>
     <string name="settings_download_parallel">Chapters at the same time</string>
@@ -892,6 +916,13 @@
     <string name="tracking_disconnect">Disconnect</string>
     <string name="tracking_disconnect_title">Disconnect %1$s?</string>
     <string name="tracking_disconnect_body">Progress will stop syncing with this account.</string>
+    <string name="tracking_pull">Update Sumika from %1$s</string>
+    <string name="tracking_pull_hint">What %1$s says you finished is marked here too, for the series you linked. Nothing goes back to unread.</string>
+    <string name="tracking_pull_running">Checking…</string>
+    <string name="tracking_pull_failed">Could not reach %1$s. It tries again when you open the app.</string>
+    <string name="tracking_pull_no_links">No series linked yet: use the tracking button on a series page.</string>
+    <string name="tracking_pull_none">Up to date.</string>
+    <plurals name="tracking_pull_marked"><item quantity="one">%1$d marked at the last check.</item><item quantity="other">%1$d marked at the last check.</item></plurals>
     <string name="tracking_note">Chapters and episodes you finish are marked on the connected accounts.</string>
     <string name="analytics_week_read">Read in the last 7 days</string>
     <string name="analytics_week_watched">Watched in the last 7 days</string>

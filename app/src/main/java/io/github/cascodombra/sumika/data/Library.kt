@@ -145,21 +145,25 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         val details = if (askDetails) update.manga() else sManga
         val chapters = update.chapters()
         val now = System.currentTimeMillis()
-        if (askDetails) mangaDao.update(
-            entity.copy(
-                title = details.title.ifBlank { entity.title },
-                author = details.author ?: entity.author,
-                artist = details.artist ?: entity.artist,
-                description = details.description ?: entity.description,
-                genres = details.genreNames().joinToString("\n").ifEmpty { entity.genres },
-                status = details.status,
-                thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
-                initialized = true,
-                sourceReadingMode = runCatching { details.readingMode?.name }.getOrNull() ?: entity.sourceReadingMode,
-                // Copertina cambiata: il colore va ricalcolato.
-                coverColorDone = entity.coverColorDone && (details.thumbnail_url == null || details.thumbnail_url == entity.thumbnailUrl),
-            ),
-        )
+        // Read again: a heart, a note or a switch changed while the site was answering must stay.
+        if (askDetails) db.withTransaction {
+            val entity = mangaDao.get(mangaId) ?: return@withTransaction
+            mangaDao.update(
+                entity.copy(
+                    title = details.title.ifBlank { entity.title },
+                    author = details.author ?: entity.author,
+                    artist = details.artist ?: entity.artist,
+                    description = details.description ?: entity.description,
+                    genres = details.genreNames().joinToString("\n").ifEmpty { entity.genres },
+                    status = details.status,
+                    thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
+                    initialized = true,
+                    sourceReadingMode = runCatching { details.readingMode?.name }.getOrNull() ?: entity.sourceReadingMode,
+                    // Copertina cambiata: il colore va ricalcolato.
+                    coverColorDone = entity.coverColorDone && (details.thumbnail_url == null || details.thumbnail_url == entity.thumbnailUrl),
+                ),
+            )
+        }
         val http = source as? HttpSource
         val fresh = chapters.mapIndexed { i, c ->
             runCatching { http?.prepareNewChapter(c, details) }
@@ -174,7 +178,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
                 dateFetch = now,
             )
         }.distinctBy { it.url }
-        chapterDao.sync(mangaId, fresh)
+        chapterDao.sync(mangaId, fresh, io.github.cascodombra.sumika.tracking.TrackPull.reached(context, db, mangaId, "manga"))
         // Last: a check cut short before this point has not been done.
         mangaDao.setLastRefresh(mangaId, now)
     }
@@ -213,6 +217,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
                 readerMode = fresh.readerMode ?: old.readerMode,
                 readMillis = fresh.readMillis + if (options.chapters) old.readMillis else 0,
                 lastReadAt = maxOf(fresh.lastReadAt, if (options.chapters) old.lastReadAt else 0),
+                autoDownload = if (fresh.autoDownload == 0L && old.autoDownload > 0) System.currentTimeMillis() else fresh.autoDownload,
             ),
         )
         // Time is moved, not copied: counted once in stats even if the original stays or comes back later.
@@ -228,6 +233,8 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     suspend fun setFavorite(mangaId: Long, favorite: Boolean) =
         mangaDao.setFavorite(mangaId, favorite, System.currentTimeMillis())
 
+    /** New chapters found from now on download by themselves, or no longer do. */
+    suspend fun setAutoDownload(mangaId: Long, on: Boolean) = mangaDao.setAutoDownload(mangaId, if (on) System.currentTimeMillis() else 0)
     suspend fun setReaderMode(mangaId: Long, mode: ReaderMode?) = mangaDao.setReaderMode(mangaId, mode?.name)
     suspend fun setNote(mangaId: Long, note: String?) = mangaDao.setNote(mangaId, normalizeNote(note))
     suspend fun setCustomCover(mangaId: Long, path: String?) = mangaDao.setCustomCover(mangaId, path)

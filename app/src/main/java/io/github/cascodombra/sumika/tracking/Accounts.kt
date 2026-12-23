@@ -99,6 +99,7 @@ class Accounts(private val app: SumikaApplication) {
     }
 
     fun logout(service: Service) = action {
+        TrackPull.forget(app, service)
         save(service.host, null)
         save(service.name, null)
     }

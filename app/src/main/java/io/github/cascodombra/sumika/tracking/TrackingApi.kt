@@ -2,6 +2,7 @@ package io.github.cascodombra.sumika.tracking
 
 import io.github.cascodombra.sumika.data.Interest
 import io.github.cascodombra.sumika.data.TOPICS
+import io.github.cascodombra.sumika.data.Incognito
 import io.github.cascodombra.sumika.data.Track
 import java.io.IOException
 import java.time.ZonedDateTime
@@ -111,7 +112,35 @@ internal class TrackingApi(private val accounts: Accounts, private val service: 
         return entries
     }
 
-    suspend fun sync(link: Track, highest: Int): Track {
+    /** What the account says of [ids]. Titles that did not change after [since] may be missing. */
+    suspend fun progress(kind: String, account: Long, ids: Set<Int>, since: Long): Map<Int, RemoteProgress> {
+        val found = HashMap<Int, RemoteProgress>()
+        if (service == Service.ANILIST) {
+            for (some in ids.chunked(50)) {
+                if (Incognito.on) throw java.io.IOException("Incognito")
+                val query = "{ Page(perPage:50) { mediaList(userId:$account,type:${kind.uppercase()},mediaId_in:$some) " +
+                    "{ progress status media { id } } } }"
+                found.putAll(parseAniListProgress(call(graph(query), account).toString()))
+            }
+            return found
+        }
+        var offset = 0
+        while (true) {
+            if (Incognito.on) throw java.io.IOException("Incognito")
+            val url = "https://api.myanimelist.net/v2/users/@me/${kind}list".toHttpUrl().newBuilder()
+                .addQueryParameter("limit", "500").addQueryParameter("offset", offset.toString())
+                .addQueryParameter("sort", "list_updated_at").addQueryParameter("fields", "list_status")
+                .addQueryParameter("nsfw", "true").build()
+            val page = parseMalProgress(call(Request.Builder().url(url).build(), account).toString(), kind)
+            page.entries.filterKeys { it in ids }.let(found::putAll)
+            // Latest changes first: the rest of the list has nothing new to say.
+            if (!page.more || page.entries.isEmpty() || page.oldest < since || found.size == ids.size) return found
+            offset += 500
+        }
+    }
+
+    /** Raises the account's progress to [highest] if it is behind. Also returns the progress it had before. */
+    suspend fun sync(link: Track, highest: Int): Pair<Track, Int> {
         val manga = link.kind == "manga"
         val count = if (manga) "chapters" else "episodes"
         val url = "https://api.myanimelist.net/v2/${link.kind}/${link.remoteId}"
@@ -127,7 +156,7 @@ internal class TrackingApi(private val accounts: Accounts, private val service: 
             status = entry?.optString("status").orEmpty(),
             total = media.optInt(if (isMal) "num_$count" else count),
         )
-        val target = advance(current, highest) ?: return current
+        val target = advance(current, highest) ?: return current to current.progress
         val write = if (isMal) {
             val body = FormBody.Builder().add("status", target.status)
                 .add(if (manga) field else "num_watched_episodes", target.progress.toString()).build()
@@ -138,7 +167,7 @@ internal class TrackingApi(private val accounts: Accounts, private val service: 
         }
         val saved = call(write, link.owner)
         val result = if (isMal) saved else saved.getJSONObject("SaveMediaListEntry")
-        return target.copy(progress = result.getInt(if (isMal) field else "progress"), status = result.getString("status"))
+        return target.copy(progress = result.getInt(if (isMal) field else "progress"), status = result.getString("status")) to current.progress
     }
 
     suspend fun search(id: Long, kind: String, owner: Long, title: String): List<Track> {

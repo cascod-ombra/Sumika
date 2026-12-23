@@ -197,6 +197,7 @@ fun MangaHome(
                     }
                 }
             }
+            HomeRow.SOON -> Unit
             HomeRow.POPULAR -> {
                 favorites.forEach { src ->
                     item(key = "popular-${src.id}") {

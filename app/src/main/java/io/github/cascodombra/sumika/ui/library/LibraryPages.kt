@@ -111,7 +111,7 @@ private fun dayLabel(res: android.content.res.Resources, at: Long): String {
 }
 
 @Composable
-private fun DayHeader(text: String) {
+internal fun DayHeader(text: String) {
     Text(
         text,
         color = SumikaColors.textPrimary,
@@ -302,6 +302,7 @@ fun DownloadsPage(onBack: () -> Unit) {
     val downloaded by app.downloads.downloaded.collectAsStateWithLifecycle()
     val size = remember(downloaded) { app.downloads.sizeBytes() }
     var wifiOnly by remember(io.github.cascodombra.sumika.AppPrefs.downloadChanges) { mutableStateOf(io.github.cascodombra.sumika.AppPrefs.downloadWifiOnly(context)) }
+    val hiddenRevealed by io.github.cascodombra.sumika.security.AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     SubPage(
         title = stringResource(R.string.library_downloads),
         onBack = onBack,
@@ -340,7 +341,7 @@ fun DownloadsPage(onBack: () -> Unit) {
         items(queue, key = { it.chapterId }) { d ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(d.mangaTitle, color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(if (d.discreet && !hiddenRevealed) stringResource(R.string.auto_download_hidden) else d.mangaTitle, color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(
                         d.error ?: if (d.total > 0) "${d.chapterName} · ${d.done}/${d.total}" else d.chapterName,
                         color = if (d.error != null) SumikaColors.danger else SumikaColors.textSecondary,

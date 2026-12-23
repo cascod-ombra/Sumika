@@ -93,6 +93,7 @@ data class BManga(
     val readerOrientation: String? = null,
     val readerBackground: String? = null,
     val scanlators: List<BScanlator> = emptyList(),
+    val autoDownload: Boolean = false,
 )
 
 @Serializable
@@ -131,6 +132,7 @@ data class BAnime(
     val activity: List<BActivity> = emptyList(),
     val categories: List<String> = emptyList(),
     val note: String? = null,
+    val autoDownload: Boolean = false,
 )
 
 @Serializable
@@ -172,6 +174,8 @@ object Backups {
             key.startsWith("sync_") ||
             key.startsWith("auto_backup_") ||
             key.startsWith("migration_") ||
+            // Tied to the account signed in on this phone.
+            key.startsWith("track_pull") ||
             key.startsWith("app_lock_") ||
             key in PROTECTION_SETTINGS
 
@@ -216,6 +220,8 @@ object Backups {
                 readerOrientation = m.readerOrientation,
                 readerBackground = m.readerBackground,
                 scanlators = scanlators,
+                // Which series fill the memory is each device's own choice: not in the shared folder.
+                autoDownload = withSettings && m.favorite && m.autoDownload > 0,
             )
         }
         val animeCats = db.animeCategories().allOnce()
@@ -234,6 +240,7 @@ object Backups {
                     .mapNotNull { x -> urlOf[x.itemId]?.let { BActivity(it, x.day, x.hour, x.millis, x.at) } },
                 categories = animeLinks[a.id].orEmpty().filterNotNull(),
                 note = a.note,
+                autoDownload = withSettings && a.favorite && a.autoDownload > 0,
             )
         }
         val settings = if (!withSettings) emptyMap() else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
@@ -401,6 +408,8 @@ object Backups {
     /** Merges [b] into the database; see the file comment for the rules. */
     suspend fun restore(context: Context, db: SumikaDatabase, b: SumikaBackup, fromOtherApp: Boolean): RestoreResult {
         var chapters = 0
+        // Automatic downloads begin again from here: what the backup calls new may be months old.
+        val now = System.currentTimeMillis()
         db.withTransaction {
             val existing = db.categories().allOnce().associateBy { it.name }.toMutableMap()
             for (c in b.categories) if (c.name !in existing) {
@@ -417,6 +426,7 @@ object Backups {
                             favorite = m.favorite, dateAdded = m.dateAdded, readerMode = m.readerMode,
                             readMillis = m.readMillis, lastReadAt = m.lastReadAt, anilistId = m.anilistId, malId = m.malId,
                             note = m.note, readerOrientation = m.readerOrientation, readerBackground = m.readerBackground,
+                            autoDownload = if (m.autoDownload && m.favorite) now else 0,
                         ),
                     )
                 } else {
@@ -432,6 +442,7 @@ object Backups {
                             note = found.note?.ifBlank { null } ?: m.note,
                             readerOrientation = found.readerOrientation ?: m.readerOrientation,
                             readerBackground = found.readerBackground ?: m.readerBackground,
+                            autoDownload = if (found.autoDownload == 0L && m.autoDownload && (found.favorite || m.favorite)) now else found.autoDownload,
                         ),
                     )
                     found.id
@@ -484,6 +495,7 @@ object Backups {
                             favorite = a.favorite, dateAdded = a.dateAdded, watchMillis = a.watchMillis,
                             lastWatchedAt = a.lastWatchedAt, anilistId = a.anilistId, malId = a.malId,
                             note = a.note,
+                            autoDownload = if (a.autoDownload && a.favorite) now else 0,
                         ),
                     )
                 } else {
@@ -495,6 +507,7 @@ object Backups {
                             lastWatchedAt = maxOf(found.lastWatchedAt, a.lastWatchedAt),
                             anilistId = found.anilistId ?: a.anilistId, malId = found.malId ?: a.malId,
                             note = found.note?.ifBlank { null } ?: a.note,
+                            autoDownload = if (found.autoDownload == 0L && a.autoDownload && (found.favorite || a.favorite)) now else found.autoDownload,
                         ),
                     )
                     found.id

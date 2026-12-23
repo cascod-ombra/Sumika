@@ -123,6 +123,14 @@ object AppPrefs {
     fun setDownloadWifiOnly(context: Context, on: Boolean) = prefs(context).edit().putBoolean("download_wifi_only", on).apply().also { downloadChanges++ }
     fun downloadParallel(context: Context): Int = prefs(context).getInt("download_parallel", 2).coerceIn(1, 5)
     fun setDownloadParallel(context: Context, count: Int) = prefs(context).edit().putInt("download_parallel", count.coerceIn(1, 5)).apply()
+    /** Progress made elsewhere on a tracking account ([service]) is marked here too. */
+    fun trackPull(context: Context, service: String): Boolean = prefs(context).getBoolean("track_pull_$service", false)
+    fun setTrackPull(context: Context, service: String, on: Boolean) = prefs(context).edit().putBoolean("track_pull_$service", on).apply()
+    fun trackPulledAt(context: Context, service: String): Long = prefs(context).getLong("track_pulled_at_$service", 0)
+    fun setTrackPulledAt(context: Context, service: String, at: Long) = prefs(context).edit().putLong("track_pulled_at_$service", at).apply()
+    /** Automatic downloads: how many of a series may wait to be read (0 = no limit). */
+    fun autoDownloadKeep(context: Context): Int = prefs(context).getInt("auto_download_keep", 5).coerceAtLeast(0)
+    fun setAutoDownloadKeep(context: Context, count: Int) = prefs(context).edit().putInt("auto_download_keep", count).apply()
     fun deleteAfterRead(context: Context): Boolean = prefs(context).getBoolean("delete_after_read", false)
     fun setDeleteAfterRead(context: Context, on: Boolean) = prefs(context).edit().putBoolean("delete_after_read", on).apply()
 

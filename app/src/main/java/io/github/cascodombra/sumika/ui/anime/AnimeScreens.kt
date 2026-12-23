@@ -126,7 +126,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Pages opened over the anime tabs. */
-enum class AnimeLibraryPage { UPDATES, HISTORY, DOWNLOADS, CATEGORIES }
+enum class AnimeLibraryPage { UPDATES, SOON, HISTORY, DOWNLOADS, CATEGORIES }
 
 /** Navigation state of the anime side. Reset whenever the mode or the tab changes. */
 object AnimeNav {
@@ -218,6 +218,10 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val left = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.unfinished(visibleRows.orEmpty(), now, lastAt = { it.anime.lastWatchedAt }, left = { it.unseen }, total = { it.total }) }
     val pick = remember(visibleRows) { io.github.cascodombra.sumika.ui.home.dailyPick(visibleRows.orEmpty()) }
     val search: (String) -> Unit = { AnimeNav.pendingSearch = it; onOpenExplore() }
+    val inLibrary = remember(visibleRows) { visibleRows?.map { it.anime } }
+    val refresh = io.github.cascodombra.sumika.ui.home.HomeRefresh.anime
+    val upcoming = rememberUpcoming(inLibrary, HomeRow.SOON in shownRows, refresh.tick) { block -> refresh.track { block() } }
+    val soon = remember(upcoming) { soonForHome(upcoming).isNotEmpty() }
 
     Refreshable(io.github.cascodombra.sumika.ui.home.HomeRefresh.anime.running, onRefresh = { io.github.cascodombra.sumika.ui.home.HomeRefresh.anime.ask() }) {
     LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
@@ -282,6 +286,9 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                         }
                     }
                 }
+            }
+            HomeRow.SOON -> {
+                if (soon) item(key = "soon") { ComingSoonRow(upcoming, engine) }
             }
             HomeRow.POPULAR -> {
                 favorites.forEach { src ->
@@ -487,6 +494,7 @@ fun AnimeLibrary() {
                 AnimeNav.libraryPage = AnimeLibraryPage.UPDATES
             },
         )
+        add(LibraryMenuEntry(SumikaIcons.Calendar, stringResource(R.string.soon_title)) { AnimeNav.libraryPage = AnimeLibraryPage.SOON })
         add(LibraryMenuEntry(SumikaIcons.Download, stringResource(R.string.library_downloads)) { AnimeNav.libraryPage = AnimeLibraryPage.DOWNLOADS })
         add(LibraryMenuEntry(SumikaIcons.Tag, stringResource(R.string.library_categories)) { AnimeNav.libraryPage = AnimeLibraryPage.CATEGORIES })
         if (!visibleRows.isNullOrEmpty()) add(LibraryMenuEntry(SumikaIcons.Migrate, stringResource(R.string.bulk_menu)) { bulkMigrating = true })
@@ -627,6 +635,7 @@ private fun AnimeDownloadsPage() {
     }
     val totalBytes = remember(doneMap) { doneMap.values.sum() }
     var wifiOnly by remember(AppPrefs.downloadChanges) { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.downloadWifiOnly(context)) }
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
     var labels by remember { mutableStateOf<Map<Long, Pair<String, String>>>(emptyMap()) }
     var groups by remember { mutableStateOf<List<AnimeDownloadGroup>>(emptyList()) }
 
@@ -733,7 +742,8 @@ private fun AnimeDownloadsPage() {
             val queued = state[q.episodeId] as? EpisodeDownload.Queued
             val progress = queued?.progress ?: 0
             val err = queued?.error ?: q.error
-            val (animeTitle, episodeName) = labels[q.episodeId] ?: ("…" to "…")
+            val (realTitle, episodeName) = labels[q.episodeId] ?: ("…" to "…")
+            val animeTitle = if (q.discreet && !hiddenRevealed) stringResource(R.string.auto_download_hidden) else realTitle
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1067,6 +1077,7 @@ fun AnimeDetailOverlay(id: Long, onGlobalSearch: (String) -> Unit = {}, onTag: (
 @Composable
 fun AnimeLibrarySubPage(page: AnimeLibraryPage) = when (page) {
     AnimeLibraryPage.UPDATES -> AnimeUpdatesPage()
+    AnimeLibraryPage.SOON -> ComingSoonPage(engine())
     AnimeLibraryPage.HISTORY -> AnimeHistoryPage()
     AnimeLibraryPage.DOWNLOADS -> AnimeDownloadsPage()
     AnimeLibraryPage.CATEGORIES -> AnimeCategoriesPage()
@@ -1107,6 +1118,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         error = null
         try {
             library.refresh(animeId)
+            io.github.cascodombra.sumika.download.AutoDownload.anime(context, animeEngine, only = animeId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: MissingSourceException) {
@@ -1288,6 +1300,8 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                     },
                     onResetCover = { scope.launch { library.resetCustomCover(a.id); coverVersion++ } },
                     onMigrate = { migrating = true },
+                    autoDownload = if (a.favorite) a.autoDownload > 0 else null,
+                    onAutoDownload = { on -> scope.launch { library.setAutoDownload(a.id, on) } },
                     onAllSeen = { scope.launch { library.setSeen(episodes.map { it.id }, true) } },
                     onAllUnseen = { scope.launch { library.setSeen(episodes.map { it.id }, false) } },
                     onClearHistory = { confirmClearHistory = true },
@@ -1526,6 +1540,9 @@ private fun AnimeMenu(
     onChangeCover: () -> Unit,
     onResetCover: () -> Unit,
     onMigrate: () -> Unit,
+    /** Null for a series out of the library. */
+    autoDownload: Boolean?,
+    onAutoDownload: (Boolean) -> Unit,
     onAllSeen: () -> Unit,
     onAllUnseen: () -> Unit,
     onClearHistory: () -> Unit,
@@ -1542,6 +1559,7 @@ private fun AnimeMenu(
                     leadingIcon = { Icon(icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { open = false; action() },
                 )
+            autoDownload?.let { io.github.cascodombra.sumika.ui.common.AutoDownloadMenuItem(R.string.auto_download_episodes, it, onAutoDownload) }
             item(R.string.series_note_edit, SumikaIcons.Edit, onEditNote)
             item(R.string.series_cover_change, SumikaIcons.Image, onChangeCover)
             if (hasCustomCover) item(R.string.series_cover_reset, SumikaIcons.ImageOff, onResetCover)

@@ -141,20 +141,24 @@ class AnimeLibrary(
         val update = source.getAnimeEpisodeUpdate(sAnime, existing, fetchDetails = askDetails, fetchEpisodes = true)
         val details = if (askDetails) update.anime else sAnime
         val now = System.currentTimeMillis()
-        if (askDetails) animeDao.update(
-            entity.copy(
-                title = details.title.ifBlank { entity.title },
-                author = details.author ?: entity.author,
-                artist = details.artist ?: entity.artist,
-                description = details.description ?: entity.description,
-                genres = details.genreNames().joinToString("\n").ifEmpty { entity.genres },
-                status = details.status,
-                thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
-                backgroundUrl = runCatching { details.background_url }.getOrNull() ?: entity.backgroundUrl,
-                initialized = true,
-                coverColorDone = entity.coverColorDone && (details.thumbnail_url == null || details.thumbnail_url == entity.thumbnailUrl),
-            ),
-        )
+        // Read again: a heart, a note or a switch changed while the site was answering must stay.
+        if (askDetails) db.withTransaction {
+            val entity = animeDao.get(animeId) ?: return@withTransaction
+            animeDao.update(
+                entity.copy(
+                    title = details.title.ifBlank { entity.title },
+                    author = details.author ?: entity.author,
+                    artist = details.artist ?: entity.artist,
+                    description = details.description ?: entity.description,
+                    genres = details.genreNames().joinToString("\n").ifEmpty { entity.genres },
+                    status = details.status,
+                    thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
+                    backgroundUrl = runCatching { details.background_url }.getOrNull() ?: entity.backgroundUrl,
+                    initialized = true,
+                    coverColorDone = entity.coverColorDone && (details.thumbnail_url == null || details.thumbnail_url == entity.thumbnailUrl),
+                ),
+            )
+        }
         val http = source as? AnimeHttpSource
         val fresh = update.episodes.mapIndexed { i, e ->
             runCatching { http?.prepareNewEpisode(e, details) }
@@ -171,7 +175,7 @@ class AnimeLibrary(
                 dateFetch = now,
             )
         }.distinctBy { it.url }
-        episodeDao.sync(animeId, fresh)
+        episodeDao.sync(animeId, fresh, io.github.cascodombra.sumika.tracking.TrackPull.reached(context, db, animeId, "anime"))
         // Last: a check cut short before this point has not been done.
         animeDao.setLastRefresh(animeId, now)
     }
@@ -202,6 +206,7 @@ class AnimeLibrary(
                 dateAdded = if (old.favorite && old.dateAdded > 0) old.dateAdded else System.currentTimeMillis(),
                 watchMillis = fresh.watchMillis + if (options.chapters) old.watchMillis else 0,
                 lastWatchedAt = maxOf(fresh.lastWatchedAt, if (options.chapters) old.lastWatchedAt else 0),
+                autoDownload = if (fresh.autoDownload == 0L && old.autoDownload > 0) System.currentTimeMillis() else fresh.autoDownload,
             ),
         )
         if (options.chapters) {
@@ -211,6 +216,9 @@ class AnimeLibrary(
         if (!options.keepOriginal) animeDao.setFavorite(fromId, false, old.dateAdded)
         toId
     }
+
+    /** New episodes found from now on download by themselves, or no longer do. */
+    suspend fun setAutoDownload(animeId: Long, on: Boolean) = animeDao.setAutoDownload(animeId, if (on) System.currentTimeMillis() else 0)
 
     suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)

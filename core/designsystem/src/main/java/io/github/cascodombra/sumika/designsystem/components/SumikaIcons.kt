@@ -155,6 +155,14 @@ object SumikaIcons {
         )
     }
 
+    val Calendar: ImageVector by lazy {
+        sumikaIcon("Calendar",
+            shape = "M6.2 5.2H17.8A2.2 2.2 0 0 1 20 7.4V17.8A2.2 2.2 0 0 1 17.8 20H6.2A2.2 2.2 0 0 1 4 17.8V7.4A2.2 2.2 0 0 1 6.2 5.2Z",
+            lines = "M4 10.2H20M8.4 3.2V6.8M15.6 3.2V6.8",
+            dots = "M8.4 14.6h.01M12 14.6h.01",
+        )
+    }
+
     val History: ImageVector by lazy {
         sumikaIcon("History",
             lines = "M4.4 5.2V9.4H8.6M4.7 9.2A8.2 8.2 0 1 1 3.9 13.4M12 7.8V12.4L15 14.2",

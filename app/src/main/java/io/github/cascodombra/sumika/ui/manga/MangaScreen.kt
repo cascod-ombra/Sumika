@@ -161,6 +161,7 @@ fun MangaScreen(
         error = null
         try {
             library.refresh(mangaId)
+            io.github.cascodombra.sumika.download.AutoDownload.manga(context, only = mangaId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: MissingSourceException) {
@@ -282,6 +283,8 @@ fun MangaScreen(
                     onResetCover = { scope.launch { library.resetCustomCover(m.id); coverVersion++ } },
                     onMigrate = { migrating = true },
                     onCategories = if (m.favorite && categories.isNotEmpty()) ({ pickCategories = true }) else null,
+                    autoDownload = if (m.favorite && !isLocal) m.autoDownload > 0 else null,
+                    onAutoDownload = { on -> scope.launch { library.setAutoDownload(m.id, on) } },
                     onScanlatorPriority = { editScanlators = true },
                     onAllRead = { scope.launch { library.setRead(visibleChapters.map { it.id }, true) } },
                     onAllUnread = { scope.launch { library.setRead(visibleChapters.map { it.id }, false) } },
@@ -506,6 +509,9 @@ private fun SeriesMenu(
     onResetCover: () -> Unit,
     onMigrate: () -> Unit,
     onCategories: (() -> Unit)?,
+    /** Null where it makes no sense: series out of the library or on the phone. */
+    autoDownload: Boolean?,
+    onAutoDownload: (Boolean) -> Unit,
     onScanlatorPriority: () -> Unit,
     onAllRead: () -> Unit,
     onAllUnread: () -> Unit,
@@ -523,6 +529,7 @@ private fun SeriesMenu(
                     leadingIcon = { Icon(icon, null, tint = SumikaColors.textPrimary) },
                     onClick = { open = false; action() },
                 )
+            autoDownload?.let { io.github.cascodombra.sumika.ui.common.AutoDownloadMenuItem(R.string.auto_download_chapters, it, onAutoDownload) }
             item(R.string.series_note_edit, SumikaIcons.Edit, onEditNote)
             item(R.string.series_cover_change, SumikaIcons.Image, onChangeCover)
             if (hasCustomCover) item(R.string.series_cover_reset, SumikaIcons.ImageOff, onResetCover)

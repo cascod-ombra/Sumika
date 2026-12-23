@@ -31,7 +31,7 @@ data class UpdateProgress(
  * list on most days, series with nothing new for months less often ([quietLessOften]), and after an
  * interruption only what was left.
  */
-class LibraryUpdater(private val library: Library, context: android.content.Context) {
+class LibraryUpdater(private val library: Library, private val context: android.content.Context) {
     private val halfway = UpdateRun(context, UpdateRun.MANGA)
     private val mutex = Mutex()
     private val _progress = MutableStateFlow(UpdateProgress())
@@ -41,9 +41,11 @@ class LibraryUpdater(private val library: Library, context: android.content.Cont
         skipCompleted: Boolean = false,
         background: Boolean = false,
         quietLessOften: Boolean = false,
+        /** Only the series with automatic downloads: for a side checked just because of them. */
+        onlyAutomatic: Boolean = false,
     ): UpdateProgress = mutex.withLock {
         val now = System.currentTimeMillis()
-        val all = library.favoritesOnce().filter { !skipCompleted || it.status != STATUS_COMPLETED }
+        val all = library.favoritesOnce().filter { (!skipCompleted || it.status != STATUS_COMPLETED) && (!onlyAutomatic || it.autoDownload > 0) }
         val plan = if (!background) UpdatePlan(all, now) else {
             backgroundPlan(all, { it.id }, { it.lastRefresh }, library.newestReleases(now), quietLessOften, halfway.interrupted(now), now)
         }
@@ -88,6 +90,7 @@ class LibraryUpdater(private val library: Library, context: android.content.Cont
             // Checked by hand: the user has the result on screen. In the background the job announces it.
             if (!background) halfway.announced()
             _progress.value = result
+            io.github.cascodombra.sumika.download.AutoDownload.manga(context)
             result
         } finally {
             // Cut short: without this the button would stay disabled until the app is restarted.

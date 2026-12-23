@@ -19,6 +19,8 @@ data class QueuedEpisode(
     val episodeId: Long,
     val animeId: Long,
     val error: String? = null,
+    /** Of a series in a hidden category, queued by itself: the notification does not name it. */
+    val discreet: Boolean = false,
 )
 
 @Serializable
@@ -102,9 +104,10 @@ internal fun enqueueQueueItems(
     downloadedIds: Set<Long>,
     animeId: Long,
     episodeIds: List<Long>,
+    discreet: Boolean = false,
 ): List<QueuedEpisode> {
     val existing = current.mapTo(HashSet()) { it.episodeId } + downloadedIds
-    val added = episodeIds.distinct().filter { it !in existing }.map { QueuedEpisode(it, animeId) }
+    val added = episodeIds.distinct().filter { it !in existing }.map { QueuedEpisode(it, animeId, discreet = discreet) }
     return if (added.isEmpty()) current else current + added
 }
 

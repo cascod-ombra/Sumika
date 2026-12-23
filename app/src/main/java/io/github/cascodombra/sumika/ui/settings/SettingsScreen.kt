@@ -344,7 +344,9 @@ private fun iconLabel(i: AppIcon): Int = when (i) {
 
 @Composable
 private fun TrackingPage() {
-    val accounts = (LocalContext.current.applicationContext as SumikaApplication).tracking
+    val app = LocalContext.current.applicationContext as SumikaApplication
+    val accounts = app.tracking
+    val pulls by io.github.cascodombra.sumika.tracking.TrackPull.state.collectAsState()
     val connected by accounts.connected.collectAsState()
     var leaving by remember { mutableStateOf<Service?>(null) }
     CardGroup(note = stringResource(R.string.tracking_note)) {
@@ -378,6 +380,18 @@ private fun TrackingPage() {
                     )
                 }
             }
+            if (active) {
+                var pull by remember { mutableStateOf(AppPrefs.trackPull(app, service.name)) }
+                SwitchRow(
+                    stringResource(R.string.tracking_pull, service.label),
+                    listOfNotNull(stringResource(R.string.tracking_pull_hint, service.label), if (pull) pullLine(pulls[service], service) else null).joinToString("\n"),
+                    pull,
+                ) { on ->
+                    pull = on
+                    AppPrefs.setTrackPull(app, service.name, on)
+                    if (on) io.github.cascodombra.sumika.tracking.TrackPull.start(app, service)
+                }
+            }
         }
     }
     leaving?.let { service ->
@@ -394,6 +408,17 @@ private fun TrackingPage() {
             dismissButton = { TextButton(onClick = { leaving = null }) { Text(stringResource(R.string.cancel), color = SumikaColors.textPrimary) } },
         )
     }
+}
+
+/** What the last look at the account did, under its switch. */
+@Composable
+private fun pullLine(state: io.github.cascodombra.sumika.tracking.PullState?, service: Service): String? = when {
+    state == null -> null
+    state.running -> stringResource(R.string.tracking_pull_running)
+    state.failed -> stringResource(R.string.tracking_pull_failed, service.label)
+    state.linked == 0 -> stringResource(R.string.tracking_pull_no_links)
+    state.marked == 0 -> stringResource(R.string.tracking_pull_none)
+    else -> androidx.compose.ui.res.pluralStringResource(R.plurals.tracking_pull_marked, state.marked, state.marked)
 }
 
 /**

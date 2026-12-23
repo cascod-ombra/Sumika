@@ -28,7 +28,7 @@ data class AnimeUpdateProgress(
 )
 
 /** Checks the anime in the library for new episodes (same rules as the manga updater). */
-class AnimeUpdater(private val library: AnimeLibrary, context: android.content.Context) {
+class AnimeUpdater(private val library: AnimeLibrary, private val context: android.content.Context, private val engine: AnimeEngine) {
     private val halfway = UpdateRun(context, UpdateRun.ANIME)
     private val mutex = Mutex()
     private val _progress = MutableStateFlow(AnimeUpdateProgress())
@@ -38,9 +38,11 @@ class AnimeUpdater(private val library: AnimeLibrary, context: android.content.C
         skipCompleted: Boolean,
         background: Boolean = false,
         quietLessOften: Boolean = false,
+        /** Only the series with automatic downloads: for a side checked just because of them. */
+        onlyAutomatic: Boolean = false,
     ): AnimeUpdateProgress = mutex.withLock {
         val now = System.currentTimeMillis()
-        val all = library.favoritesOnce().filter { !(skipCompleted && it.status == COMPLETED) }
+        val all = library.favoritesOnce().filter { !(skipCompleted && it.status == COMPLETED) && (!onlyAutomatic || it.autoDownload > 0) }
         val plan = if (!background) UpdatePlan(all, now) else {
             backgroundPlan(all, { it.id }, { it.lastRefresh }, library.newestReleases(now), quietLessOften, halfway.interrupted(now), now)
         }
@@ -78,6 +80,7 @@ class AnimeUpdater(private val library: AnimeLibrary, context: android.content.C
             halfway.end()
             if (!background) halfway.announced()
             _progress.value = result
+            io.github.cascodombra.sumika.download.AutoDownload.anime(context, engine)
             result
         } finally {
             _progress.update { if (it.running) it.copy(running = false) else it }

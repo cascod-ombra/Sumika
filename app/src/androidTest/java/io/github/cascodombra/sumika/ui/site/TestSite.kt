@@ -74,6 +74,8 @@ class TestSource(override val baseUrl: String) : HttpSource() {
     override val lang = "en"
     override val supportsLatest = false
     override val id = 4_242_424_242L
+    /** Raised to make new chapters come out. */
+    @Volatile var newest = 12
 
     override fun popularMangaRequest(page: Int) = Request.Builder().url("$baseUrl/list").headers(headers).build()
     override fun popularMangaParse(response: Response): MangasPage {
@@ -85,7 +87,7 @@ class TestSource(override val baseUrl: String) : HttpSource() {
     override fun mangaDetailsParse(response: Response): SManga { response.close(); return SManga.create().apply { title = "Test: series?"; description = "Made for testing."; initialized = true } }
     override fun chapterListParse(response: Response): List<SChapter> {
         response.close()
-        return (12 downTo 1).map { n -> SChapter.create().apply { url = "/chapter/$n"; name = "Chapter $n"; chapter_number = n.toFloat() } }
+        return (newest downTo 1).map { n -> SChapter.create().apply { url = "/chapter/$n"; name = "Chapter $n"; chapter_number = n.toFloat() } }
     }
     override fun pageListParse(response: Response): List<Page> { response.close(); return (1..8).map { Page(it - 1, "", "$baseUrl/image/$it") } }
     override fun imageUrlParse(response: Response) = throw UnsupportedOperationException()

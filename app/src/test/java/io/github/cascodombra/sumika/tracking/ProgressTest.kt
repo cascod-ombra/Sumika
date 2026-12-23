@@ -34,4 +34,12 @@ class ProgressTest {
         assertEquals(60L, retryDelay("invalid", 0))
         assertEquals(90L, retryDelay("Thu, 1 Jan 1970 00:01:30 GMT", 0))
     }
+
+    @Test
+    fun startedAgainOnTheSiteIsNotOverwritten() {
+        val book = Track(1, "manga", Service.MAL, 7, 9, "Book", "reading", 3, 0.0, 0, pulled = 50)
+        assertNull(advance(book, 50))
+        assertEquals(51, advance(book, 51)?.progress)
+        assertEquals("completed", advance(book.copy(progress = 50, total = 50), 50)?.status)
+    }
 }

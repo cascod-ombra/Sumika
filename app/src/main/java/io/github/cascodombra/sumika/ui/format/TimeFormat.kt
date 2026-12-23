@@ -49,6 +49,17 @@ object TimeFormat {
         return if (h > 0) String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) else String.format(Locale.ROOT, "%d:%02d", m, sec)
     }
 
+    /** Hour of the day as the phone writes it: 16:30 or 4:30 PM. */
+    fun hour(context: android.content.Context, at: Long): String =
+        SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a", Locale.ENGLISH).format(Date(at))
+
+    /** "Fri". */
+    fun weekday(day: java.time.LocalDate): String = day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH)
+
+    /** "Friday" within a week of [today], then "Friday 9 Jan". */
+    fun day(day: java.time.LocalDate, today: java.time.LocalDate): String =
+        java.time.format.DateTimeFormatter.ofPattern(if (day.isBefore(today.plusDays(7))) "EEEE" else "EEEE d MMM", Locale.ENGLISH).format(day)
+
     fun date(at: Long): String = dateFormat.format(Date(at))
 
     private fun sameDay(a: Long, b: Long): Boolean {

@@ -47,6 +47,8 @@ data class AnimeEntity(
     @ColumnInfo(name = "scores_at") val scoresAt: Long = 0,
     val note: String? = null,
     @ColumnInfo(name = "custom_cover") val customCover: String? = null,
+    /** New episodes found from this time on download by themselves; 0 = off. */
+    @ColumnInfo(name = "auto_download", defaultValue = "0") val autoDownload: Long = 0,
 ) {
     val genreList: List<String> get() = genres?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
 }
@@ -76,6 +78,8 @@ data class EpisodeEntity(
     @ColumnInfo(name = "duration_ms") val durationMs: Long = 0,
     @ColumnInfo(name = "last_watched_at") val lastWatchedAt: Long = 0,
     @ColumnInfo(name = "watch_millis") val watchMillis: Long = 0,
+    /** Already seen to by the automatic download: deleted or cancelled, it does not come back by itself. */
+    @ColumnInfo(name = "auto_queued", defaultValue = "0") val autoQueued: Boolean = false,
 )
 
 data class AnimeLibraryRow(
@@ -131,8 +135,17 @@ interface AnimeDao {
     @Query("UPDATE anime SET last_refresh = :now WHERE id = :id")
     suspend fun setLastRefresh(id: Long, now: Long)
 
-    @Query("UPDATE anime SET favorite = :favorite, date_added = :now WHERE id = :id")
+    @Query("UPDATE anime SET favorite = :favorite, date_added = :now, auto_download = CASE WHEN :favorite THEN auto_download ELSE 0 END WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean, now: Long)
+
+    @Query("UPDATE anime SET auto_download = :since WHERE id = :id")
+    suspend fun setAutoDownload(id: Long, since: Long)
+
+    @Query("SELECT * FROM anime WHERE favorite = 1 AND auto_download > 0 ORDER BY title COLLATE NOCASE")
+    fun autoDownloads(): Flow<List<AnimeEntity>>
+
+    @Query("SELECT * FROM anime WHERE favorite = 1 AND auto_download > 0")
+    suspend fun autoDownloadsOnce(): List<AnimeEntity>
 
     @Query("UPDATE anime SET cover_color = :color, cover_color_done = 1 WHERE id = :id")
     suspend fun setCoverColor(id: Long, color: Int?)
@@ -157,6 +170,9 @@ interface AnimeDao {
             "mal_score = CASE WHEN mal_id = :malId THEN COALESCE(:malScore, mal_score) ELSE :malScore END, scores_at = :now WHERE id = :id",
     )
     suspend fun setScores(id: Long, anilistId: Int?, malId: Int?, anilistScore: Int?, malScore: Double?, now: Long)
+
+    @Query("UPDATE anime SET anilist_id = :anilistId, mal_id = COALESCE(mal_id, :malId) WHERE id = :id AND anilist_id IS NULL")
+    suspend fun setAniListId(id: Long, anilistId: Int, malId: Int?)
 
     @Query("SELECT * FROM anime WHERE favorite = 1")
     suspend fun favoritesOnce(): List<AnimeEntity>
@@ -234,6 +250,9 @@ interface EpisodeDao {
     )
     suspend fun saveProgress(id: Long, position: Long, duration: Long, seen: Boolean, now: Long)
 
+    @Query("UPDATE episode SET auto_queued = 1 WHERE id IN (:ids)")
+    suspend fun setAutoQueued(ids: List<Long>)
+
     @Query("UPDATE episode SET seen = :seen, position_ms = CASE WHEN :seen THEN position_ms ELSE 0 END WHERE id IN (:ids)")
     suspend fun setSeen(ids: List<Long>, seen: Boolean)
 
@@ -274,7 +293,8 @@ interface EpisodeDao {
 
     /** Replaces the episode list keeping watch state (same rules as chapters). */
     @Transaction
-    suspend fun sync(animeId: Long, fresh: List<EpisodeEntity>) {
+    /** [seenUpTo]: what the user's account says was watched already, elsewhere; an episode that arrives now and is among those is not news. */
+    suspend fun sync(animeId: Long, fresh: List<EpisodeEntity>, seenUpTo: Int = 0) {
         val old = list(animeId)
         val byUrl = old.associateBy { it.url }
         val freshUrls = fresh.mapTo(HashSet()) { it.url }
@@ -298,7 +318,10 @@ interface EpisodeDao {
                     e.copy(
                         dateFetch = moved.dateFetch, seen = moved.seen, bookmark = moved.bookmark, positionMs = moved.positionMs,
                         durationMs = moved.durationMs, lastWatchedAt = moved.lastWatchedAt, watchMillis = moved.watchMillis,
+                        autoQueued = moved.autoQueued,
                     )
+                } else if (seenUpTo > 0 && e.number >= 0 && e.number <= seenUpTo) {
+                    e.copy(seen = true, dateFetch = 0)
                 } else {
                     if (isNewRelease(known, e.number, maxKnown)) e else e.copy(dateFetch = 0)
                 }

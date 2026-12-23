@@ -164,14 +164,17 @@ class SiteCheckInstrumentedTest {
         waitFor("the extensions") { !app.extensions.loading.value }
         val field = app.extensions.javaClass.getDeclaredField("_extensions").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST") val list = field.get(app.extensions) as MutableStateFlow<List<Extension>>
-        val source: Source = TestSource(site.base)
-        list.value += Extension.Loaded(Extension.Info("test.site", "Test site", "1.0", 1, null, false, emptyList()), listOf(source))
+        val source = TestSource(site.base)
+        list.value += Extension.Loaded(Extension.Info("test.site", "Test site", "1.0", 1, null, false, emptyList()), listOf<Source>(source))
         ActivityScenario.launch(MainActivity::class.java).use {
             val end = System.currentTimeMillis() + seconds!! * 1000
             val flag = java.io.File(app.cacheDir, "guard")
+            val newest = java.io.File(app.cacheDir, "newest")
             while (System.currentTimeMillis() < end) {
                 // "adb shell run-as … touch cache/guard" makes the site ask again.
                 if (flag.delete()) { site.guarded = true; CookieManager.getInstance().setCookie(site.base, "cf_clearance=; Max-Age=0; path=/") }
+                // "echo 14 > cache/newest": chapters 13 and 14 come out.
+                newest.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull()?.let { source.newest = it }
                 Thread.sleep(500)
             }
         }

@@ -75,7 +75,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
     private val downloadsLazy = lazy { AnimeDownloads(context, this) }
     val downloads: AnimeDownloads by downloadsLazy
     val library = AnimeLibrary(context, db, extensions) { ids -> deleteWatchedDownloads(ids) }
-    val updater = AnimeUpdater(library, context)
+    val updater = AnimeUpdater(library, context, this)
 
     private var cache: SimpleCache? = null
     private var cacheDbProvider: StandaloneDatabaseProvider? = null

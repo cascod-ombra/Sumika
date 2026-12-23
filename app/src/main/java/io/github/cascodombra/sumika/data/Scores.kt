@@ -61,17 +61,6 @@ class ScoreClient(private val http: OkHttpClient) {
         return list.map { it.jsonObject }.firstOrNull { m -> titlesOf(m).any { normalizeTitle(it) == wanted } }
     }
 
-    private fun titlesOf(m: JsonObject): List<String> {
-        val t = m["title"]?.jsonObject
-        val names = listOfNotNull(
-            t?.get("romaji")?.jsonPrimitive?.contentOrNull,
-            t?.get("english")?.jsonPrimitive?.contentOrNull,
-            t?.get("native")?.jsonPrimitive?.contentOrNull,
-        )
-        val synonyms = m["synonyms"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
-        return names + synonyms
-    }
-
     suspend fun missingMean(id: Int, type: String): Double? = withContext(Dispatchers.IO) {
         publicMean(id, type)
     }
@@ -100,6 +89,18 @@ class ScoreClient(private val http: OkHttpClient) {
         }
         return json.parseToJsonElement(text).jsonObject["data"]?.jsonObject?.get("score")?.jsonPrimitive?.doubleOrNull
     }
+}
+
+/** Every name AniList gives to a title. */
+internal fun titlesOf(m: JsonObject): List<String> {
+    val t = m["title"]?.jsonObject
+    val names = listOfNotNull(
+        t?.get("romaji")?.jsonPrimitive?.contentOrNull,
+        t?.get("english")?.jsonPrimitive?.contentOrNull,
+        t?.get("native")?.jsonPrimitive?.contentOrNull,
+    )
+    val synonyms = m["synonyms"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+    return names + synonyms
 }
 
 internal fun parseMean(body: String): Double? =

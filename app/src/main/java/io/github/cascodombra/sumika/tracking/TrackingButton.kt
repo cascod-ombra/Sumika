@@ -86,7 +86,7 @@ fun TrackingButton(id: Long, kind: String, title: String) {
                         LazyColumn(Modifier.weight(1f, fill = false)) {
                             items(results) { result ->
                                 NavigationRow(SumikaIcons.Tracking, result.title, "${service.label} #${result.remoteId}") {
-                                    scope.launch { dao.link(result) }
+                                    scope.launch { dao.link(result); TrackPull.linked(app, result) }
                                 }
                             }
                         }
