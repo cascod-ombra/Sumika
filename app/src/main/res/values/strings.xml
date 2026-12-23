@@ -718,6 +718,7 @@
     <string name="settings_anime_download_parallel_hint">How many episodes download together.</string>
     <string name="settings_delete_after_watched">Delete after watching</string>
     <string name="settings_delete_after_watched_hint">A downloaded episode is deleted once you finish it.</string>
+    <string name="notify_channel_playing">Now playing</string>
     <string name="player_offline">Downloaded</string>
     <string name="scanlator_priority_title">Scanlator priority</string>
     <string name="scanlator_priority_hint">When skipping duplicates, groups higher in this list are kept.</string>

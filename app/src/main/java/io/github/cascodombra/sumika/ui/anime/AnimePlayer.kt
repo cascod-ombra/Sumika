@@ -91,12 +91,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.ui.compose.ContentFrame
+import coil3.request.allowHardware
+import coil3.toBitmap
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.anime.AutoResume
 import io.github.cascodombra.sumika.anime.FallbackStep
+import io.github.cascodombra.sumika.anime.NowPlaying
 import io.github.cascodombra.sumika.anime.PlaybackFailure
 import io.github.cascodombra.sumika.anime.ServerFallback
 import io.github.cascodombra.sumika.anime.serverOptions
@@ -609,6 +612,27 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         if (controls && isPlaying && !settings) { delay(hideAfter); controls = false }
     }
 
+    // Media controls of the system. In incognito they would show the title outside the app: there are none.
+    val goTo by rememberUpdatedState(onEpisode)
+    DisposableEffect(player) {
+        if (privatePlayback) return@DisposableEffect onDispose { }
+        val card = NowPlaying(context.applicationContext, player, state.anime.title, episode.name)
+        card.neighbours(state.prev?.let { p -> { goTo(p.id) } }, state.next?.let { n -> { goTo(n.id) } })
+        val cover = scope.launch {
+            coverBytes(context, io.github.cascodombra.sumika.image.animeCoverRequestBuilder(context, source, state.anime.thumbnailUrl))?.let(card::artwork)
+        }
+        // Added now, the observer is told at once that the screen is already there.
+        val observer = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_START) card.show(true) else if (e == Lifecycle.Event.ON_STOP) card.show(false)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            cover.cancel()
+            card.close()
+        }
+    }
+
     // Pause when the screen goes to the background (not when it shrinks into Picture in Picture).
     val lifecycle = lifecycleOwner.lifecycle
     DisposableEffect(lifecycle) {
@@ -884,6 +908,15 @@ private fun upscaleNote(choice: UpscaleLevel, now: UpscaleDecision): String? = w
     UpscaleLimit.BATTERY_SAVER -> stringResource(R.string.player_upscale_saver)
     UpscaleLimit.HEAT -> stringResource(R.string.player_upscale_heat)
     UpscaleLimit.TOO_SLOW -> stringResource(if (now.level == UpscaleLevel.OFF) R.string.player_upscale_slow_off else R.string.player_upscale_slow_light)
+}
+
+/** The cover for the system's media controls, small: Android passes it between processes. */
+private suspend fun coverBytes(context: Context, request: coil3.request.ImageRequest.Builder): ByteArray? {
+    val result = coil3.SingletonImageLoader.get(context).execute(request.size(320).allowHardware(false).build())
+    val image = (result as? coil3.request.SuccessResult)?.image ?: return null
+    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        java.io.ByteArrayOutputStream().also { image.toBitmap().compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+    }
 }
 
 /** Saves the last position after the screen is gone (the composition scope is already cancelled). */
