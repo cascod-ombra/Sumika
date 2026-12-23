@@ -10,6 +10,7 @@ import android.media.ImageReader
 import android.media.ImageWriter
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -30,14 +31,17 @@ import org.junit.runner.RunWith
 class UpscaleRendererTest {
     private val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
     @Volatile private var failure: UpscaleLevel? = null
-    private val renderer = UpscaleRenderer(assets, askedSoFar = { 0 }, onFailed = { failure = it }, onTooSlow = {})
+    private var renderer = stage()
     private val shown = LinkedBlockingQueue<Bitmap>()
-    private val thread = HandlerThread("reader").apply { start() }
+    private var thread = HandlerThread("reader").apply { start() }
     private var reader: ImageReader? = null
     private var writer: ImageWriter? = null
 
+    private fun stage() = UpscaleRenderer(assets, askedSoFar = { 0 }, onFailed = { failure = it }, onTooSlow = {})
+
     @After fun close() {
         writer?.close()
+        writer = null
         renderer.detach()
         renderer.release()
         reader?.close()
@@ -149,6 +153,81 @@ class UpscaleRendererTest {
         val out = next()
         checkPlace(out)
         assertTrue(steepest(out) > steepest(plain) * 1.15)
+    }
+
+    /** A stage of its own for these frames. What comes out for the last one. */
+    private fun play(level: UpscaleLevel, width: Int, height: Int, frames: List<Bitmap>, screen: Int = width * 2): Bitmap {
+        close()
+        shown.clear()
+        reader = null
+        renderer = stage()
+        assertNotNull(renderer.open())
+        renderer.video(width, height)
+        renderer.level(level)
+        Thread.sleep(2_500)
+        thread = HandlerThread("reader").apply { start() }
+        window(screen, screen * height / width)
+        return frames.map { send(it); next() }.last()
+    }
+
+    /** The largest difference of a colour, and how many pixels differ by more than [by]. */
+    private fun apart(a: Bitmap, b: Bitmap, by: Int): Pair<Int, Int> {
+        val x = IntArray(a.width * a.height).also { a.getPixels(it, 0, a.width, 0, 0, a.width, a.height) }
+        val y = IntArray(x.size).also { b.getPixels(it, 0, a.width, 0, 0, a.width, a.height) }
+        val each = x.indices.map { i -> maxOf(abs(Color.red(x[i]) - Color.red(y[i])), abs(Color.green(x[i]) - Color.green(y[i])), abs(Color.blue(x[i]) - Color.blue(y[i]))) }
+        return each.max() to each.count { it > by }
+    }
+
+    /** Lines all over, and a ball at ([x], [y]). The size is no multiple of the squares the stage works in. */
+    private fun scene(x: Float, y: Float, light: Int = 0) = Bitmap.createBitmap(330, 186, Bitmap.Config.ARGB_8888).also { b ->
+        val c = Canvas(b)
+        c.drawColor(Color.rgb(120 + light, 100 + light, 90 + light))
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = Color.rgb(20 + light, 10 + light, 30 + light); p.strokeWidth = 2f
+        for (i in 0..12) c.drawLine(i * 30f, 0f, i * 22f + 20f, 186f, p)
+        p.color = Color.WHITE; c.drawCircle(x, y, 14f, p)
+    }
+
+    @Test fun whatIsKeptFromEarlierFramesLooksLikeDrawingEverything() {
+        for (level in listOf(UpscaleLevel.LIGHT, UpscaleLevel.HIGH)) {
+            // Moves across the squares and ends in the last corner, half outside.
+            val moves = List(12) { scene(20f + it * 28f, 20f + it * 15f) }
+            val (most, off) = apart(play(level, 330, 186, moves), play(level, 330, 186, moves.takeLast(1)), by = 2)
+            assertTrue("$level, moving: $off pixels, up to $most", off == 0)
+            // One step a frame is never a change by itself.
+            val fade = List(41) { scene(150f, 90f, light = it) }
+            val (far, many) = apart(play(level, 330, 186, fade), play(level, 330, 186, fade.takeLast(1)), by = 3)
+            assertTrue("$level, fading: $many pixels, up to $far", many == 0)
+            // Another scene, then the same frame again.
+            val cut = listOf(scene(40f, 40f), scene(300f, 150f, light = 90), scene(300f, 150f, light = 90))
+            val (cutMost, cutOff) = apart(play(level, 330, 186, cut), play(level, 330, 186, cut.takeLast(1)), by = 2)
+            assertTrue("$level, cut: $cutOff pixels, up to $cutMost", cutOff == 0)
+        }
+    }
+
+    @Test fun aPictureThatStandsStillCostsLittle() {
+        fun big(seed: Int) = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888).also { b ->
+            val c = Canvas(b)
+            val p = Paint()
+            for (y in 0 until 90) for (x in 0 until 160) {
+                p.color = Color.rgb((x * 37 + y * 91 + seed * 53) and 255, (x * 11 + seed * 97) and 255, (y * 29 + seed * 71) and 255)
+                c.drawRect(x * 8f, y * 8f, x * 8f + 8f, y * 8f + 8f, p)
+            }
+        }
+        val pictures = List(2) { big(it) }
+        // A small screen: enlarging and reading it back must not hide what the network takes.
+        play(UpscaleLevel.HIGH, 1280, 720, pictures, screen = 320)
+        fun time(frame: (Int) -> Bitmap) = (0 until 8).map { i ->
+            send(frame(i))
+            // From here on it is the stage's work and one copy of the screen, the same for both.
+            val from = System.nanoTime()
+            next()
+            (System.nanoTime() - from) / 1_000_000
+        }.drop(2).sorted()[3]
+        val moving = time { pictures[it % 2] }
+        val still = time { pictures[1] }
+        Log.i("UpscaleTest", "720p high: all moving $moving ms, still $still ms")
+        assertTrue("still $still ms, moving $moving ms", still * 2 < moving)
     }
 
     @Test fun theWindowCanGoAndComeBack() {

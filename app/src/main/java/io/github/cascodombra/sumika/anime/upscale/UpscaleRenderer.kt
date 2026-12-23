@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * The GPU stage between the video decoder and the screen. The decoder writes on [input]; each frame is redrawn on the
  * window given to [attach], at the time the player chose for it. [askedSoFar]: how many frames the player
  * wanted on screen since its decoder started. Everything runs on a thread of its own, which exists
- * only while this object does. [onFailed] and [onTooSlow] are called on the main thread,
+ * only while this object does. The network only works on the squares of the frame that changed: in drawn animation
+ * much of the picture stands still. [onFailed] and [onTooSlow] are called on the main thread,
  * with the level that was in use.
  */
 internal class UpscaleRenderer(
@@ -33,8 +34,31 @@ internal class UpscaleRenderer(
     private val onFailed: (UpscaleLevel) -> Unit,
     private val onTooSlow: (UpscaleLevel) -> Unit,
 ) {
-    private class Program(val id: Int) { val frame = GLES30.glGetUniformLocation(id, "frame") }
-    private class Target(val texture: Int, val buffer: Int)
+    private class Program(val id: Int) {
+        val frame = GLES30.glGetUniformLocation(id, "frame")
+        val size = GLES30.glGetUniformLocation(id, "size")
+        val everything = GLES30.glGetUniformLocation(id, "everything")
+    }
+    private class Target(val texture: Int, val buffer: Int, val width: Int, val height: Int)
+
+    /** Everything the network needs for one video size. */
+    private class Pictures(
+        /** The frame, then what each step of the network but the last leaves for the next ones. */
+        val steps: List<Target>,
+        /** What the last step found, kept from frame to frame. */
+        val detail: Target,
+        /** The pixels [detail] was made from, square by square. */
+        val source: Target,
+        val changed: Target,
+        /** [changed], and the squares around them. */
+        val marks: Target,
+    ) {
+        val all = steps + listOf(detail, source, changed, marks)
+        val width = source.width
+        val height = source.height
+        /** False until every square has been drawn once. */
+        var full = false
+    }
 
     private val thread = HandlerThread("upscaler", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val gl = Handler(thread.looper)
@@ -58,6 +82,8 @@ internal class UpscaleRenderer(
     private var frameTexture = 0
     private val matrix = FloatArray(16)
     private var hasFrame = false
+    /** The frame has not been through the network yet. */
+    private var newFrame = false
     private var videoWidth = 0
     private var videoHeight = 0
     private var wanted = UpscaleLevel.OFF
@@ -66,12 +92,13 @@ internal class UpscaleRenderer(
     private var turns = 0
     private var copy: Program? = null
     private var enter: Program? = null
+    private var compare: Program? = null
+    private var spread: Program? = null
+    private var keep: Program? = null
     private var finish: Program? = null
     private var passes: List<NetworkPass> = emptyList()
     private var programs: List<Program> = emptyList()
-    private var targets: List<Target> = emptyList()
-    private var targetWidth = 0
-    private var targetHeight = 0
+    private var pictures: Pictures? = null
     private val meter = LoadMeter()
     private var askedBefore = 0
 
@@ -181,6 +208,7 @@ internal class UpscaleRenderer(
         repeat(n) { texture.updateTexImage() }
         texture.getTransformMatrix(matrix)
         hasFrame = true
+        newFrame = true
         if (window == EGL14.EGL_NO_SURFACE) return
         val due = texture.timestamp
         val total = askedSoFar()
@@ -218,22 +246,51 @@ internal class UpscaleRenderer(
             drawFrame(copy!!)
             return
         }
-        size(videoWidth, videoHeight)
+        val p = pictures(videoWidth, videoHeight)
         // The network works on the frame at its own size…
-        on(targets[0])
-        drawFrame(enter!!)
-        passes.forEachIndexed { i, pass ->
-            on(targets[slot(i + 1)])
-            GLES30.glUseProgram(programs[i].id)
-            pass.inputs.forEachIndexed { unit, from -> bind(unit, targets[slot(from)].texture) }
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-        }
+        if (newFrame || !p.full) findDetail(p)
         // …and what it found is added while enlarging.
         onScreen()
         GLES30.glUseProgram(finish!!.id)
-        bind(0, targets[0].texture)
-        bind(1, targets[slot(passes.size)].texture)
+        bind(0, p.steps[0].texture)
+        bind(1, p.detail.texture)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+    }
+
+    /** Brings [Pictures.detail] up to date with the frame, where the frame is no longer what it was. */
+    private fun findDetail(p: Pictures) {
+        val frame = p.steps[0]
+        on(frame)
+        drawFrame(enter!!)
+
+        on(p.changed)
+        GLES30.glUseProgram(compare!!.id)
+        GLES30.glUniform1f(compare!!.everything, if (p.full) 0f else 1f)
+        bind(0, frame.texture)
+        bind(1, p.source.texture)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        on(p.marks)
+        GLES30.glUseProgram(spread!!.id)
+        bind(0, p.changed.texture)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        bind(MARKS, p.marks.texture)
+
+        passes.forEachIndexed { i, pass ->
+            if (i < passes.lastIndex) on(p.steps[slot(i + 1)]) else on(p.detail, keep = p.full)
+            pass.inputs.forEachIndexed { unit, from -> bind(unit, p.steps[slot(from)].texture) }
+            drawTiles(programs[i], p)
+        }
+        on(p.source, keep = p.full)
+        bind(0, frame.texture)
+        drawTiles(keep!!, p)
+        p.full = true
+        newFrame = false
+    }
+
+    private fun drawTiles(program: Program, p: Pictures) {
+        GLES30.glUseProgram(program.id)
+        GLES30.glUniform2f(program.size, p.width.toFloat(), p.height.toFloat())
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6 * p.marks.width * p.marks.height)
     }
 
     private fun drawFrame(program: Program) {
@@ -249,11 +306,11 @@ internal class UpscaleRenderer(
         GLES30.glViewport(0, 0, windowWidth, windowHeight)
     }
 
-    private fun on(target: Target) {
+    /** [keep]: what is not drawn over must still be there after. If not, the old pixels need not be read back. */
+    private fun on(target: Target, keep: Boolean = false) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.buffer)
-        GLES30.glViewport(0, 0, targetWidth, targetHeight)
-        // Every pixel is written again: the old ones need not be read back.
-        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, intArrayOf(GLES30.GL_COLOR_ATTACHMENT0), 0)
+        GLES30.glViewport(0, 0, target.width, target.height)
+        if (!keep) GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, intArrayOf(GLES30.GL_COLOR_ATTACHMENT0), 0)
     }
 
     private fun bind(unit: Int, texture: Int) {
@@ -261,7 +318,7 @@ internal class UpscaleRenderer(
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
     }
 
-    /** Where picture [n] is kept. When each step only reads the one before, two places in turn are enough. */
+    /** Where picture [n] is kept, the last one aside. When each step only reads the one before, two places in turn are enough. */
     private fun slot(n: Int): Int = if (n == 0 || !chain()) n else 1 + (n - 1) % 2
 
     private fun chain() = passes.withIndex().all { (i, p) -> p.inputs == listOf(i) }
@@ -278,7 +335,14 @@ internal class UpscaleRenderer(
         val steps = ArrayDeque<() -> Unit>()
         if (enter == null) steps += { enter = program(flipped, UpscaleShaders.FRAME) }
         if (finish == null) steps += { finish = program(flipped, UpscaleShaders.FINAL) }
-        passes.forEach { pass -> steps += { programs += program(plain, UpscaleShaders.network(pass)) } }
+        if (compare == null) steps += { compare = program(plain, UpscaleShaders.CHANGED) }
+        if (spread == null) steps += { spread = program(plain, UpscaleShaders.SPREAD) }
+        val changed = UpscaleShaders.tiles("r")
+        val around = UpscaleShaders.tiles("g")
+        if (keep == null) steps += { keep = program(changed, UpscaleShaders.KEEP) }
+        passes.forEachIndexed { i, pass ->
+            steps += { programs += program(if (i < passes.lastIndex) around else changed, UpscaleShaders.network(pass)) }
+        }
         val turn = ++turns
         fun next() {
             if (turn != turns || failed) return
@@ -300,41 +364,47 @@ internal class UpscaleRenderer(
         programs.forEach { GLES30.glDeleteProgram(it.id) }
         programs = emptyList()
         passes = emptyList()
-        freeTargets()
+        freePictures()
         loaded = UpscaleLevel.OFF
         building = UpscaleLevel.OFF
         turns++
     }
 
-    private fun size(width: Int, height: Int) {
-        if (width == targetWidth && height == targetHeight && targets.isNotEmpty()) return
-        freeTargets()
-        targetWidth = width
-        targetHeight = height
-        val count = if (chain()) 2 else passes.size
-        targets = listOf(target(GLES30.GL_RGBA8, GLES30.GL_LINEAR)) + List(count) { target(GLES30.GL_RGBA16F, GLES30.GL_NEAREST) }
+    private fun pictures(width: Int, height: Int): Pictures {
+        pictures?.let { if (it.width == width && it.height == height) return it }
+        freePictures()
+        val between = if (chain()) 2 else passes.size - 1
+        val across = (width + UpscaleShaders.TILE - 1) / UpscaleShaders.TILE
+        val down = (height + UpscaleShaders.TILE - 1) / UpscaleShaders.TILE
+        return Pictures(
+            steps = listOf(target(GLES30.GL_RGBA8, width, height, GLES30.GL_LINEAR)) + List(between) { target(GLES30.GL_RGBA16F, width, height) },
+            detail = target(GLES30.GL_RGBA16F, width, height),
+            source = target(GLES30.GL_RGBA8, width, height),
+            changed = target(GLES30.GL_RGBA8, across, down),
+            marks = target(GLES30.GL_RGBA8, across, down),
+        ).also { pictures = it }
     }
 
-    private fun target(format: Int, filter: Int): Target {
+    private fun target(format: Int, width: Int, height: Int, filter: Int = GLES30.GL_NEAREST): Target {
         val id = IntArray(1)
         GLES30.glGenTextures(1, id, 0)
         val texture = id[0]
         bind(0, texture)
-        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, format, targetWidth, targetHeight)
+        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, format, width, height)
         smooth(GLES30.GL_TEXTURE_2D, filter)
         GLES30.glGenFramebuffers(1, id, 0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, id[0])
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, texture, 0)
         val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
         check(status == GLES30.GL_FRAMEBUFFER_COMPLETE) { "Picture format not supported: $status" }
-        return Target(texture, id[0])
+        return Target(texture, id[0], width, height)
     }
 
-    private fun freeTargets() {
-        if (targets.isEmpty()) return
-        GLES30.glDeleteFramebuffers(targets.size, targets.map { it.buffer }.toIntArray(), 0)
-        GLES30.glDeleteTextures(targets.size, targets.map { it.texture }.toIntArray(), 0)
-        targets = emptyList()
+    private fun freePictures() {
+        val old = pictures?.all ?: return
+        GLES30.glDeleteFramebuffers(old.size, old.map { it.buffer }.toIntArray(), 0)
+        GLES30.glDeleteTextures(old.size, old.map { it.texture }.toIntArray(), 0)
+        pictures = null
     }
 
     private fun smooth(kind: Int, filter: Int) {
@@ -417,5 +487,8 @@ internal class UpscaleRenderer(
     private companion object {
         /** Drawing starts before the frame is due; this long after it, it was seen late. */
         const val LATE_NS = 25_000_000L
+
+        /** Where the squares to draw are read from: after the most pictures a step of the network reads. */
+        const val MARKS = 7
     }
 }
