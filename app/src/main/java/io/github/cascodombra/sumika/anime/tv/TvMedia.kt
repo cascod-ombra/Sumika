@@ -1,19 +1,24 @@
 package io.github.cascodombra.sumika.anime.tv
 
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.ParserException
 import androidx.media3.common.StreamKey
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.UriUtil
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
 import java.io.IOException
 import java.math.BigInteger
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -25,7 +30,13 @@ internal class TvUnsupported(val why: TvObstacle) : IOException(why.name)
 
 /** One piece of a stream, in the order it is watched. */
 @OptIn(UnstableApi::class)
-internal class TvPart(val spec: DataSpec, val startMs: Long, val key: Uri?, val iv: String?)
+internal class TvPart(val spec: DataSpec, val span: TsSpan, val key: Uri?, val iv: String?) {
+    val startMs get() = span.startMs
+}
+
+/** A sound that comes on its own, next to the video. */
+@OptIn(UnstableApi::class)
+internal class TvSound(val spec: DataSpec, val language: String)
 
 /** A video in a form a television can play, read through the player's own client, headers and caches. */
 @OptIn(UnstableApi::class)
@@ -33,16 +44,42 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
     /** A single file: the television asks for the bytes it wants. */
     class File(factory: DataSource.Factory, val spec: DataSpec, val length: Long, mime: String) : TvMedia(factory, mime)
 
-    /** A stream in pieces (HLS), sent as one long MPEG-TS. To seek, a new one starts at another piece. */
-    class Parts(factory: DataSource.Factory, val parts: List<TvPart>, val durationMs: Long) : TvMedia(factory, "video/mpeg") {
+    /**
+     * A stream in pieces (HLS), sent as one long MPEG-TS. To seek, a new one starts at another piece. [sound] is there
+     * when it comes in pieces of its own, to put among those of the video.
+     */
+    class Parts(factory: DataSource.Factory, val parts: List<TvPart>, val durationMs: Long, val sound: List<TvPart> = emptyList()) : TvMedia(factory, "video/mpeg") {
         private val keys = HashMap<Uri, ByteArray>()
 
         fun indexAt(ms: Long): Int = parts.indexOfLast { it.startMs <= ms }.coerceAtLeast(0)
 
+        /** Gives the pieces from [first] on as the television must get them. [patiently] tries again what does not load. */
+        fun forEachFrom(first: Int, patiently: (() -> ByteArray) -> ByteArray, send: (ByteArray) -> Unit) {
+            val mixer = if (sound.isEmpty()) null else mixer(first, patiently)
+            for (i in first until parts.size) {
+                val video = patiently { read(parts[i]) }
+                send(mixer?.mix(video, parts[i].span, last = i == parts.lastIndex) ?: video)
+            }
+        }
+
+        private fun mixer(first: Int, patiently: (() -> ByteArray) -> ByteArray) =
+            TsMixer(sound.map { it.span }, parts[first].startMs) { patiently { plain(sound[it]) } }
+
+        /** Fails if this cannot go to a television. */
+        fun check() {
+            val video = read(parts[0])
+            if (sound.isEmpty()) return
+            try { mixer(0) { it() }.mix(video, parts[0].span) } catch (e: NotMixable) {
+                Log.w("TvMedia", "The sound cannot go with the video: ${e.message}")
+                throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
+            }
+        }
+
+        private fun plain(part: TvPart): ByteArray = readAll(factory, part.spec).let { if (part.key == null) it else decrypt(it, key(part.key), part.iv) }
+
         /** The whole piece, decrypted and starting on a packet. */
         fun read(part: TvPart): ByteArray {
-            val raw = readAll(factory, part.spec)
-            val plain = if (part.key == null) raw else decrypt(raw, key(part.key), part.iv)
+            val plain = plain(part)
             val start = tsStart(plain)
             if (start < 0) throw TvUnsupported(TvObstacle.FORMAT)
             return if (start == 0) plain else plain.copyOfRange(start, plain.size)
@@ -54,9 +91,16 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
     companion object {
         /**
          * Looks at the video and prepares it. [streamKeys] are the renditions of a download: only those are on the phone.
-         * Blocks.
+         * [sounds] are those that come next to the video, [language] the one wanted. Blocks.
          */
-        fun open(factory: DataSource.Factory, spec: DataSpec, streamKeys: List<StreamKey> = emptyList(), maxHeight: Int = MAX_HEIGHT): TvMedia {
+        fun open(
+            factory: DataSource.Factory,
+            spec: DataSpec,
+            streamKeys: List<StreamKey> = emptyList(),
+            maxHeight: Int = MAX_HEIGHT,
+            sounds: List<TvSound> = emptyList(),
+            language: String? = null,
+        ): TvMedia {
             val source = factory.createDataSource()
             val head = ByteArray(HEAD_BYTES)
             var read = 0
@@ -75,20 +119,46 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
             }
             val start = head.copyOf(read)
             if (String(start, 0, minOf(read, 64), Charsets.UTF_8).removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U")) {
-                return hls(factory, uri, readAll(factory, spec), streamKeys, maxHeight)
+                return hls(factory, uri, readAll(factory, spec), streamKeys, maxHeight, sounds, language)
             }
+            // A single file has no room for another sound.
+            if (sounds.isNotEmpty()) throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
             return File(factory, spec, length, fileMime(start) ?: throw TvUnsupported(TvObstacle.FORMAT))
         }
 
-        private fun hls(factory: DataSource.Factory, uri: Uri, text: ByteArray, streamKeys: List<StreamKey>, maxHeight: Int): Parts {
+        private fun hls(factory: DataSource.Factory, uri: Uri, text: ByteArray, streamKeys: List<StreamKey>, maxHeight: Int, sounds: List<TvSound>, language: String?): Parts {
+            var sound = emptyList<TvPart>()
             var playlist = HlsPlaylistParser().parse(uri, text.inputStream())
             if (playlist is HlsMultivariantPlaylist) {
                 val main = if (streamKeys.isEmpty()) playlist else playlist.copy(streamKeys)
                 val variant = pickVariant(main.variants, maxHeight) ?: throw TvUnsupported(TvObstacle.FORMAT)
-                if (audioIsApart(main, variant)) throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
                 val address = UriUtil.resolveToUri(main.baseUri, variant.url.toString())
                 playlist = HlsPlaylistParser(main, null).parse(address, readAll(factory, DataSpec(address)).inputStream())
+                pickSound(main, variant, language)?.let { sound = pieces(factory, DataSpec(UriUtil.resolveToUri(main.baseUri, it.toString())), main) }
             }
+            val (parts, durationMs) = pieces(playlist)
+            if (sounds.isNotEmpty()) {
+                val wanted = sounds.firstOrNull { sameLanguage(it.language, language) }
+                // Without a preference the sound inside the video wins, if there is one.
+                if (wanted != null || sound.isEmpty() && !TsMixer.hasSound(Parts(factory, parts, durationMs).read(parts[0]))) {
+                    sound = pieces(factory, (wanted ?: sounds.first()).spec, null)
+                }
+            }
+            return Parts(factory, parts, durationMs, sound).also { it.check() }
+        }
+
+        /** The pieces of a sound with a playlist of its own. */
+        private fun pieces(factory: DataSource.Factory, spec: DataSpec, main: HlsMultivariantPlaylist?): List<TvPart> = try {
+            val text = readAll(factory, spec).inputStream()
+            pieces((if (main == null) HlsPlaylistParser() else HlsPlaylistParser(main, null)).parse(spec.uri, text)).first
+        } catch (e: TvUnsupported) {
+            throw if (e.why == TvObstacle.FORMAT) TvUnsupported(TvObstacle.SEPARATE_AUDIO) else e
+        } catch (e: ParserException) {
+            // A single file, or something else that is not in pieces.
+            throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
+        }
+
+        private fun pieces(playlist: HlsPlaylist): Pair<List<TvPart>, Long> {
             val media = playlist as? HlsMediaPlaylist ?: throw TvUnsupported(TvObstacle.FORMAT)
             if (!media.hasEndTag) throw TvUnsupported(TvObstacle.LIVE)
             if (media.protectionSchemes != null || media.segments.any { it.drmInitData != null }) throw TvUnsupported(TvObstacle.PROTECTED)
@@ -97,12 +167,12 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
             val parts = media.segments.map { s ->
                 TvPart(
                     DataSpec.Builder().setUri(UriUtil.resolveToUri(media.baseUri, s.url)).setPosition(s.byteRangeOffset).setLength(s.byteRangeLength).build(),
-                    s.relativeStartTimeUs / 1000,
+                    TsSpan(s.relativeStartTimeUs / 1000, (s.relativeStartTimeUs + s.durationUs) / 1000, media.discontinuitySequence + s.relativeDiscontinuitySequence),
                     s.fullSegmentEncryptionKeyUri?.let { UriUtil.resolveToUri(media.baseUri, it) },
                     s.encryptionIV,
                 )
             }
-            return Parts(factory, parts, media.durationUs / 1000).also { it.read(parts[0]) }
+            return parts to media.durationUs / 1000
         }
 
         /** The sharpest one a television surely plays: H.264, up to [maxHeight]. */
@@ -112,10 +182,24 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
             return fitting.maxWithOrNull(compareBy({ it.format.height }, { it.format.bitrate }))
         }
 
-        /** Sound in a playlist of its own: the television would play the picture alone. */
-        private fun audioIsApart(main: HlsMultivariantPlaylist, variant: HlsMultivariantPlaylist.Variant): Boolean {
+        /**
+         * The sound to add to [variant], if it comes on its own; null when it is inside the video. Same choice as on the
+         * phone: the language last picked, the main one, that of the system, the first.
+         */
+        fun pickSound(main: HlsMultivariantPlaylist, variant: HlsMultivariantPlaylist.Variant, language: String?): Uri? {
             val group = main.audios.filter { it.groupId == variant.audioGroupId }
-            return group.isNotEmpty() && group.all { it.url != null }
+            val picked = group.firstOrNull { sameLanguage(it.format.language, language) }
+                ?: group.firstOrNull { it.format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 }
+                ?: group.firstOrNull { sameLanguage(it.format.language, Locale.getDefault().language) }
+                ?: group.firstOrNull()
+            return picked?.url
+        }
+
+        /** "it", "ita" and "it-IT" are the same. */
+        private fun sameLanguage(a: String?, b: String?): Boolean {
+            if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+            fun plain(s: String) = Util.normalizeLanguageCode(s).orEmpty().substringBefore('-')
+            return a.equals(b, ignoreCase = true) || plain(a) == plain(b)
         }
 
         fun fileMime(head: ByteArray): String? = when {

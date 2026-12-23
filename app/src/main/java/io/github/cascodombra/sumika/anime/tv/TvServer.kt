@@ -97,7 +97,7 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
         when (val media = item.media) {
             is TvMedia.Parts -> {
                 out.head("200 OK", *common, "Accept-Ranges: none")
-                if (!onlyHeaders) for (i in item.first until media.parts.size) out.write(patiently { media.read(media.parts[i]) })
+                if (!onlyHeaders) media.forEachFrom(item.first, { patiently(it) }) { out.write(it) }
             }
             is TvMedia.File -> file(media, headers["range"], common, onlyHeaders, out)
         }
@@ -153,7 +153,7 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
         var failures = 0
         while (true) {
             try { return block() } catch (e: IOException) {
-                if (e is TvUnsupported || ++failures > RETRIES || socket.isClosed) throw e
+                if (e is TvUnsupported || e is NotMixable || ++failures > RETRIES || socket.isClosed) throw e
                 Thread.sleep(1_000L * failures)
             }
         }

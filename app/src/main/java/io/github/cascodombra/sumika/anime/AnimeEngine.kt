@@ -34,8 +34,7 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.anime.download.AnimeDownloads
 import io.github.cascodombra.sumika.anime.download.episodeCacheKeyFactory
 import io.github.cascodombra.sumika.anime.tv.TvMedia
-import io.github.cascodombra.sumika.anime.tv.TvObstacle
-import io.github.cascodombra.sumika.anime.tv.TvUnsupported
+import io.github.cascodombra.sumika.anime.tv.TvSound
 import io.github.cascodombra.sumika.data.AnimeEntity
 import io.github.cascodombra.sumika.data.EpisodeEntity
 import io.github.cascodombra.sumika.data.SumikaDatabase
@@ -257,22 +256,24 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
 
     /** A video ready for a television, with its subtitles as text if it has any in a file. Blocks. */
     internal fun tvStream(video: Video, client: OkHttpClient, privatePlayback: Boolean): Pair<TvMedia, String?> {
-        if (video.audioTracks.any { it.url.isNotBlank() }) throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
         val data = streamData(video, client, privatePlayback)
+        val sounds = video.audioTracks.filter { it.url.isNotBlank() }.map { TvSound(DataSpec(Uri.parse(it.url)), it.lang) }
         val tracks = video.subtitleTracks.filter { it.url.isNotBlank() }
         val chosen = tvSubtitle(tracks.map { it.lang })?.let { tracks[it] }
-        return TvMedia.open(data, DataSpec(Uri.parse(video.videoUrl))) to chosen?.let { subtitleText(data, Uri.parse(it.url)) }
+        return TvMedia.open(data, DataSpec(Uri.parse(video.videoUrl)), sounds = sounds, language = PlayerSettings.audioLanguage(context)) to chosen?.let { subtitleText(data, Uri.parse(it.url)) }
     }
 
     /** The same for a downloaded episode; null if it is not on the phone. */
     internal suspend fun tvDownload(episodeId: Long): Pair<TvMedia, String?>? {
         val meta = downloads.meta(episodeId) ?: return null
-        if (meta.audioTracks.any { it.url.isNotBlank() }) throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
         val data = downloadedData(episodeId, meta)
         val spec = DataSpec.Builder().setUri(Uri.parse(meta.request.uri)).setKey(meta.request.customCacheKey).build()
+        val sounds = meta.audioTracks.filter { it.url.isNotBlank() }.map {
+            TvSound(DataSpec.Builder().setUri(Uri.parse(it.url)).setKey(it.customCacheKey).build(), it.lang)
+        }
         val tracks = meta.subtitles.filter { File(it.path).isFile }
         val chosen = tvSubtitle(tracks.map { it.lang })?.let { tracks[it] }
-        return TvMedia.open(data, spec, meta.request.streamKeys.map { it.toStreamKey() }, Int.MAX_VALUE) to chosen?.let { runCatching { File(it.path).readText() }.getOrNull() }
+        return TvMedia.open(data, spec, meta.request.streamKeys.map { it.toStreamKey() }, Int.MAX_VALUE, sounds, PlayerSettings.audioLanguage(context)) to chosen?.let { runCatching { File(it.path).readText() }.getOrNull() }
     }
 
     /** Same choice as on the phone: the last language picked, otherwise the first; null with subtitles off. */

@@ -33,7 +33,11 @@ class TvMediaTest {
 
     private fun ts(mark: Int, packets: Int = 5) = ByteArray(188 * packets) { if (it % 188 == 0) 0x47 else mark.toByte() }
     private fun write(name: String, bytes: ByteArray) = File(dir, name).also { it.writeBytes(bytes) }
-    private fun open(name: String, maxHeight: Int = 1080) = TvMedia.open(FileDataSource.Factory(), DataSpec(Uri.fromFile(File(dir, name))), maxHeight = maxHeight)
+    private fun spec(name: String) = DataSpec(Uri.fromFile(File(dir, name)))
+    private fun open(name: String, maxHeight: Int = 1080, sounds: List<Pair<String, String>> = emptyList(), language: String? = null) =
+        TvMedia.open(FileDataSource.Factory(), spec(name), maxHeight = maxHeight, sounds = sounds.map { TvSound(spec(it.first), it.second) }, language = language)
+    /** The pieces used by TsMixerTest too. */
+    private fun piece(name: String) = InstrumentationRegistry.getInstrumentation().context.assets.open("tv/$name.ts").use { it.readBytes() }
     private fun why(name: String) = assertThrows(TvUnsupported::class.java) { open(name) }.why
     private fun media(body: String, end: String = "#EXT-X-ENDLIST\n") = "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:10\n$body$end".toByteArray()
 
@@ -65,12 +69,67 @@ class TvMediaTest {
         } finally { server.close() }
     }
 
+    @Test fun putsTheSeparateSoundInTheStream() {
+        val key = ByteArray(16) { 5 }
+        write("key", key)
+        fun secret(b: ByteArray, n: Int) = Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(ByteArray(16).also { it[15] = n.toByte() })); doFinal(b)
+        }
+        for (i in 0..2) write("v$i.ts", secret(piece("v$i"), i))
+        for (i in 0..4) write("a$i.ts", secret(piece("a$i"), i))
+        val locked = "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n"
+        write("v.m3u8", media(locked + (0..2).joinToString("") { "#EXTINF:4,\nv$it.ts\n" }))
+        write("a.m3u8", media(locked + (0..3).joinToString("") { "#EXTINF:3,\na$it.ts\n" } + "#EXTINF:0.05,\na4.ts\n"))
+        fun line(lang: String, uri: String, main: Boolean) = "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"$lang\",LANGUAGE=\"$lang\",DEFAULT=${if (main) "YES" else "NO"},URI=\"$uri\"\n"
+        write("main.m3u8", ("#EXTM3U\n" + line("ja", "none.m3u8", true) + line("ita", "a.m3u8", false) + "#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"g\"\nv.m3u8\n").toByteArray())
+        // Inside the main playlist, and next to the video as extensions give it.
+        val both = listOf(open("main.m3u8", language = "it"), open("v.m3u8", sounds = listOf("none.m3u8" to "Japanese", "a.m3u8" to "it"), language = "it"), open("v.m3u8", sounds = listOf("a.m3u8" to "Italian")))
+        val server = TvServer(home, home)
+        try {
+            val whole = both.map { get(server.serve(it, 0, null).first).second }
+            assertTrue(TsMixer.hasSound(whole[0]))
+            assertTrue(whole[0].size > (0..2).sumOf { piece("v$it").size } + (0..3).sumOf { piece("a$it").size } * 9 / 10)
+            assertArrayEquals(whole[0], whole[1]); assertArrayEquals(whole[0], whole[2])
+            // Twice the same: a television often asks again.
+            assertArrayEquals(whole[0], get(server.serve(both[0], 0, null).first).second)
+            write("whole.ts", whole[0])
+            write("half.ts", get(server.serve(both[0], 1, null).first).second)
+            for ((name, ms) in listOf("whole.ts" to 12_000L, "half.ts" to 8_000L)) heardAndSeen(File(dir, name), ms)
+            // A sound already inside stays, unless another one was asked for.
+            write("in.m3u8", media("#EXTINF:12,\nwhole.ts\n"))
+            assertTrue((open("in.m3u8", sounds = listOf("a.m3u8" to "Italian")) as TvMedia.Parts).sound.isEmpty())
+            assertTrue((open("in.m3u8", sounds = listOf("a.m3u8" to "Italian"), language = "Italian") as TvMedia.Parts).sound.isNotEmpty())
+        } finally { server.close() }
+    }
+
+    /** Android's own reader finds a picture and a sound that last as long. */
+    private fun heardAndSeen(file: File, ms: Long) {
+        val reader = android.media.MediaExtractor().apply { setDataSource(file.path) }
+        val types = (0 until reader.trackCount).map { reader.getTrackFormat(it).getString("mime") }
+        assertEquals(setOf("video/avc", "audio/mp4a-latm"), types.toSet())
+        types.indices.forEach { reader.selectTrack(it) }
+        val from = LongArray(2) { Long.MAX_VALUE }; val to = LongArray(2)
+        while (reader.sampleTrackIndex >= 0) {
+            val i = reader.sampleTrackIndex
+            from[i] = minOf(from[i], reader.sampleTime); to[i] = maxOf(to[i], reader.sampleTime)
+            reader.advance()
+        }
+        reader.release()
+        for (i in 0..1) assertEquals("${types[i]}", ms.toDouble(), (to[i] - from[i]) / 1000.0, 400.0)
+        assertEquals("together", from[0] / 1000.0, from[1] / 1000.0, 300.0)
+    }
+
     @Test fun refusesWhatATelevisionCannotPlay() {
         write("a.ts", ts(1)); write("i.mp4", ByteArray(10))
         write("live.m3u8", media("#EXTINF:1,\na.ts\n", end = "")); assertEquals(TvObstacle.LIVE, why("live.m3u8"))
         write("fmp4.m3u8", media("#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:1,\na.ts\n")); assertEquals(TvObstacle.FORMAT, why("fmp4.m3u8"))
         write("sound.m3u8", ("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"x\",URI=\"live.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"a\"\nlive.m3u8\n").toByteArray())
-        assertEquals(TvObstacle.SEPARATE_AUDIO, why("sound.m3u8"))
+        assertEquals(TvObstacle.LIVE, why("sound.m3u8"))
+        write("v.ts", piece("v0")); write("v.m3u8", media("#EXTINF:4,\nv.ts\n")); write("one.m4a", byteArrayOf(0, 0, 0, 24) + "ftypM4A ".toByteArray())
+        for (sound in listOf("one.m4a", "fmp4.m3u8")) {
+            val e = assertThrows(TvUnsupported::class.java) { open("v.m3u8", sounds = listOf(sound to "it")) }
+            assertEquals(TvObstacle.SEPARATE_AUDIO, e.why)
+        }
         write("page.html", "<html></html>".toByteArray()); assertEquals(TvObstacle.FORMAT, why("page.html"))
     }
 

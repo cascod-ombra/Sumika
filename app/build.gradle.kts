@@ -82,6 +82,9 @@ android {
         compose = true
         buildConfig = true
     }
+
+    // The same small videos for the tests on the PC and on a device.
+    sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
 }
 
 // Schema del database salvato nel repository: serve a scrivere e controllare le migrazioni.
