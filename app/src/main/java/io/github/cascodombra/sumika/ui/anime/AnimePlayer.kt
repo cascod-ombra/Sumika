@@ -116,6 +116,8 @@ import io.github.cascodombra.sumika.anime.upscale.UpscaleLevel
 import io.github.cascodombra.sumika.anime.upscale.UpscaleLimit
 import io.github.cascodombra.sumika.anime.upscale.UpscaledPlayer
 import io.github.cascodombra.sumika.anime.selectInitialVideoIndex
+import io.github.cascodombra.sumika.anime.tv.TvShow
+import io.github.cascodombra.sumika.anime.tv.TvTrack
 import io.github.cascodombra.sumika.anime.tv.TsShape
 import io.github.cascodombra.sumika.anime.tv.TvShape
 import io.github.cascodombra.sumika.anime.tv.AwakeLifecycle
@@ -366,6 +368,16 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     // The television, when the episode plays there. Everything below that acts on playback goes through live().
     var tv by remember { mutableStateOf<TvPlayer?>(null) }
     fun live(): Player = tv ?: player
+    // What the television has, and what was chosen for it in this episode.
+    var onTelevision by remember { mutableStateOf<TvShow?>(null) }
+    var tvAudio by remember(state.episode.id) { mutableStateOf<String?>(null) }
+    var tvSubtitle by remember(state.episode.id) { mutableStateOf<String?>(null) }
+    // Whether the languages were changed there, and how to go back if the television gets nothing from a choice.
+    var pickedOnTv by remember { mutableStateOf(false) }
+    var undoPick by remember(state.episode.id) { mutableStateOf<(() -> Unit)?>(null) }
+    fun forgetPicks() { tvAudio = null; tvSubtitle = null; undoPick = null }
+    var findingServers by remember(state.episode.id) { mutableStateOf(false) }
+    var noServers by remember(state.episode.id) { mutableStateOf(false) }
     // Where to go on, and whether to play, when the episode moves between phone and television.
     var carry by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
     var card by remember { mutableStateOf<NowPlaying?>(null) }
@@ -384,6 +396,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         playbackReady = false
         everPlayed = false
         autoResume.reset()
+        forgetPicks()
         videoIndex = index
     }
     fun retry(play: Boolean = true) {
@@ -472,13 +485,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         tvListener = listener
         player.setPlaybackSpeed(speed)
         // Last audio and subtitle languages chosen are preferred again.
+        preferLanguages(context, player)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply {
-            io.github.cascodombra.sumika.anime.PlayerSettings.audioLanguage(context)?.let { setPreferredAudioLanguage(it) }
-            when (val sub = io.github.cascodombra.sumika.anime.PlayerSettings.subtitleLanguage(context)) {
-                null -> {}
-                "off" -> setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                else -> setPreferredTextLanguage(sub)
-            }
             // Adaptive streams (HLS/DASH) on a metered network: automatic quality stays within the limit.
             meteredCap?.let { setMaxVideoSize(io.github.cascodombra.sumika.anime.maxWidthForHeight(it), it) }
         }.build()
@@ -541,7 +549,11 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             cues = ""
             tvListener?.let(new::addListener)
         }
+        if (new == null && pickedOnTv) preferLanguages(context, player)
+        pickedOnTv = false
+        forgetPicks()
         tv = new
+        onTelevision = null
         TvService.onRemoved = new?.let { p -> { p.release() } }
         card?.moveTo(new ?: player, new != null)
         old?.release()
@@ -555,11 +567,30 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         TvObstacle.PROTECTED to stringResource(R.string.player_tv_protected),
         TvObstacle.LIVE to stringResource(R.string.player_tv_live),
     )
-    suspend fun sendToTv(screen: TvPlayer, from: Long, play: Boolean, open: suspend () -> Pair<TvMedia, String?>) {
+    val notThisTrack = stringResource(R.string.player_tv_track)
+    /** A sound or subtitles that cannot be had: what is on the television goes on as it was. */
+    fun staysOnTv(screen: TvPlayer): Boolean {
+        val undo = undoPick ?: return false
+        undoPick = null
+        if (screen.mediaItemCount == 0) return false
+        undo()
+        notice = notThisTrack
+        carry = null
+        buffering = screen.playbackState == Player.STATE_BUFFERING
+        return true
+    }
+    suspend fun sendToTv(screen: TvPlayer, from: Long, play: Boolean, open: suspend () -> TvShow) {
         try {
-            val (media, subtitles) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { open() }
+            val show = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { open() }
             screen.shape = shape
-            screen.load(media, state.anime.title + " - " + episode.name, subtitles, from, maxOf(duration, episode.durationMs), play)
+            onTelevision = show
+            // It went on with the previous stream while this one was being prepared.
+            val same = carry == null && handledRetry == retryTick && screen.mediaItemCount > 0
+            screen.load(
+                show.media, state.anime.title + " - " + episode.name, show.text, if (same) screen.resumePoint else from,
+                maxOf(duration, episode.durationMs), if (same) screen.playWhenReady else play,
+            )
+            undoPick = null
             handledRetry = retryTick
             carry = null
         } catch (e: CancellationException) {
@@ -567,16 +598,19 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         } catch (e: TvUnsupported) {
             // Replaced meanwhile by another video or by the phone: no longer anybody's problem.
             currentCoroutineContext().ensureActive()
+            if (staysOnTv(screen)) return
             // The phone plays more than a television does: it goes on there.
             notice = obstacles[e.why]
             carry = from to play
             onTarget(null)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
+            if (staysOnTv(screen)) return
             val status = generateSequence<Throwable>(e) { it.cause }.take(10).filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
             failure = if (status == null && isConnectionProblem(e)) PlaybackFailure.NETWORK else io.github.cascodombra.sumika.anime.playbackFailure(0, status)
             error = e.message ?: e.javaClass.simpleName
-            carry = from to play
+            // With something still on the television, that is where the episode is.
+            carry = if (screen.mediaItemCount > 0) null else from to play
             buffering = false
         }
     }
@@ -591,14 +625,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         val moved = carry
         val keep = (moved?.first ?: (tv?.resumePoint ?: player.currentPosition).takeIf { live().mediaItemCount > 0 })?.takeIf { it > 0 }
         val resume = keep ?: episode.positionMs.takeIf { !episode.seen && it > 0 && (episode.durationMs == 0L || it < episode.durationMs * 0.95) } ?: 0L
-        val play = moved?.second ?: (handledRetry == retryTick || playAfterRetry)
+        val play = moved?.second ?: tv?.takeIf { it.mediaItemCount > 0 && handledRetry == retryTick }?.playWhenReady ?: (handledRetry == retryTick || playAfterRetry)
         val screen = tv
         error = null
         failure = null
         if (screen != null) buffering = true
         val sourceToPlay = if (playingOffline && state.offlineSource != null) {
             if (screen != null) {
-                sendToTv(screen, resume, play) { engine.tvDownload(episode.id) ?: throw java.io.IOException("Not on this device") }
+                sendToTv(screen, resume, play) { engine.tvDownload(episode.id, tvAudio, tvSubtitle) ?: throw java.io.IOException("Not on this device") }
                 return@LaunchedEffect
             }
             state.offlineSource
@@ -632,7 +666,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
             val option = videos[videoIndex]
             if (screen != null) {
-                sendToTv(screen, resume, play) { engine.tvStream(option.video, client, privatePlayback) }
+                sendToTv(screen, resume, play) { engine.tvStream(option.video, client, privatePlayback, tvAudio, tvSubtitle) }
                 return@LaunchedEffect
             }
             val hint = AnimeEngine.inferMimeHint(option.video.videoUrl)
@@ -936,9 +970,62 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
                 val all = sheetMode == SheetMode.ALL
                 if (sheetMode == SheetMode.TV) TvSection(target) { onTarget(it); settings = false }
-                if (all && streamVideos.isNotEmpty()) SheetLabel(stringResource(R.string.player_quality))
-                if (all && streamVideos.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    streamVideos.forEachIndexed { i, v -> PillChip(v.label, !playingOffline && i == videoIndex) { playingOffline = false; fallback.reset(); useStream(i); settings = false } }
+                val offline = state.offlineSource != null
+                if (all && (offline || streamVideos.isNotEmpty())) SheetLabel(stringResource(R.string.player_quality))
+                if (all && (offline || streamVideos.isNotEmpty())) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (offline) PillChip(offlineLabel, playingOffline) { if (!playingOffline) forgetPicks(); playingOffline = true; settings = false }
+                    // Asked to the source only on request: what is on the phone plays without it.
+                    if (offline && streamVideos.isEmpty()) PillChip(stringResource(R.string.player_online), false) {
+                        if (!findingServers) {
+                            findingServers = true
+                            noServers = false
+                            scope.launch {
+                                val found = try { engine.awaitVideos(episode, state.anime) } catch (e: CancellationException) { throw e } catch (_: Throwable) { emptyList() }
+                                if (streamVideos.isEmpty()) streamVideos = found
+                                noServers = found.isEmpty()
+                                findingServers = false
+                            }
+                        }
+                    }
+                    streamVideos.forEachIndexed { i, v -> PillChip(v.label, !playingOffline && i == videoIndex) { if (playingOffline) forgetPicks(); playingOffline = false; fallback.reset(); useStream(i); settings = false } }
+                }
+                if (all && (findingServers || noServers)) Text(
+                    if (findingServers) stringResource(R.string.player_loading_videos) else noVideos,
+                    color = DarkColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+                )
+                if (tv != null && (all || sheetMode == SheetMode.SUBTITLES)) {
+                    // The television gets another stream, from about where it was.
+                    fun again(change: () -> Unit) {
+                        val before = listOf(tvAudio, tvSubtitle, io.github.cascodombra.sumika.anime.PlayerSettings.audioLanguage(context), io.github.cascodombra.sumika.anime.PlayerSettings.subtitleLanguage(context))
+                        change()
+                        // Tapping again before it is ready still goes back to what was really playing.
+                        if (undoPick == null) undoPick = {
+                            tvAudio = before[0]
+                            tvSubtitle = before[1]
+                            io.github.cascodombra.sumika.anime.PlayerSettings.setAudioLanguage(context, before[2])
+                            io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, before[3])
+                        }
+                        pickedOnTv = true
+                        reload++
+                        settings = false
+                    }
+                    onTelevision?.let { show ->
+                        if (show.subtitles.isNotEmpty()) TrackSection(stringResource(R.string.player_subtitles), show.subtitles, stringResource(R.string.player_off)) { t ->
+                            again {
+                                tvSubtitle = t?.label
+                                io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, if (t == null) "off" else t.language)
+                            }
+                        } else if (!all) {
+                            SheetLabel(stringResource(R.string.player_subtitles))
+                            Text(stringResource(R.string.player_no_subtitles), color = DarkColors.textSecondary, fontSize = 14.sp)
+                        }
+                        if (show.audio.size > 1) TrackSection(stringResource(R.string.player_audio), show.audio) { t ->
+                            again {
+                                tvAudio = t?.label
+                                io.github.cascodombra.sumika.anime.PlayerSettings.setAudioLanguage(context, t?.language)
+                            }
+                        }
+                    }
                 }
                 // Resolutions inside an adaptive stream (HLS/DASH): Auto lets ExoPlayer adapt to the connection.
                 val resolutions = videoChoices(tracks)
@@ -969,7 +1056,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 }
                 val subs = textChoices(tracks, C.TRACK_TYPE_TEXT)
                 val textOff = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
-                if (sheetMode == SheetMode.SUBTITLES && subs.isEmpty()) {
+                if (sheetMode == SheetMode.SUBTITLES && subs.isEmpty() && tv == null) {
                     SheetLabel(stringResource(R.string.player_subtitles))
                     Text(stringResource(R.string.player_no_subtitles), color = DarkColors.textSecondary, fontSize = 14.sp)
                 }
@@ -1003,7 +1090,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                         }
                     }
                 }
-                if (sheetMode == SheetMode.SUBTITLES) {
+                // A television draws them its own way.
+                if (sheetMode == SheetMode.SUBTITLES && tv == null) {
                     SubtitleStyleSection(subStyle) { subStyle = it; it.save(context) }
                 }
                 if (all) {
@@ -1069,6 +1157,29 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 }
             }
         }
+    }
+}
+
+/** The audio and subtitle languages last chosen, in place of any track chosen by hand. */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun preferLanguages(context: Context, player: Player) {
+    val sub = io.github.cascodombra.sumika.anime.PlayerSettings.subtitleLanguage(context)
+    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        .setPreferredAudioLanguage(io.github.cascodombra.sumika.anime.PlayerSettings.audioLanguage(context))
+        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, sub == "off")
+        .setPreferredTextLanguage(sub.takeIf { it != "off" })
+        .build()
+}
+
+/** Sounds or subtitles of what is on the television; [off] = the way to have none, given as null. */
+@Composable
+private fun TrackSection(title: String, tracks: List<TvTrack>, off: String? = null, onPick: (TvTrack?) -> Unit) {
+    SheetLabel(title)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (off != null) PillChip(off, tracks.none { it.selected }) { onPick(null) }
+        tracks.forEach { t -> PillChip(t.label, t.selected) { onPick(t) } }
     }
 }
 

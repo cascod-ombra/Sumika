@@ -771,6 +771,7 @@
     <string name="player_tv_shape_fill">Fill</string>
     <string name="player_tv_shape_full">This video already fills the TV.</string>
     <string name="player_tv_shape_fixed">The shape of this video can\'t be changed on the TV.</string>
+    <string name="player_tv_track">The TV can\'t play that one. Nothing was changed.</string>
     <string name="player_tv_again">Search again</string>
     <string name="player_tv_no_seek">The TV can\'t jump inside this video</string>
     <string name="player_tv_stopped">Stopped on the TV</string>
@@ -781,6 +782,7 @@
     <string name="player_tv_protected">Protected videos can\'t go to a TV.</string>
     <string name="player_tv_live">Live videos can\'t go to a TV.</string>
     <string name="notify_channel_playing">Now playing</string>
+    <string name="player_online">Online servers…</string>
     <string name="player_offline">Downloaded</string>
     <string name="scanlator_priority_title">Scanlator priority</string>
     <string name="scanlator_priority_hint">When skipping duplicates, groups higher in this list are kept.</string>

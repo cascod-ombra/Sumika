@@ -2,13 +2,15 @@ package io.github.cascodombra.sumika.anime.tv
 
 /** Televisions read SRT; sources give WebVTT, SRT or ASS. Styles are dropped, line breaks stay. */
 internal object TvSubtitles {
-    private class Line(val start: Long, val end: Long, val text: String)
+    private data class Line(val start: Long, val end: Long, val text: String)
 
     /** [shiftMs] = where the stream sent to the television starts. Null when nothing readable is left. */
     fun toSrt(text: String, shiftMs: Long = 0): String? {
         val clean = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
         val lines = (if (clean.contains("[Events]")) ass(clean) else timed(clean))
             .filter { it.end > shiftMs && it.end > it.start && it.text.isNotBlank() }
+            // In a stream in pieces, one across two pieces is in both.
+            .distinct()
             .sortedBy { it.start }
         if (lines.isEmpty()) return null
         return buildString {

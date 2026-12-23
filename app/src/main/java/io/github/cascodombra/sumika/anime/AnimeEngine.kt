@@ -33,6 +33,10 @@ import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.anime.download.AnimeDownloads
 import io.github.cascodombra.sumika.anime.download.episodeCacheKeyFactory
+import io.github.cascodombra.sumika.anime.tv.TvShow
+import io.github.cascodombra.sumika.anime.tv.TvText
+import io.github.cascodombra.sumika.anime.tv.TvTrack
+import io.github.cascodombra.sumika.anime.tv.TvTracks
 import io.github.cascodombra.sumika.anime.tv.TvMedia
 import io.github.cascodombra.sumika.anime.tv.TvSound
 import io.github.cascodombra.sumika.data.AnimeEntity
@@ -254,33 +258,34 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
-    /** A video ready for a television, with its subtitles as text if it has any in a file. Blocks. */
-    internal fun tvStream(video: Video, client: OkHttpClient, privatePlayback: Boolean): Pair<TvMedia, String?> {
+    /** A video ready for a television. [audio] and [subtitle] are the names of those chosen now, if any. Blocks. */
+    internal fun tvStream(video: Video, client: OkHttpClient, privatePlayback: Boolean, audio: String?, subtitle: String?): TvShow {
         val data = streamData(video, client, privatePlayback)
         val sounds = video.audioTracks.filter { it.url.isNotBlank() }.map { TvSound(DataSpec(Uri.parse(it.url)), it.lang) }
-        val tracks = video.subtitleTracks.filter { it.url.isNotBlank() }
-        val chosen = tvSubtitle(tracks.map { it.lang })?.let { tracks[it] }
-        return TvMedia.open(data, DataSpec(Uri.parse(video.videoUrl)), sounds = sounds, language = PlayerSettings.audioLanguage(context)) to chosen?.let { subtitleText(data, Uri.parse(it.url)) }
+        val texts = video.subtitleTracks.filter { it.url.isNotBlank() }.mapIndexed { i, t -> TvText(t.lang, t.lang, i == 0) { subtitleText(data, Uri.parse(t.url)) } }
+        return tvShow(TvMedia.open(data, DataSpec(Uri.parse(video.videoUrl)), sounds = sounds, language = PlayerSettings.audioLanguage(context), picked = audio), texts, subtitle)
     }
 
     /** The same for a downloaded episode; null if it is not on the phone. */
-    internal suspend fun tvDownload(episodeId: Long): Pair<TvMedia, String?>? {
+    internal suspend fun tvDownload(episodeId: Long, audio: String?, subtitle: String?): TvShow? {
         val meta = downloads.meta(episodeId) ?: return null
         val data = downloadedData(episodeId, meta)
         val spec = DataSpec.Builder().setUri(Uri.parse(meta.request.uri)).setKey(meta.request.customCacheKey).build()
         val sounds = meta.audioTracks.filter { it.url.isNotBlank() }.map {
             TvSound(DataSpec.Builder().setUri(Uri.parse(it.url)).setKey(it.customCacheKey).build(), it.lang)
         }
-        val tracks = meta.subtitles.filter { File(it.path).isFile }
-        val chosen = tvSubtitle(tracks.map { it.lang })?.let { tracks[it] }
-        return TvMedia.open(data, spec, meta.request.streamKeys.map { it.toStreamKey() }, Int.MAX_VALUE, sounds, PlayerSettings.audioLanguage(context)) to chosen?.let { runCatching { File(it.path).readText() }.getOrNull() }
+        val texts = meta.subtitles.filter { File(it.path).isFile }.mapIndexed { i, t -> TvText(t.lang, t.lang, i == 0) { File(t.path).readText() } }
+        val media = TvMedia.open(data, spec, meta.request.streamKeys.map { it.toStreamKey() }, Int.MAX_VALUE, sounds, PlayerSettings.audioLanguage(context), audio)
+        return tvShow(media, texts, subtitle)
     }
 
-    /** Same choice as on the phone: the last language picked, otherwise the first; null with subtitles off. */
-    private fun tvSubtitle(languages: List<String>): Int? {
-        val wanted = PlayerSettings.subtitleLanguage(context)
-        if (wanted == "off" || languages.isEmpty()) return null
-        return languages.indexOfFirst { it.equals(wanted, ignoreCase = true) }.coerceAtLeast(0)
+    private fun tvShow(media: TvMedia, files: List<TvText>, picked: String?): TvShow {
+        val parts = media as? TvMedia.Parts
+        val texts = files + parts?.texts.orEmpty()
+        val labels = TvTracks.labels(texts.map { it.label to it.language })
+        val chosen = TvTracks.subtitle(texts, labels, picked, PlayerSettings.subtitleLanguage(context))
+        val text = texts.getOrNull(chosen)?.let { t -> runCatching { t.read() }.onFailure { Log.w(TAG, "No subtitles for the TV", it) }.getOrNull() }
+        return TvShow(media, parts?.audio.orEmpty(), texts.mapIndexed { i, t -> TvTrack(labels[i], t.language, i == chosen) }, text)
     }
 
     private fun subtitleText(data: DataSource.Factory, uri: Uri): String? =

@@ -4,11 +4,11 @@ import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.ParserException
 import androidx.media3.common.StreamKey
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.UriUtil
-import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
@@ -46,9 +46,17 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
 
     /**
      * A stream in pieces (HLS), sent as one long MPEG-TS. To seek, a new one starts at another piece. [sound] is there
-     * when it comes in pieces of its own, to put among those of the video.
+     * when it comes in pieces of its own, to put among those of the video. [audio] are the sounds there are to choose
+     * from, [texts] the subtitles that come with the stream.
      */
-    class Parts(factory: DataSource.Factory, val parts: List<TvPart>, val durationMs: Long, val sound: List<TvPart> = emptyList()) : TvMedia(factory, "video/mpeg") {
+    class Parts(
+        factory: DataSource.Factory,
+        val parts: List<TvPart>,
+        val durationMs: Long,
+        val sound: List<TvPart> = emptyList(),
+        val audio: List<TvTrack> = emptyList(),
+        val texts: List<TvText> = emptyList(),
+    ) : TvMedia(factory, "video/mpeg") {
         private val keys = HashMap<Uri, ByteArray>()
 
         /** How wide the picture is for its height; null if its shape cannot be changed. Known after [check]. */
@@ -106,7 +114,8 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
     companion object {
         /**
          * Looks at the video and prepares it. [streamKeys] are the renditions of a download: only those are on the phone.
-         * [sounds] are those that come next to the video, [language] the one wanted. Blocks.
+         * [sounds] are those that come next to the video, [language] the one wanted and
+         * [picked] the name of the one chosen now. Blocks.
          */
         fun open(
             factory: DataSource.Factory,
@@ -115,6 +124,7 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
             maxHeight: Int = MAX_HEIGHT,
             sounds: List<TvSound> = emptyList(),
             language: String? = null,
+            picked: String? = null,
         ): TvMedia {
             val source = factory.createDataSource()
             val head = ByteArray(HEAD_BYTES)
@@ -134,32 +144,61 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
             }
             val start = head.copyOf(read)
             if (String(start, 0, minOf(read, 64), Charsets.UTF_8).removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U")) {
-                return hls(factory, uri, readAll(factory, spec), streamKeys, maxHeight, sounds, language)
+                return hls(factory, uri, readAll(factory, spec), streamKeys, maxHeight, sounds, language, picked)
             }
             // A single file has no room for another sound.
             if (sounds.isNotEmpty()) throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
             return File(factory, spec, length, fileMime(start) ?: throw TvUnsupported(TvObstacle.FORMAT))
         }
 
-        private fun hls(factory: DataSource.Factory, uri: Uri, text: ByteArray, streamKeys: List<StreamKey>, maxHeight: Int, sounds: List<TvSound>, language: String?): Parts {
-            var sound = emptyList<TvPart>()
+        /** A sound that can go with the video; without [spec] it is already inside. */
+        private class Choice(val name: String?, val language: String?, val spec: DataSpec?)
+
+        private fun hls(
+            factory: DataSource.Factory, uri: Uri, text: ByteArray, streamKeys: List<StreamKey>, maxHeight: Int,
+            sounds: List<TvSound>, language: String?, picked: String?,
+        ): Parts {
+            val choices = ArrayList<Choice>()
+            var chosen = -1
+            var texts = emptyList<TvText>()
+            var main: HlsMultivariantPlaylist? = null
             var playlist = HlsPlaylistParser().parse(uri, text.inputStream())
             if (playlist is HlsMultivariantPlaylist) {
-                val main = if (streamKeys.isEmpty()) playlist else playlist.copy(streamKeys)
+                main = if (streamKeys.isEmpty()) playlist else playlist.copy(streamKeys)
+                val base = main.baseUri
                 val variant = pickVariant(main.variants, maxHeight) ?: throw TvUnsupported(TvObstacle.FORMAT)
-                val address = UriUtil.resolveToUri(main.baseUri, variant.url.toString())
+                val address = UriUtil.resolveToUri(base, variant.url.toString())
                 playlist = HlsPlaylistParser(main, null).parse(address, readAll(factory, DataSpec(address)).inputStream())
-                pickSound(main, variant, language)?.let { sound = pieces(factory, DataSpec(UriUtil.resolveToUri(main.baseUri, it.toString())), main) }
+                val own = main.audios.filter { it.groupId == variant.audioGroupId }
+                own.forEach { a -> choices += Choice(a.format.label ?: a.name, a.format.language, a.url?.let { DataSpec(UriUtil.resolveToUri(base, it.toString())) }) }
+                chosen = pickSound(own.map { it.format }, language)
+                texts = main.subtitles.filter { variant.subtitleGroupId == null || it.groupId == variant.subtitleGroupId }.mapNotNull { t ->
+                    val from = t.url?.let { UriUtil.resolveToUri(base, it.toString()) } ?: return@mapNotNull null
+                    TvText(t.format.label ?: t.name, t.format.language, t.format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0) { subtitles(factory, from) }
+                }
             }
             val (parts, durationMs) = pieces(playlist)
             if (sounds.isNotEmpty()) {
-                val wanted = sounds.firstOrNull { sameLanguage(it.language, language) }
+                if (choices.isEmpty() && TsMixer.hasSound(Parts(factory, parts, durationMs).read(parts[0]))) choices += Choice(null, null, null)
+                val wanted = sounds.indexOfFirst { TvTracks.sameLanguage(it.language, language) }
                 // Without a preference the sound inside the video wins, if there is one.
-                if (wanted != null || sound.isEmpty() && !TsMixer.hasSound(Parts(factory, parts, durationMs).read(parts[0]))) {
-                    sound = pieces(factory, (wanted ?: sounds.first()).spec, null)
-                }
+                if (wanted >= 0) chosen = choices.size + wanted else if (chosen < 0) chosen = 0
+                sounds.forEach { choices += Choice(it.language, it.language, it.spec) }
             }
-            return Parts(factory, parts, durationMs, sound).also { it.check() }
+            val labels = TvTracks.labels(choices.map { it.name to it.language })
+            if (picked != null && picked in labels) chosen = labels.indexOf(picked)
+            val spec = choices.getOrNull(chosen)?.spec
+            val sound = if (spec == null) emptyList() else pieces(factory, spec, main.takeIf { sounds.none { it.spec === spec } })
+            return Parts(factory, parts, durationMs, sound, choices.mapIndexed { i, c -> TvTrack(labels[i], c.language, i == chosen) }, texts).also { it.check() }
+        }
+
+        /** Subtitles that come in pieces like the video, as one text. */
+        private fun subtitles(factory: DataSource.Factory, uri: Uri): String? {
+            val list = HlsPlaylistParser().parse(uri, readAll(factory, DataSpec(uri)).inputStream()) as? HlsMediaPlaylist ?: return null
+            if (list.segments.isEmpty() || list.segments.any { it.fullSegmentEncryptionKeyUri != null || it.initializationSegment != null }) return null
+            return list.segments.map { s ->
+                DataSpec.Builder().setUri(UriUtil.resolveToUri(list.baseUri, s.url)).setPosition(s.byteRangeOffset).setLength(s.byteRangeLength).build()
+            }.distinct().joinToString("\n\n") { String(readAll(factory, it), Charsets.UTF_8) }
         }
 
         /** The pieces of a sound with a playlist of its own. */
@@ -198,23 +237,15 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
         }
 
         /**
-         * The sound to add to [variant], if it comes on its own; null when it is inside the video. Same choice as on the
-         * phone: the language last picked, the main one, that of the system, the first.
+         * Which of the sounds of the stream to play, or -1 without any. Same choice as on the phone: the language last
+         * picked, the main one, that of the system, the first.
          */
-        fun pickSound(main: HlsMultivariantPlaylist, variant: HlsMultivariantPlaylist.Variant, language: String?): Uri? {
-            val group = main.audios.filter { it.groupId == variant.audioGroupId }
-            val picked = group.firstOrNull { sameLanguage(it.format.language, language) }
-                ?: group.firstOrNull { it.format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 }
-                ?: group.firstOrNull { sameLanguage(it.format.language, Locale.getDefault().language) }
-                ?: group.firstOrNull()
-            return picked?.url
-        }
-
-        /** "it", "ita" and "it-IT" are the same. */
-        private fun sameLanguage(a: String?, b: String?): Boolean {
-            if (a.isNullOrBlank() || b.isNullOrBlank()) return false
-            fun plain(s: String) = Util.normalizeLanguageCode(s).orEmpty().substringBefore('-')
-            return a.equals(b, ignoreCase = true) || plain(a) == plain(b)
+        fun pickSound(all: List<Format>, language: String?): Int {
+            fun first(which: (Format) -> Boolean) = all.indexOfFirst(which).takeIf { it >= 0 }
+            return first { TvTracks.sameLanguage(it.language, language) }
+                ?: first { it.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 }
+                ?: first { TvTracks.sameLanguage(it.language, Locale.getDefault().language) }
+                ?: if (all.isEmpty()) -1 else 0
         }
 
         fun fileMime(head: ByteArray): String? = when {

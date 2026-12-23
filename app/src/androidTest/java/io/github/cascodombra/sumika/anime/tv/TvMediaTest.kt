@@ -34,8 +34,8 @@ class TvMediaTest {
     private fun ts(mark: Int, packets: Int = 5) = ByteArray(188 * packets) { if (it % 188 == 0) 0x47 else mark.toByte() }
     private fun write(name: String, bytes: ByteArray) = File(dir, name).also { it.writeBytes(bytes) }
     private fun spec(name: String) = DataSpec(Uri.fromFile(File(dir, name)))
-    private fun open(name: String, maxHeight: Int = 1080, sounds: List<Pair<String, String>> = emptyList(), language: String? = null) =
-        TvMedia.open(FileDataSource.Factory(), spec(name), maxHeight = maxHeight, sounds = sounds.map { TvSound(spec(it.first), it.second) }, language = language)
+    private fun open(name: String, maxHeight: Int = 1080, sounds: List<Pair<String, String>> = emptyList(), language: String? = null, picked: String? = null) =
+        TvMedia.open(FileDataSource.Factory(), spec(name), maxHeight = maxHeight, sounds = sounds.map { TvSound(spec(it.first), it.second) }, language = language, picked = picked)
     /** The pieces used by TsMixerTest too. */
     private fun piece(name: String) = InstrumentationRegistry.getInstrumentation().context.assets.open("tv/$name.ts").use { it.readBytes() }
     private fun why(name: String) = assertThrows(TvUnsupported::class.java) { open(name) }.why
@@ -100,6 +100,56 @@ class TvMediaTest {
             assertTrue((open("in.m3u8", sounds = listOf("a.m3u8" to "Italian")) as TvMedia.Parts).sound.isEmpty())
             assertTrue((open("in.m3u8", sounds = listOf("a.m3u8" to "Italian"), language = "Italian") as TvMedia.Parts).sound.isNotEmpty())
         } finally { server.close() }
+    }
+
+    @Test fun soundsAndSubtitlesCanBeChosen() {
+        for (i in 0..2) write("v$i.ts", piece("v$i"))
+        for (i in 0..4) write("a$i.ts", piece("a$i"))
+        write("v.m3u8", media((0..2).joinToString("") { "#EXTINF:4,\nv$it.ts\n" }))
+        val list = media((0..3).joinToString("") { "#EXTINF:3,\na$it.ts\n" } + "#EXTINF:0.05,\na4.ts\n")
+        write("a.m3u8", list); write("b.m3u8", list)
+        write("s0.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\nCiao\n".toByteArray()); write("s1.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\nCiao\n\n00:05.000 --> 00:06.000\nMondo\n".toByteArray())
+        write("s.m3u8", media("#EXTINF:4,\ns0.vtt\n#EXTINF:8,\ns1.vtt\n"))
+        fun line(type: String, name: String, lang: String, uri: String?, main: Boolean) =
+            "#EXT-X-MEDIA:TYPE=$type,GROUP-ID=\"$type\",NAME=\"$name\",LANGUAGE=\"$lang\",DEFAULT=${if (main) "YES" else "NO"}${uri?.let { ",URI=\"$it\"" }.orEmpty()}\n"
+        write("main.m3u8", ("#EXTM3U\n" + line("AUDIO", "Italiano", "it", "a.m3u8", true) + line("AUDIO", "English", "en", "b.m3u8", false) + line("SUBTITLES", "Forced", "it", "s.m3u8", true) +
+            "#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"AUDIO\",SUBTITLES=\"SUBTITLES\"\nv.m3u8\n").toByteArray())
+        fun chosen(m: TvMedia) = (m as TvMedia.Parts).audio.map { it.label to it.selected } to m.sound.first().spec.uri.lastPathSegment
+        assertEquals(listOf("Italiano" to true, "English" to false), chosen(open("main.m3u8", language = "xx")).first)
+        assertEquals(listOf("Italiano" to false, "English" to true), chosen(open("main.m3u8", language = "eng")).first)
+        // What was chosen now wins over the language; a name that is not there does not.
+        assertEquals(listOf("Italiano" to true, "English" to false), chosen(open("main.m3u8", language = "en", picked = "Italiano")).first)
+        assertEquals(listOf("Italiano" to false, "English" to true), chosen(open("main.m3u8", language = "en", picked = "Deutsch")).first)
+        // Next to the video, as extensions give them, two alike.
+        val twins = listOf("a.m3u8" to "Italian", "b.m3u8" to "Italian")
+        assertEquals(listOf("Italian 1" to false, "Italian 2" to true), chosen(open("v.m3u8", sounds = twins, language = "Italian", picked = "Italian 2")).first)
+
+        val texts = (open("main.m3u8") as TvMedia.Parts).texts
+        assertEquals(listOf("Forced" to true), texts.map { it.label to it.main })
+        val srt = TvSubtitles.toSrt(texts.single().read()!!)!!
+        assertTrue(srt, srt.contains("00:00:01,000 --> 00:00:02,000\nCiao") && srt.contains("00:00:05,000 --> 00:00:06,000\nMondo") && !srt.contains("WEBVTT") && srt.split("Ciao").size == 2)
+        // A sound already inside is one of the choices.
+        val mixed = TvServer(home, home).run { try { get(serve(open("main.m3u8"), 0, null).first).second } finally { close() } }
+        write("whole.ts", mixed); write("in.m3u8", media("#EXTINF:12,\nwhole.ts\n"))
+        val inside = open("in.m3u8", sounds = listOf("a.m3u8" to "Italian")) as TvMedia.Parts
+        assertEquals(listOf("Track 1" to true, "Italian" to false), inside.audio.map { it.label to it.selected })
+        assertTrue((open("in.m3u8", sounds = listOf("a.m3u8" to "Italian"), picked = "Italian") as TvMedia.Parts).sound.isNotEmpty())
+        assertTrue((open("in.m3u8", sounds = listOf("a.m3u8" to "Italian"), language = "Italian", picked = "Track 1") as TvMedia.Parts).sound.isEmpty())
+    }
+
+    private fun text(name: String?, language: String?, main: Boolean = false) = TvText(name, language, main) { null }
+    private fun pick(all: List<TvText>, picked: String?, language: String?) = TvTracks.subtitle(all, TvTracks.labels(all.map { it.label to it.language }), picked, language)
+
+    @Test fun subtitlesFollowWhatWasChosen() {
+        val all = listOf(text("English", "English", main = true), text("Italian", "Italian"), text("Italian", "Italian"))
+        assertEquals("nothing chosen yet", 0, pick(all, null, null))
+        assertEquals("off wins", -1, pick(all, "Italian 2", "off"))
+        assertEquals("by language", 1, pick(all, null, "italian"))
+        assertEquals("by name between two alike", 2, pick(all, "Italian 2", "Italian"))
+        assertEquals("a name of another server", 1, pick(all, "Italiano", "Italian"))
+        assertEquals("a language it does not have", 0, pick(all, null, "French"))
+        assertEquals("only those that must be shown", -1, pick(listOf(text("a", "x")), null, null))
+        assertEquals(-1, pick(emptyList(), "a", "b"))
     }
 
     /** Android's own reader finds a picture and a sound that last as long. */
