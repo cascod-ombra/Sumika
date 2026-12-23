@@ -104,6 +104,10 @@ import io.github.cascodombra.sumika.anime.awaitInternet
 import io.github.cascodombra.sumika.anime.failure
 import io.github.cascodombra.sumika.anime.isConnectionProblem
 import io.github.cascodombra.sumika.anime.VideoOption
+import io.github.cascodombra.sumika.anime.upscale.UpscaleDecision
+import io.github.cascodombra.sumika.anime.upscale.UpscaleLevel
+import io.github.cascodombra.sumika.anime.upscale.UpscaleLimit
+import io.github.cascodombra.sumika.anime.upscale.UpscaledPlayer
 import io.github.cascodombra.sumika.anime.selectInitialVideoIndex
 import io.github.cascodombra.sumika.anime.streamChoices
 import io.github.cascodombra.sumika.anime.shouldPrefetchNextEpisode
@@ -238,6 +242,10 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val client = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
     val player: ExoPlayer = remember { engine.buildPlayer() }
     val context = LocalContext.current
+    // What the screen draws: the same player, with the GPU stage in between when a sharper picture is wanted.
+    val picture = remember { UpscaledPlayer(context.applicationContext, player) }
+    var upscale by remember { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.upscale(context)) }
+    LaunchedEffect(upscale) { picture.choice = upscale }
     // Data saving: on a metered network streams start at most at the chosen quality (read once per screen).
     val meteredCap = remember {
         if (io.github.cascodombra.sumika.net.currentNetworkCost(context) == io.github.cascodombra.sumika.net.NetworkCost.METERED) {
@@ -302,6 +310,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var sleepAtEnd by remember { mutableStateOf(false) }
     val app = context.applicationContext as io.github.cascodombra.sumika.SumikaApplication
     var inPip by remember { mutableStateOf(false) }
+    LaunchedEffect(inPip) { picture.pictureInPicture = inPip }
     var aspect by remember { mutableStateOf(Rational(16, 9)) }
     val episode = state.episode
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -365,6 +374,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             override fun onCues(cueGroup: CueGroup) { cues = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n") }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(e: PlaybackException) {
+                if (picture.recovers(e)) return
                 if (playingOffline) {
                     playingOffline = false
                 } else {
@@ -436,6 +446,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             if (dur > 0) engineScopeSave(engine, episode.id, pos, dur, privateSession)
             player.removeListener(listener)
             activeProbeJob?.cancel()
+            picture.close()
             player.release()
         }
     }
@@ -663,7 +674,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
 
     Box(Modifier.fillMaxSize()) {
         ContentFrame(
-            player = player,
+            player = picture,
             modifier = Modifier.fillMaxSize(),
             contentScale = if (fill) ContentScale.Crop else ContentScale.Fit,
         )
@@ -736,6 +747,20 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                             settings = false
                         }
                         resolutions.forEach { t -> PillChip(t.label, !auto && t.selected) { select(player, t, C.TRACK_TYPE_VIDEO); settings = false } }
+                    }
+                }
+                if (all) {
+                    SheetLabel(stringResource(R.string.player_upscale))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UpscaleLevel.entries.forEach { l ->
+                            PillChip(stringResource(upscaleName(l)), l == upscale) {
+                                upscale = l
+                                io.github.cascodombra.sumika.anime.PlayerSettings.setUpscale(context, l)
+                            }
+                        }
+                    }
+                    upscaleNote(upscale, picture.decision)?.let {
+                        Text(it, color = DarkColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
                 val subs = textChoices(tracks, C.TRACK_TYPE_TEXT)
@@ -841,6 +866,24 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
         }
     }
+}
+
+internal fun upscaleName(level: UpscaleLevel): Int = when (level) {
+    UpscaleLevel.OFF -> R.string.player_off
+    UpscaleLevel.LIGHT -> R.string.player_upscale_light
+    UpscaleLevel.HIGH -> R.string.player_upscale_high
+}
+
+/** Says why the picture is not being sharpened as asked, or what the choice costs. */
+@Composable
+private fun upscaleNote(choice: UpscaleLevel, now: UpscaleDecision): String? = when (now.limit) {
+    UpscaleLimit.NONE, UpscaleLimit.SMALL_WINDOW -> if (choice == UpscaleLevel.OFF) null else stringResource(R.string.player_upscale_cost)
+    UpscaleLimit.NOT_NEEDED -> stringResource(R.string.player_upscale_not_needed)
+    UpscaleLimit.HDR -> stringResource(R.string.player_upscale_hdr)
+    UpscaleLimit.UNSUPPORTED -> stringResource(R.string.player_upscale_unsupported)
+    UpscaleLimit.BATTERY_SAVER -> stringResource(R.string.player_upscale_saver)
+    UpscaleLimit.HEAT -> stringResource(R.string.player_upscale_heat)
+    UpscaleLimit.TOO_SLOW -> stringResource(if (now.level == UpscaleLevel.OFF) R.string.player_upscale_slow_off else R.string.player_upscale_slow_light)
 }
 
 /** Saves the last position after the screen is gone (the composition scope is already cancelled). */

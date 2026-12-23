@@ -5,6 +5,7 @@ Open-source manga and anime reader for Android. No account, no servers, no ads.
 > Status: **alpha, in development**.
 
 - Works with Tachiyomi/Mihon-compatible extensions (lib 1.6) for manga and Aniyomi-compatible extensions (lib 14–16) for anime, loaded as private extensions.
+- Optional sharper picture for low resolution episodes, drawn by the phone's GPU. Off by default.
 - No sources included: you add the extension repositories you trust.
 - Everything stays on the device; sync only uses places you own (a folder, your own cloud).
 - Distributed only through GitHub Releases.

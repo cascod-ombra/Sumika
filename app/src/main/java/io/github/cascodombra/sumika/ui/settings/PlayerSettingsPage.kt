@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.anime.PlayerSettings
+import io.github.cascodombra.sumika.anime.upscale.UpscaleLevel
+import io.github.cascodombra.sumika.ui.anime.upscaleName
 
 /** Video player options: gestures, skipping openings, autoplay, when an episode counts as watched. */
 @Composable
@@ -28,6 +30,7 @@ fun PlayerSettingsPage() {
     var autoSkip by remember { mutableStateOf(PlayerSettings.autoSkip(c)) }
     var aniSkip by remember { mutableStateOf(PlayerSettings.aniSkip(c)) }
     var brightness by remember { mutableStateOf(PlayerSettings.rememberBrightness(c)) }
+    var upscale by remember { mutableStateOf(PlayerSettings.upscale(c)) }
     var meteredQuality by remember { mutableStateOf(PlayerSettings.meteredQuality(c)) }
 
     CardGroup(stringResource(R.string.pset_group_playback)) {
@@ -39,6 +42,12 @@ fun PlayerSettingsPage() {
         }
         ChoiceValueRow(stringResource(R.string.pset_hide), null, listOf(2_000, 3_000, 4_000, 6_000, 10_000), hide, { stringResource(R.string.pset_seconds_short, it / 1000) }) {
             hide = it; PlayerSettings.setHideAfterMs(c, it)
+        }
+    }
+
+    CardGroup(stringResource(R.string.pset_group_picture)) {
+        ChoiceValueRow(stringResource(R.string.player_upscale), stringResource(R.string.pset_upscale_hint), UpscaleLevel.entries, upscale, { stringResource(upscaleName(it)) }) {
+            upscale = it; PlayerSettings.setUpscale(c, it)
         }
     }
 

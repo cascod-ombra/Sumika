@@ -2,6 +2,7 @@ package io.github.cascodombra.sumika.anime
 
 import android.content.Context
 import io.github.cascodombra.sumika.AppPrefs
+import io.github.cascodombra.sumika.anime.upscale.UpscaleLevel
 
 /** Anime player preferences. All of them work without an account or any server of ours. */
 object PlayerSettings {
@@ -62,6 +63,10 @@ object PlayerSettings {
     fun setSubBold(c: Context, v: Boolean) = p(c).edit().putBoolean("player_sub_bold", v).apply()
     fun subYellow(c: Context) = p(c).getBoolean("player_sub_yellow", false)
     fun setSubYellow(c: Context, v: Boolean) = p(c).edit().putBoolean("player_sub_yellow", v).apply()
+
+    /** Redraws low resolution episodes sharper on the GPU: "off", "light" or "high". */
+    fun upscale(c: Context): UpscaleLevel = UpscaleLevel.of(p(c).getString("player_upscale", null))
+    fun setUpscale(c: Context, v: UpscaleLevel) = p(c).edit().putString("player_upscale", v.key).apply()
 
     /** Highest stream quality on metered networks ("best" = no limit, or "1080", "720", "480", "360"). */
     fun meteredQuality(c: Context): String = p(c).getString("player_metered_quality", "720") ?: "720"

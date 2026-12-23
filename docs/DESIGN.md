@@ -20,6 +20,8 @@ rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core
   button names the chapter or episode it opens; next to it the library heart and tracking.
 - **Destructive actions** use the danger colour, stay away from harmless ones and ask first.
 - **Reader and player** are always dark (`SumikaDarkTheme`), whatever the theme.
+- **Sharper picture** (player) is off by default. When it does less than asked it says why under the choice, and
+  comes back by itself; it never interrupts the video with a message.
 
 ## Themes
 

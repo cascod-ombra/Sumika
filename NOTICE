@@ -17,3 +17,7 @@ Sumika's own helpers; signatures are kept identical so Aniyomi extensions keep l
 The player uses AndroidX Media3 (ExoPlayer), Apache License 2.0. Anime extensions that start
 a local server use NanoHTTPD (BSD 3-Clause License, Copyright 2012-2013 by Paul S. Hawke,
 2001,2005-2013 by Jarno Elonen, 2010 by Konstantinos Togias).
+
+The optional "Sharper picture" of the player (app/src/main/assets/upscaler) uses two neural
+networks from Anime4K (https://github.com/bloc97/Anime4K), MIT License, Copyright (c) 2019-2021
+bloc97. The shaders were rewritten for OpenGL ES; the licence text is in each file.

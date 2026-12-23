@@ -453,6 +453,17 @@
     <string name="player_quality">Quality</string>
     <string name="player_resolution">Resolution</string>
     <string name="player_auto">Auto</string>
+    <string name="player_upscale">Sharper picture</string>
+    <string name="player_upscale_light">Light</string>
+    <string name="player_upscale_high">High</string>
+    <string name="player_upscale_cost">Uses more battery.</string>
+    <string name="player_upscale_not_needed">Not needed: this video is already as sharp as the screen.</string>
+    <string name="player_upscale_hdr">Not available for HDR videos.</string>
+    <string name="player_upscale_unsupported">This phone cannot do it.</string>
+    <string name="player_upscale_saver">Paused while battery saver is on.</string>
+    <string name="player_upscale_heat">Lowered until the phone cools down.</string>
+    <string name="player_upscale_slow_light">Lowered to Light: High is too much for this phone.</string>
+    <string name="player_upscale_slow_off">Paused: too much for this phone.</string>
     <string name="player_subtitles">Subtitles</string>
     <string name="player_audio">Audio</string>
     <string name="player_off">Off</string>
@@ -755,6 +766,8 @@
     <string name="downloads_waiting_unmetered">Waiting for a network that isn\'t metered. \"Only on Wi-Fi\" is on and this network is metered (mobile data, a hotspot or a Wi-Fi marked as metered).</string>
     <string name="downloads_waiting_offline">Waiting for a connection. Downloads start by themselves when the device is back online.</string>
     <string name="downloads_allow_metered">Allow metered networks</string>
+    <string name="pset_group_picture">Picture</string>
+    <string name="pset_upscale_hint">Redraws low resolution episodes with cleaner lines. Uses more battery; stops by itself when it is not needed or too heavy.</string>
     <string name="pset_group_data">Data saving</string>
     <string name="pset_metered_quality">Quality on metered networks</string>
     <string name="pset_metered_quality_hint">On mobile data or a metered Wi-Fi, streams are limited to this quality to use less data. You can still pick another quality in the player. Downloaded episodes are not affected.</string>
