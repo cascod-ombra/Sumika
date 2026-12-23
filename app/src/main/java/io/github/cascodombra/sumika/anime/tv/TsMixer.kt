@@ -216,8 +216,8 @@ internal class TsMixer(private val sound: List<TsSpan>, startMs: Long, private v
         }
     }
 
-    private class Stream(val type: Int, val pid: Int, val bytes: ByteArray)
-    private class Table(val head: ByteArray, val clock: Int, val streams: List<Stream>)
+    internal class Stream(val type: Int, val pid: Int, val bytes: ByteArray)
+    internal class Table(val head: ByteArray, val clock: Int, val streams: List<Stream>)
 
     companion object {
         private const val PACKET = 188
@@ -233,7 +233,7 @@ internal class TsMixer(private val sound: List<TsSpan>, startMs: Long, private v
 
         private fun isTs(b: ByteArray) = b.size >= PACKET && b[0] == SYNC && (b.size < 2 * PACKET || b[PACKET] == SYNC)
         private fun text(b: ByteArray, at: Int, length: Int) = if (at + length > b.size) "" else String(b, at, length, Charsets.ISO_8859_1)
-        private fun pid(b: ByteArray, at: Int) = b[at + 1].toInt() and 0x1F shl 8 or (b[at + 2].toInt() and 0xFF)
+        internal fun pid(b: ByteArray, at: Int) = b[at + 1].toInt() and 0x1F shl 8 or (b[at + 2].toInt() and 0xFF)
 
         /** Whether this piece of video already has a sound inside. */
         fun hasSound(video: ByteArray): Boolean {
@@ -251,7 +251,7 @@ internal class TsMixer(private val sound: List<TsSpan>, startMs: Long, private v
         internal fun distance(a: Long, b: Long): Long = (a - b and CLOCK).let { if (it > CLOCK / 2) it - CLOCK - 1 else it }
 
         /** Where the content of a packet starts. */
-        private fun content(b: ByteArray, at: Int): Int? {
+        internal fun content(b: ByteArray, at: Int): Int? {
             val flags = b[at + 3].toInt()
             if (flags and 0x10 == 0) return null
             val start = at + 4 + if (flags and 0x20 != 0) 1 + (b[at + 4].toInt() and 0xFF) else 0
@@ -267,12 +267,12 @@ internal class TsMixer(private val sound: List<TsSpan>, startMs: Long, private v
             return b.copyOfRange(start, end - 4)
         }
 
-        private fun pmtPid(b: ByteArray, at: Int): Int? {
+        internal fun pmtPid(b: ByteArray, at: Int): Int? {
             val t = table(b, at)
             return (8..t.size - 4 step 4).firstOrNull { t[it].toInt() != 0 || t[it + 1].toInt() != 0 }?.let { t[it + 2].toInt() and 0x1F shl 8 or (t[it + 3].toInt() and 0xFF) }
         }
 
-        private fun streams(b: ByteArray, at: Int): Table {
+        internal fun streams(b: ByteArray, at: Int): Table {
             val t = table(b, at)
             val head = 12 + (t[10].toInt() and 0x0F shl 8 or (t[11].toInt() and 0xFF))
             val list = ArrayList<Stream>()

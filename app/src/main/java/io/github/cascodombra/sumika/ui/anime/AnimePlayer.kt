@@ -116,6 +116,8 @@ import io.github.cascodombra.sumika.anime.upscale.UpscaleLevel
 import io.github.cascodombra.sumika.anime.upscale.UpscaleLimit
 import io.github.cascodombra.sumika.anime.upscale.UpscaledPlayer
 import io.github.cascodombra.sumika.anime.selectInitialVideoIndex
+import io.github.cascodombra.sumika.anime.tv.TsShape
+import io.github.cascodombra.sumika.anime.tv.TvShape
 import io.github.cascodombra.sumika.anime.tv.AwakeLifecycle
 import io.github.cascodombra.sumika.anime.tv.TvDevice
 import io.github.cascodombra.sumika.anime.tv.TvEnd
@@ -340,6 +342,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val privatePlayback = privateSession != null
     val holdToSpeed = remember { io.github.cascodombra.sumika.anime.PlayerSettings.holdSpeed(context) }
     var speed by remember { mutableFloatStateOf(io.github.cascodombra.sumika.AppPrefs.playerSpeed(context)) }
+    var shape by remember { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.tvShape(context)) }
     var sheetMode by remember { mutableStateOf(SheetMode.ALL) }
     var buffered by remember { mutableLongStateOf(0L) }
     var upNext by remember { mutableStateOf(false) }
@@ -544,6 +547,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         old?.release()
     }
 
+    val shapeFixed = stringResource(R.string.player_tv_shape_fixed)
+    val shapeFull = stringResource(R.string.player_tv_shape_full)
     val obstacles = mapOf(
         TvObstacle.FORMAT to stringResource(R.string.player_tv_format),
         TvObstacle.SEPARATE_AUDIO to stringResource(R.string.player_tv_audio),
@@ -553,6 +558,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     suspend fun sendToTv(screen: TvPlayer, from: Long, play: Boolean, open: suspend () -> Pair<TvMedia, String?>) {
         try {
             val (media, subtitles) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { open() }
+            screen.shape = shape
             screen.load(media, state.anime.title + " - " + episode.name, subtitles, from, maxOf(duration, episode.durationMs), play)
             handledRetry = retryTick
             carry = null
@@ -888,6 +894,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 television = target?.device?.name,
                 televisionReady = target != null && everPlayed && !buffering,
                 televisionVolume = televisionVolume,
+                televisionShape = stringResource(if (shape == TvShape.FILL && tv?.aspect != null) R.string.player_tv_shape_fill else R.string.player_tv_shape_fit),
             ),
             a = OverlayActions(
                 back = onBack,
@@ -898,7 +905,18 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     val t = (live().currentPosition + d).coerceIn(0L, live().duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
                     live().seekTo(t); position = t
                 },
-                toggleFill = { fill = !fill },
+                toggleFill = {
+                    val screen = tv
+                    val aspect = screen?.aspect
+                    if (screen == null) fill = !fill
+                    else if (aspect == null) notice = shapeFixed
+                    else if (TsShape.fills(aspect)) notice = shapeFull
+                    else {
+                        shape = if (shape == TvShape.FIT) TvShape.FILL else TvShape.FIT
+                        io.github.cascodombra.sumika.anime.PlayerSettings.setTvShape(context, shape)
+                        screen.shape = shape
+                    }
+                },
                 pip = activity?.takeIf { target == null }?.let { act -> { runCatching { act.enterPictureInPictureMode(pipParams()) } } },
                 holdSpeed = { on -> player.setPlaybackSpeed(if (on) HOLD_SPEED else speed) },
                 sheet = { sheetMode = it; settings = true },

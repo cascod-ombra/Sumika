@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 @OptIn(UnstableApi::class)
 internal class TvServer(address: InetAddress, private val client: InetAddress) {
-    private class Served(val media: TvMedia, val first: Int, val subtitles: ByteArray?)
+    private class Served(val media: TvMedia, val first: Int, val shape: TvShape, val subtitles: ByteArray?)
 
     private val socket = ServerSocket(0, 8, address)
     private val secret = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
@@ -54,12 +54,12 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
 
     /** Replaces what is on offer; returns the address of the video and, if any, of the subtitles. */
     @Synchronized
-    fun serve(media: TvMedia, first: Int, subtitles: String?): Pair<String, String?> {
+    fun serve(media: TvMedia, first: Int, subtitles: String?, shape: TvShape = TvShape.FIT): Pair<String, String?> {
         val n = ++count
         served.clear()
         // Whatever still hangs on the previous video.
         open.forEach { runCatching { it.close() } }
-        served[n] = Served(media, first, subtitles?.toByteArray())
+        served[n] = Served(media, first, shape, subtitles?.toByteArray())
         val name = when (media.mime) { "video/mp4" -> "video.mp4"; "video/x-matroska" -> "video.mkv"; "video/webm" -> "video.webm"; else -> "video.ts" }
         return "$root/$n/$name" to subtitles?.let { "$root/$n/video.srt" }
     }
@@ -100,21 +100,21 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
         when (val media = item.media) {
             is TvMedia.Parts -> {
                 out.head("200 OK", *common, "Accept-Ranges: none")
-                if (!onlyHeaders) parts(media, item.first, out)
+                if (!onlyHeaders) parts(media, item.first, item.shape, out)
             }
             is TvMedia.File -> file(media, headers["range"], common, onlyHeaders, out)
         }
         out.flush()
     }
 
-    private fun parts(media: TvMedia.Parts, first: Int, out: OutputStream) {
+    private fun parts(media: TvMedia.Parts, first: Int, shape: TvShape, out: OutputStream) {
         // Small phones give an app little memory.
         val ahead = Ahead(minOf(AHEAD_PARTS, Runtime.getRuntime().maxMemory() / 8))
         val since = System.nanoTime()
         var sent = 0L
         val sourceMs = AtomicLong()
         try {
-            ahead.run({ put -> media.forEachFrom(first, { get ->
+            ahead.run({ put -> media.forEachFrom(first, shape, { get ->
                 patiently(ahead) { val asked = System.nanoTime(); get().also { sourceMs.addAndGet((System.nanoTime() - asked) / 1_000_000) } }
             }, put) }) { out.write(it); sent += it.size }
         } finally {

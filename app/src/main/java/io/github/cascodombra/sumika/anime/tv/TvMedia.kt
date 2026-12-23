@@ -51,19 +51,24 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
     class Parts(factory: DataSource.Factory, val parts: List<TvPart>, val durationMs: Long, val sound: List<TvPart> = emptyList()) : TvMedia(factory, "video/mpeg") {
         private val keys = HashMap<Uri, ByteArray>()
 
+        /** How wide the picture is for its height; null if its shape cannot be changed. Known after [check]. */
+        var aspect: Double? = null
+            private set
+
         fun indexAt(ms: Long): Int = parts.indexOfLast { it.startMs <= ms }.coerceAtLeast(0)
 
         /**
          * Gives the pieces from [first] on as the television must get them. [patiently] tries again what does not load; it
          * is called from several threads.
          */
-        fun forEachFrom(first: Int, patiently: (() -> ByteArray) -> ByteArray, send: (ByteArray) -> Unit) {
+        fun forEachFrom(first: Int, shape: TvShape, patiently: (() -> ByteArray) -> ByteArray, send: (ByteArray) -> Unit) {
             Together(parts.size, AT_ONCE) { i, slowDown -> patiently { slowerAfter(slowDown) { read(parts[i]) } } }.use { pictures ->
                 Together(sound.size, AT_ONCE) { i, slowDown -> patiently { slowerAfter(slowDown) { plain(sound[i]) } } }.use { sounds ->
                     val mixer = if (sound.isEmpty()) null else mixer(first, sounds::get)
+                    val shaper = TsShape(shape)
                     for (i in first until parts.size) {
                         val video = pictures[i]
-                        send(mixer?.mix(video, parts[i].span, last = i == parts.lastIndex) ?: video)
+                        send(shaper.apply(mixer?.mix(video, parts[i].span, last = i == parts.lastIndex) ?: video))
                     }
                 }
             }
@@ -76,6 +81,8 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
         /** Fails if this cannot go to a television. */
         fun check() {
             val video = read(parts[0])
+            // A stream too odd for this still plays as it is.
+            aspect = runCatching { TsShape.aspect(video) }.getOrNull()
             if (sound.isEmpty()) return
             try { mixer(0) { plain(sound[it]) }.mix(video, parts[0].span) } catch (e: NotMixable) {
                 Log.w("TvMedia", "The sound cannot go with the video: ${e.message}")

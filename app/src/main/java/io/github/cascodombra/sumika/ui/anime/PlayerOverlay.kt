@@ -113,6 +113,8 @@ internal class OverlayState(
     val televisionReady: Boolean = false,
     /** Its volume, 0 to 1; null when it does not say. */
     val televisionVolume: Float? = null,
+    /** How the picture sits on it. */
+    val televisionShape: String = "",
 )
 
 internal class OverlayActions(
@@ -331,7 +333,7 @@ internal fun PlayerOverlay(
                         if (s.television == null) {
                             ActionPill(SumikaIcons.Speed, formatSpeed(s.speed)) { a.sheet(SheetMode.SPEED) }
                             ActionPill(SumikaIcons.Aspect, stringResource(R.string.player_resize_short), onClick = a.toggleFill)
-                        }
+                        } else if (s.televisionReady) ActionPill(SumikaIcons.Aspect, s.televisionShape, onClick = a.toggleFill)
                         if (s.skip == null) ActionPill(SumikaIcons.FastForward, "+${s.introSeconds}s") { a.seekBy(s.introSeconds * 1000L) }
                         if (s.sleeping) Icon(SumikaIcons.Moon, stringResource(R.string.player_sleep), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
                         Spacer(Modifier.weight(1f))

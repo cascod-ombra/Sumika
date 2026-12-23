@@ -26,7 +26,7 @@ rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core
   episode, downloads) the button is *Verify*. It opens the site inside Sumika (`SiteDoor`), closes by itself
   once the site lets us in, and what had failed starts again. Sumika never answers the check for the reader.
 - **Holding a finger**: on a page it opens *Save / Share*, on a video it plays at 2x until the finger lifts.
-  The player has no vertical drags: volume is a line in its bottom row (the television's while one plays) and
+  The player has no vertical drags: volume is a line in its bottom row (the television's while one plays), Fit/Fill is one tap there and on a television alike, and
   brightness is the system's. A hold is never the only way: Share is also above the page bar, speed is also in the player's own sheet.
 - **Bookmarks**: a small solid mark on the row. The filter in the chapters' header is there only when the
   series has a bookmark, and everything in that header acts on the chapters it shows.

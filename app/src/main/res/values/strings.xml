@@ -767,6 +767,10 @@
     <string name="player_tv_searching">Looking for TVs…</string>
     <string name="player_tv_none">No TV found. Turn it on and connect it to the same Wi-Fi. With a VPN, allow access to the local network.</string>
     <string name="player_tv_no_wifi">Connect to the same Wi-Fi as the TV.</string>
+    <string name="player_tv_shape_fit">Fit</string>
+    <string name="player_tv_shape_fill">Fill</string>
+    <string name="player_tv_shape_full">This video already fills the TV.</string>
+    <string name="player_tv_shape_fixed">The shape of this video can\'t be changed on the TV.</string>
     <string name="player_tv_again">Search again</string>
     <string name="player_tv_no_seek">The TV can\'t jump inside this video</string>
     <string name="player_tv_stopped">Stopped on the TV</string>

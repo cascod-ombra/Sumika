@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.anime
 
+import io.github.cascodombra.sumika.anime.tv.TvShape
 import android.content.Context
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.anime.upscale.UpscaleLevel
@@ -62,6 +63,10 @@ object PlayerSettings {
     /** Redraws low resolution episodes sharper on the GPU: "off", "light" or "high". */
     fun upscale(c: Context): UpscaleLevel = UpscaleLevel.of(p(c).getString("player_upscale", null))
     fun setUpscale(c: Context, v: UpscaleLevel) = p(c).edit().putString("player_upscale", v.key).apply()
+
+    /** How a picture of another shape sits on a television. */
+    internal fun tvShape(c: Context): TvShape = p(c).getString("player_tv_shape", null).let { v -> TvShape.entries.firstOrNull { it.name == v } } ?: TvShape.FIT
+    internal fun setTvShape(c: Context, v: TvShape) = p(c).edit().putString("player_tv_shape", v.name).apply()
 
     /** Highest stream quality on metered networks ("best" = no limit, or "1080", "720", "480", "360"). */
     fun meteredQuality(c: Context): String = p(c).getString("player_metered_quality", "720") ?: "720"

@@ -41,6 +41,19 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
     private var title = ""
     private var subtitles: String? = null
     private var play = false
+
+    /** Setting it starts the stream again from about where it was. */
+    var shape = TvShape.FIT
+        set(value) {
+            if (field == value) return
+            field = value
+            if (canChange && phase != Player.STATE_ENDED && phase != Player.STATE_IDLE) send(spotNow())
+        }
+
+    private val canChange get() = aspect?.let { !TsShape.fills(it) } == true
+
+    /** How wide the picture is for its height; null if its shape cannot be changed. */
+    val aspect: Double? get() = (media as? TvMedia.Parts)?.aspect
     private var phase = Player.STATE_IDLE
     private var length = 0L
     /** Where the stream now on the television starts in the episode. */
@@ -118,7 +131,8 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
         loading = scope.launch {
             try {
                 val shift = base
-                val (video, subs) = withContext(Dispatchers.IO) { server.serve(media, first, subtitles?.let { TvSubtitles.toSrt(it, shift) }) }
+                val shape = if (canChange) shape else TvShape.FIT
+                val (video, subs) = withContext(Dispatchers.IO) { server.serve(media, first, subtitles?.let { TvSubtitles.toSrt(it, shift) }, shape) }
                 withContext(line) {
                     // Many televisions refuse a new video while one is on.
                     runCatching { remote.stop() }
