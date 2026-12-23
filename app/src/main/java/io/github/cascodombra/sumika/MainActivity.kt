@@ -12,7 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.cascodombra.sumika.anime.tv.AwakeLifecycle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaTheme
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.data.Incognito
@@ -42,7 +44,10 @@ class MainActivity : FragmentActivity() {
         openUpdates.value = intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) == true
         // Show the launch logo only on a real start when unlocked, never after rotation or while locked.
         val showSplashOnStart = savedInstanceState == null && !AppLock.locked.value
-        setContent {
+        setContent(
+            // Goes on with the phone locked while a television plays, see AwakeLifecycle.
+            parent = window.decorView.createLifecycleAwareWindowRecomposer(lifecycle = AwakeLifecycle(this).lifecycle),
+        ) {
             val locked by AppLock.locked.collectAsStateWithLifecycle()
             val lockError by AppLock.lockError.collectAsStateWithLifecycle()
             val stateHolder = rememberSaveableStateHolder()

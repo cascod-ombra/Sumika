@@ -10,6 +10,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -31,6 +33,9 @@ import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.anime.download.AnimeDownloads
 import io.github.cascodombra.sumika.anime.download.episodeCacheKeyFactory
+import io.github.cascodombra.sumika.anime.tv.TvMedia
+import io.github.cascodombra.sumika.anime.tv.TvObstacle
+import io.github.cascodombra.sumika.anime.tv.TvUnsupported
 import io.github.cascodombra.sumika.data.AnimeEntity
 import io.github.cascodombra.sumika.data.EpisodeEntity
 import io.github.cascodombra.sumika.data.SumikaDatabase
@@ -236,6 +241,50 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         .setHandleAudioBecomingNoisy(true)
         .build()
 
+    /** Reads a video and everything around it with the source's own client and headers. */
+    private fun streamData(video: Video, client: OkHttpClient, privatePlayback: Boolean): DataSource.Factory {
+        val headers = video.headers?.toMultimap()?.mapValues { it.value.joinToString(", ") }.orEmpty()
+        // DefaultDataSource sends http(s) through the shared client and also reads file:, content: and data: URIs.
+        val upstream = DefaultDataSource.Factory(
+            context,
+            OkHttpDataSource.Factory(playbackClient(client)).setDefaultRequestProperties(headers),
+        )
+        return if (privatePlayback) upstream else CacheDataSource.Factory()
+            .setCache(videoCache())
+            .setUpstreamDataSourceFactory(upstream)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /** A video ready for a television, with its subtitles as text if it has any in a file. Blocks. */
+    internal fun tvStream(video: Video, client: OkHttpClient, privatePlayback: Boolean): Pair<TvMedia, String?> {
+        if (video.audioTracks.any { it.url.isNotBlank() }) throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
+        val data = streamData(video, client, privatePlayback)
+        val tracks = video.subtitleTracks.filter { it.url.isNotBlank() }
+        val chosen = tvSubtitle(tracks.map { it.lang })?.let { tracks[it] }
+        return TvMedia.open(data, DataSpec(Uri.parse(video.videoUrl))) to chosen?.let { subtitleText(data, Uri.parse(it.url)) }
+    }
+
+    /** The same for a downloaded episode; null if it is not on the phone. */
+    internal suspend fun tvDownload(episodeId: Long): Pair<TvMedia, String?>? {
+        val meta = downloads.meta(episodeId) ?: return null
+        if (meta.audioTracks.any { it.url.isNotBlank() }) throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
+        val data = downloadedData(episodeId, meta)
+        val spec = DataSpec.Builder().setUri(Uri.parse(meta.request.uri)).setKey(meta.request.customCacheKey).build()
+        val tracks = meta.subtitles.filter { File(it.path).isFile }
+        val chosen = tvSubtitle(tracks.map { it.lang })?.let { tracks[it] }
+        return TvMedia.open(data, spec, meta.request.streamKeys.map { it.toStreamKey() }, Int.MAX_VALUE) to chosen?.let { runCatching { File(it.path).readText() }.getOrNull() }
+    }
+
+    /** Same choice as on the phone: the last language picked, otherwise the first; null with subtitles off. */
+    private fun tvSubtitle(languages: List<String>): Int? {
+        val wanted = PlayerSettings.subtitleLanguage(context)
+        if (wanted == "off" || languages.isEmpty()) return null
+        return languages.indexOfFirst { it.equals(wanted, ignoreCase = true) }.coerceAtLeast(0)
+    }
+
+    private fun subtitleText(data: DataSource.Factory, uri: Uri): String? =
+        runCatching { String(TvMedia.readAll(data, DataSpec(uri)), Charsets.UTF_8) }.onFailure { Log.w(TAG, "No subtitles for the TV", it) }.getOrNull()
+
     /**
      * Media source for a video: the source's own client (cookies, Cloudflare) wrapped in the shared
      * playback pool/timeouts plus the video's headers, through the shared LRU video cache. External
@@ -249,17 +298,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         privatePlayback: Boolean = false,
         audioMimes: Map<String, String?> = emptyMap(),
     ): MediaSource {
-        val headers = video.headers?.toMultimap()?.mapValues { it.value.joinToString(", ") }.orEmpty()
-        val sharedClient = playbackClient(client)
-        // DefaultDataSource sends http(s) through the shared client and also reads file:, content: and data: URIs.
-        val upstream = DefaultDataSource.Factory(
-            context,
-            OkHttpDataSource.Factory(sharedClient).setDefaultRequestProperties(headers),
-        )
-        val data = if (privatePlayback) upstream else CacheDataSource.Factory()
-            .setCache(videoCache())
-            .setUpstreamDataSourceFactory(upstream)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val data = streamData(video, client, privatePlayback)
         val factory = DefaultMediaSourceFactory(data)
         val subtitles = video.subtitleTracks.filter { it.url.isNotBlank() }.mapIndexed { i, t ->
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(t.url))
@@ -281,6 +320,24 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         return if (audio.isEmpty()) main else MergingMediaSource(main, *audio.toTypedArray())
     }
 
+    /** Reads a download from the phone, and from the network only what is missing. */
+    private suspend fun downloadedData(episodeId: Long, meta: io.github.cascodombra.sumika.anime.download.EpisodeDownloadMeta): CacheDataSource.Factory {
+        val episode = library.episode(episodeId)
+        val anime = episode?.let { library.animeOnce(it.animeId) }
+        val source = anime?.let { library.source(it.source) }
+        val client = playbackClient((source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client)
+        val upstream = DefaultDataSource.Factory(
+            context,
+            OkHttpDataSource.Factory(client).setDefaultRequestProperties(meta.headers),
+        )
+        return CacheDataSource.Factory()
+            .setCache(downloads.downloadCache())
+            .setCacheKeyFactory(episodeCacheKeyFactory(episodeId))
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(0)
+    }
+
     /**
      * Builds an offline-first [MediaSource] from a completed episode download: reads from the
      * dedicated download cache (with shared upstream client/headers so any missing segment can
@@ -290,21 +347,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
     suspend fun downloadedMediaSource(episodeId: Long): MediaSource? {
         if (!downloadsLazy.isInitialized() && !AnimeDownloads.metaFile(context, episodeId).exists()) return null
         val meta = downloads.meta(episodeId) ?: return null
-        val episode = library.episode(episodeId)
-        val anime = episode?.let { library.animeOnce(it.animeId) }
-        val source = anime?.let { library.source(it.source) }
-        val client = playbackClient((source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client)
-        val upstream = DefaultDataSource.Factory(
-            context,
-            OkHttpDataSource.Factory(client).setDefaultRequestProperties(meta.headers),
-        )
-        val data = CacheDataSource.Factory()
-            .setCache(downloads.downloadCache())
-            .setCacheKeyFactory(episodeCacheKeyFactory(episodeId))
-            .setUpstreamDataSourceFactory(upstream)
-            .setCacheWriteDataSinkFactory(null)
-            .setFlags(0)
-        val factory = DefaultMediaSourceFactory(data)
+        val factory = DefaultMediaSourceFactory(downloadedData(episodeId, meta))
         val item = meta.request.toDownloadRequest().toMediaItem(MediaItem.Builder())
         val main = factory.createMediaSource(item)
         // Read local subtitle files directly through DefaultDataSource instead of the download

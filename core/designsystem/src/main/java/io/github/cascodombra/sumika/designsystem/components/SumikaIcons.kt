@@ -515,6 +515,13 @@ object SumikaIcons {
         )
     }
 
+    /** A television with waves coming in: play there. */
+    val Tv: ImageVector by lazy {
+        sumikaIcon("Tv",
+            lines = "M3.5 8.6V7.4A2.4 2.4 0 0 1 5.9 5H18.1A2.4 2.4 0 0 1 20.5 7.4V16.6A2.4 2.4 0 0 1 18.1 19H14M3.5 18.9H3.6M3.5 15.4A3.6 3.6 0 0 1 7.1 19M3.5 11.9A7.1 7.1 0 0 1 10.6 19",
+        )
+    }
+
     val Sliders: ImageVector by lazy {
         sumikaIcon("Sliders",
             shape = "M12.6 7.4A2.4 2.4 0 1 0 17.4 7.4A2.4 2.4 0 1 0 12.6 7.4ZM6.6 16.6A2.4 2.4 0 1 0 11.4 16.6A2.4 2.4 0 1 0 6.6 16.6Z",

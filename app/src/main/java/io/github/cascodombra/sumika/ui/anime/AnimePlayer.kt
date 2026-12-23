@@ -112,6 +112,15 @@ import io.github.cascodombra.sumika.anime.upscale.UpscaleLevel
 import io.github.cascodombra.sumika.anime.upscale.UpscaleLimit
 import io.github.cascodombra.sumika.anime.upscale.UpscaledPlayer
 import io.github.cascodombra.sumika.anime.selectInitialVideoIndex
+import io.github.cascodombra.sumika.anime.tv.AwakeLifecycle
+import io.github.cascodombra.sumika.anime.tv.TvDevice
+import io.github.cascodombra.sumika.anime.tv.TvEnd
+import io.github.cascodombra.sumika.anime.tv.TvLink
+import io.github.cascodombra.sumika.anime.tv.TvMedia
+import io.github.cascodombra.sumika.anime.tv.TvObstacle
+import io.github.cascodombra.sumika.anime.tv.TvPlayer
+import io.github.cascodombra.sumika.anime.tv.TvService
+import io.github.cascodombra.sumika.anime.tv.TvUnsupported
 import io.github.cascodombra.sumika.anime.streamChoices
 import io.github.cascodombra.sumika.anime.shouldPrefetchNextEpisode
 import io.github.cascodombra.sumika.data.AnimeEntity
@@ -123,7 +132,9 @@ import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -143,6 +154,9 @@ private sealed interface Load {
 
 /** One choosable audio or subtitle track of the current video. */
 private data class TrackChoice(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean, val language: String? = null)
+
+/** The television chosen by the user. */
+private data class TvTarget(val device: TvDevice)
 
 private const val PIP_ACTION = "io.github.cascodombra.sumika.PIP_PLAY_PAUSE"
 
@@ -186,8 +200,21 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
         }
     }
 
-    // Full screen, landscape, screen kept on while the player is open; all restored on the way out.
+    // The television in use, kept from one episode to the next. The phone may go to sleep meanwhile.
+    var tv by remember { mutableStateOf<TvTarget?>(null) }
     val view = LocalView.current
+    LaunchedEffect(tv == null) { view.keepScreenOn = tv == null }
+    DisposableEffect(tv) {
+        val target = tv ?: return@DisposableEffect onDispose { }
+        TvService.start(context, target.device.name)
+        AwakeLifecycle.keep = true
+        onDispose {
+            TvService.stop(context)
+            AwakeLifecycle.keep = false
+        }
+    }
+
+    // Full screen, landscape, screen kept on while the player is open; all restored on the way out.
     DisposableEffect(activity) {
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
@@ -225,6 +252,8 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
                 activity,
                 onBack,
                 onEpisode = { AnimeNav.play(engine, it) },
+                target = tv,
+                onTarget = { tv = it },
             )
         }
         if (load !is Load.Ready) {
@@ -238,7 +267,7 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Activity?, onBack: () -> Unit, onEpisode: (Long) -> Unit) {
+private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Activity?, onBack: () -> Unit, onEpisode: (Long) -> Unit, target: TvTarget?, onTarget: (TvTarget?) -> Unit) {
     val library = engine.library
     val scope = rememberCoroutineScope()
     val source = library.source(state.anime.source)
@@ -319,6 +348,13 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val lifecycleOwner = LocalLifecycleOwner.current
     val next by rememberUpdatedState(state.next)
 
+    // The television, when the episode plays there. Everything below that acts on playback goes through live().
+    var tv by remember { mutableStateOf<TvPlayer?>(null) }
+    fun live(): Player = tv ?: player
+    // Where to go on, and whether to play, when the episode moves between phone and television.
+    var carry by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
+    var card by remember { mutableStateOf<NowPlaying?>(null) }
+
     fun forgetProbes() {
         activeProbeJob?.cancel()
         probedMimeOverride = null
@@ -349,11 +385,13 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     fun togglePlay() {
         when {
             error != null -> { fallback.reset(); retry() }
-            player.isPlaying -> player.pause()
-            else -> { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }
+            live().playWhenReady && live().playbackState != Player.STATE_ENDED -> live().pause()
+            else -> live().let { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0); it.play() }
         }
     }
     val togglePlayNow by rememberUpdatedState(::togglePlay)
+
+    var tvListener by remember { mutableStateOf<Player.Listener?>(null) }
 
     // Player lifecycle: listener, resume position, release with the screen.
     DisposableEffect(player) {
@@ -366,10 +404,10 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     everPlayed = true
                     pendingProbeError = null
                     activeProbeJob?.cancel()
-                    duration = player.duration.coerceAtLeast(0)
+                    duration = live().duration.coerceAtLeast(0)
                 }
                 if (s == Player.STATE_ENDED) {
-                    scope.launch { library.saveProgress(episode.id, player.duration, player.duration, privateSession) }
+                    scope.launch { library.saveProgress(episode.id, live().duration, live().duration, privateSession) }
                     if (sleepAtEnd) { sleepAtEnd = false; controls = true }
                     else if (next != null && autoplay) upNext = true else controls = true
                 }
@@ -377,6 +415,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             override fun onCues(cueGroup: CueGroup) { cues = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n") }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(e: PlaybackException) {
+                if (tv != null) return
                 if (picture.recovers(e)) return
                 if (playingOffline) {
                     playingOffline = false
@@ -414,6 +453,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
         }
         player.addListener(listener)
+        // Only one of the two ever plays: the same listener serves both.
+        tvListener = listener
         player.setPlaybackSpeed(speed)
         // Last audio and subtitle languages chosen are preferred again.
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply {
@@ -444,25 +485,111 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0 }?.let { io.github.cascodombra.sumika.anime.PlayerSettings.setBrightness(context, it) }
             }
             activity?.resetPlayerBrightness()
-            val pos = player.currentPosition
-            val dur = player.duration
+            val pos = tv?.resumePoint ?: player.currentPosition
+            val dur = live().duration
             if (dur > 0) engineScopeSave(engine, episode.id, pos, dur, privateSession)
             player.removeListener(listener)
             activeProbeJob?.cancel()
             picture.close()
             player.release()
+            tv?.release()
+            TvService.onRemoved = null
+        }
+    }
+
+    // From the phone to the television and back.
+    val tvStopped = stringResource(R.string.player_tv_stopped)
+    val tvLost = stringResource(R.string.player_tv_lost)
+    val tvRefused = stringResource(R.string.player_tv_refused)
+    val tvNoSeek = stringResource(R.string.player_tv_no_seek)
+    var reload by remember { mutableIntStateOf(0) }
+    val onTargetNow by rememberUpdatedState(onTarget)
+    LaunchedEffect(target) {
+        if (target == null && tv == null) return@LaunchedEffect
+        val from = live()
+        val old = tv
+        val new = target?.let { t ->
+            TvLink.connect(context, t.device, onNoSeek = { notice = tvNoSeek; controls = true }) { why ->
+                carry = (tv?.resumePoint ?: live().currentPosition) to false
+                notice = when (why) { TvEnd.STOPPED_THERE -> tvStopped; TvEnd.LOST -> tvLost; TvEnd.REFUSED -> tvRefused }
+                controls = true
+                onTargetNow(null)
+            }
+        }
+        if (target != null && new == null) {
+            // Off the network: the phone goes on by itself.
+            notice = tvLost
+            if (old == null && from.mediaItemCount == 0) reload++
+            onTargetNow(null)
+            return@LaunchedEffect
+        }
+        // Between two episodes nothing has been loaded yet: the usual resume point applies.
+        // Choosing a television means "play there": loaded and paused, most show nothing at all.
+        if (from.mediaItemCount > 0) carry = (old?.resumePoint ?: from.currentPosition) to (from.playWhenReady || target != null)
+        if (new != null) {
+            player.stop()
+            player.clearMediaItems()
+            tracks = Tracks.EMPTY
+            cues = ""
+            tvListener?.let(new::addListener)
+        }
+        tv = new
+        TvService.onRemoved = new?.let { p -> { p.release() } }
+        card?.moveTo(new ?: player, new != null)
+        old?.release()
+    }
+
+    val obstacles = mapOf(
+        TvObstacle.FORMAT to stringResource(R.string.player_tv_format),
+        TvObstacle.SEPARATE_AUDIO to stringResource(R.string.player_tv_audio),
+        TvObstacle.PROTECTED to stringResource(R.string.player_tv_protected),
+        TvObstacle.LIVE to stringResource(R.string.player_tv_live),
+    )
+    suspend fun sendToTv(screen: TvPlayer, from: Long, play: Boolean, open: suspend () -> Pair<TvMedia, String?>) {
+        try {
+            val (media, subtitles) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { open() }
+            screen.load(media, state.anime.title + " - " + episode.name, subtitles, from, maxOf(duration, episode.durationMs), play)
+            handledRetry = retryTick
+            carry = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TvUnsupported) {
+            // Replaced meanwhile by another video or by the phone: no longer anybody's problem.
+            currentCoroutineContext().ensureActive()
+            // The phone plays more than a television does: it goes on there.
+            notice = obstacles[e.why]
+            carry = from to play
+            onTarget(null)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            val status = generateSequence<Throwable>(e) { it.cause }.take(10).filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+            failure = if (status == null && isConnectionProblem(e)) PlaybackFailure.NETWORK else io.github.cascodombra.sumika.anime.playbackFailure(0, status)
+            error = e.message ?: e.javaClass.simpleName
+            carry = from to play
+            buffering = false
         }
     }
 
     // (Re)load immediately when offline mode or chosen video changes without blocking on MIME probing.
     // When the URL does not identify its container/playlist, probe in parallel and switch if HLS/DASH.
-    LaunchedEffect(playingOffline, videoIndex, probedMimeOverride, probedAudioMimes, retryTick) {
+    LaunchedEffect(playingOffline, videoIndex, probedMimeOverride, probedAudioMimes, retryTick, tv, reload) {
         activeProbeJob?.cancel()
         playbackReady = false
-        val keep = player.currentPosition.takeIf { player.mediaItemCount > 0 && it > 0 }
+        // The television is chosen, but the previous episode's is still being let go.
+        if (target != null && tv == null) return@LaunchedEffect
+        val moved = carry
+        val keep = (moved?.first ?: (tv?.resumePoint ?: player.currentPosition).takeIf { live().mediaItemCount > 0 })?.takeIf { it > 0 }
+        val resume = keep ?: episode.positionMs.takeIf { !episode.seen && it > 0 && (episode.durationMs == 0L || it < episode.durationMs * 0.95) } ?: 0L
+        val play = moved?.second ?: (handledRetry == retryTick || playAfterRetry)
+        val screen = tv
         error = null
         failure = null
+        if (screen != null) buffering = true
         val sourceToPlay = if (playingOffline && state.offlineSource != null) {
+            if (screen != null) {
+                sendToTv(screen, resume, play) { engine.tvDownload(episode.id) ?: throw java.io.IOException("Not on this device") }
+                return@LaunchedEffect
+            }
             state.offlineSource
         } else {
             val videos = streamVideos.ifEmpty {
@@ -493,6 +620,10 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 return@LaunchedEffect
             }
             val option = videos[videoIndex]
+            if (screen != null) {
+                sendToTv(screen, resume, play) { engine.tvStream(option.video, client, privatePlayback) }
+                return@LaunchedEffect
+            }
             val hint = AnimeEngine.inferMimeHint(option.video.videoUrl)
             val effectiveMime = probedMimeOverride ?: hint.mime
             // External audio tracks are often HLS playlists from links without ".m3u8" too: opened as a
@@ -525,11 +656,11 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         }
         player.setMediaSource(sourceToPlay)
         player.prepare()
-        val resume = keep ?: episode.positionMs.takeIf { !episode.seen && it > 0 && (episode.durationMs == 0L || it < episode.durationMs * 0.95) } ?: 0L
         if (resume > 0) player.seekTo(resume)
         // Links can take a while: by now the user may have left the app, and nothing must play there.
-        player.playWhenReady = (handledRetry == retryTick || playAfterRetry) && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        player.playWhenReady = play && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         handledRetry = retryTick
+        carry = null
     }
 
     // The connection dropped: start again by itself when it is back, with the player on screen.
@@ -541,13 +672,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         if (why == PlaybackFailure.NETWORK) {
             // A server that never played, with others to choose from, is given up sooner.
             val patient = everPlayed || streamVideos.size < 2
-            val wait = if (patient) autoResume.nextDelayMs(player.currentPosition) else autoResume.nextDelayMs(player.currentPosition, limit = 1)
+            val wait = if (patient) autoResume.nextDelayMs(live().currentPosition) else autoResume.nextDelayMs(live().currentPosition, limit = 1)
             if (wait != null) {
                 resuming = true
                 awaitInternet(context)
                 delay(wait)
-                lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
-                retry(play = player.playWhenReady)
+                // A television goes on with the phone locked.
+                if (tv == null) lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+                retry(play = live().playWhenReady)
                 return@LaunchedEffect
             }
         }
@@ -556,12 +688,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         when (val step = fallback.next(serverOptions(streamVideos), videoIndex, why, meteredCap)) {
             FallbackStep.GiveUp -> {}
             FallbackStep.Refresh -> {
-                lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
-                retry(play = player.playWhenReady)
+                // A television goes on with the phone locked.
+                if (tv == null) lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+                retry(play = live().playWhenReady)
             }
             is FallbackStep.Switch -> {
-                lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
-                playAfterRetry = player.playWhenReady
+                // A television goes on with the phone locked.
+                if (tv == null) lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+                playAfterRetry = live().playWhenReady
                 notice = switchingText.format(streamVideos[step.index].label)
                 useStream(step.index)
                 retryTick++
@@ -582,10 +716,11 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             val uiVisible = controls || settings
             delay(if (uiVisible) 500L else 1_000L)
             val now = System.currentTimeMillis()
-            position = player.currentPosition
-            if (uiVisible) buffered = player.bufferedPosition
-            if (player.duration > 0) duration = player.duration
-            if (player.isPlaying) {
+            val playing = live()
+            position = carry?.first ?: playing.currentPosition
+            if (uiVisible) buffered = playing.bufferedPosition
+            if (playing.duration > 0) duration = playing.duration
+            if (playing.isPlaying) {
                 watched += now - lastTick
                 playedWell += now - lastTick
                 // It works again: a problem later on is a new one, with new links and all servers to try.
@@ -601,7 +736,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
             if (now - lastSave > 5_000 && duration > 0) {
                 lastSave = now
-                library.saveProgress(episode.id, position, duration, privateSession, allowAutoDelete = false)
+                library.saveProgress(episode.id, carry?.first ?: tv?.resumePoint ?: position, duration, privateSession, allowAutoDelete = false)
                 if (watched > 0) { library.addWatchTime(episode.id, episode.animeId, watched, privateSession); watched = 0 }
             }
         }
@@ -616,27 +751,30 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val goTo by rememberUpdatedState(onEpisode)
     DisposableEffect(player) {
         if (privatePlayback) return@DisposableEffect onDispose { }
-        val card = NowPlaying(context.applicationContext, player, state.anime.title, episode.name)
-        card.neighbours(state.prev?.let { p -> { goTo(p.id) } }, state.next?.let { n -> { goTo(n.id) } })
+        val controls = NowPlaying(context.applicationContext, player, state.anime.title, episode.name)
+        card = controls
+        tv?.let { controls.moveTo(it, true) }
+        controls.neighbours(state.prev?.let { p -> { goTo(p.id) } }, state.next?.let { n -> { goTo(n.id) } })
         val cover = scope.launch {
-            coverBytes(context, io.github.cascodombra.sumika.image.animeCoverRequestBuilder(context, source, state.anime.thumbnailUrl))?.let(card::artwork)
+            coverBytes(context, io.github.cascodombra.sumika.image.animeCoverRequestBuilder(context, source, state.anime.thumbnailUrl))?.let(controls::artwork)
         }
         // Added now, the observer is told at once that the screen is already there.
         val observer = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_START) card.show(true) else if (e == Lifecycle.Event.ON_STOP) card.show(false)
+            if (e == Lifecycle.Event.ON_START) controls.show(true) else if (e == Lifecycle.Event.ON_STOP) controls.show(false)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             cover.cancel()
-            card.close()
+            card = null
+            controls.close()
         }
     }
 
     // Pause when the screen goes to the background (not when it shrinks into Picture in Picture).
     val lifecycle = lifecycleOwner.lifecycle
     DisposableEffect(lifecycle) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) player.pause() }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP && tv == null) player.pause() }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
@@ -667,18 +805,18 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         if (io.github.cascodombra.sumika.anime.PlayerSettings.autoSkip(context) && seg.startMs !in skipped) {
             skipped += seg.startMs
             delay(1_200)
-            if (player.currentPosition in seg.startMs until seg.endMs) {
-                player.seekTo(seg.endMs)
+            if (live().currentPosition in seg.startMs until seg.endMs) {
+                live().seekTo(seg.endMs)
                 notice = skippedText
             }
         }
     }
-    LaunchedEffect(notice) { if (notice != null) { delay(2_000); notice = null } }
+    LaunchedEffect(notice) { notice?.let { delay(if (it.length > 24) 4_500L else 2_000L); notice = null } }
     // Sleep timer.
     LaunchedEffect(sleepAt) {
         val at = sleepAt ?: return@LaunchedEffect
         delay((at - System.currentTimeMillis()).coerceAtLeast(0))
-        player.pause()
+        live().pause()
         sleepAt = null
         controls = true
     }
@@ -692,9 +830,9 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         )
         val icon = android.graphics.drawable.Icon.createWithResource(context, if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play)
         setActions(listOf(android.app.RemoteAction(icon, pipLabel, pipLabel, intent)))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(isPlaying)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(isPlaying && tv == null)
     }.build()
-    LaunchedEffect(isPlaying, aspect) { runCatching { activity?.setPictureInPictureParams(pipParams()) } }
+    LaunchedEffect(isPlaying, aspect, tv) { runCatching { activity?.setPictureInPictureParams(pipParams()) } }
 
     Box(Modifier.fillMaxSize()) {
         ContentFrame(
@@ -728,23 +866,25 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 swapGestures = io.github.cascodombra.sumika.anime.PlayerSettings.swapGestures(context),
                 sub = subStyle,
                 sleeping = sleepAt != null || sleepAtEnd,
+                television = target?.device?.name,
+                televisionReady = target != null && everPlayed && !buffering,
             ),
             a = OverlayActions(
                 back = onBack,
                 playPause = ::togglePlay,
                 retry = { fallback.reset(); retry() },
-                seekTo = { player.seekTo(it); position = it },
+                seekTo = { live().seekTo(it); position = it },
                 seekBy = { d ->
-                    val t = (player.currentPosition + d).coerceIn(0L, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
-                    player.seekTo(t); position = t
+                    val t = (live().currentPosition + d).coerceIn(0L, live().duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                    live().seekTo(t); position = t
                 },
                 toggleFill = { fill = !fill },
-                pip = activity?.let { act -> { runCatching { act.enterPictureInPictureMode(pipParams()) } } },
+                pip = activity?.takeIf { target == null }?.let { act -> { runCatching { act.enterPictureInPictureMode(pipParams()) } } },
                 sheet = { sheetMode = it; settings = true },
                 prev = { state.prev?.let { onEpisode(it.id) } },
                 next = { upNext = false; state.next?.let { onEpisode(it.id) } },
                 cancelUpNext = { upNext = false; controls = true },
-                skipSegment = { currentSkip?.let { skipped += it.startMs; player.seekTo(it.endMs); position = it.endMs } },
+                skipSegment = { currentSkip?.let { skipped += it.startMs; live().seekTo(it.endMs); position = it.endMs } },
             ),
             controls = controls,
             onControls = { controls = it },
@@ -756,6 +896,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         GlassSheet(onDismissRequest = { settings = false }, dark = true) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
                 val all = sheetMode == SheetMode.ALL
+                if (sheetMode == SheetMode.TV) TvSection(target) { onTarget(it); settings = false }
                 if (all && streamVideos.isNotEmpty()) SheetLabel(stringResource(R.string.player_quality))
                 if (all && streamVideos.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     streamVideos.forEachIndexed { i, v -> PillChip(v.label, !playingOffline && i == videoIndex) { playingOffline = false; fallback.reset(); useStream(i); settings = false } }
@@ -773,7 +914,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                         resolutions.forEach { t -> PillChip(t.label, !auto && t.selected) { select(player, t, C.TRACK_TYPE_VIDEO); settings = false } }
                     }
                 }
-                if (all) {
+                if (all && tv == null) {
                     SheetLabel(stringResource(R.string.player_upscale))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         UpscaleLevel.entries.forEach { l ->
@@ -843,7 +984,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                         SheetLabel(stringResource(R.string.player_chapters))
                         segments.forEach { seg ->
                             Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { player.seekTo(seg.startMs); settings = false }
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { live().seekTo(seg.startMs); settings = false }
                                     .padding(vertical = 10.dp, horizontal = 4.dp),
                             ) {
                                 Text(TimeFormat.clock(seg.startMs), color = DarkColors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
@@ -874,7 +1015,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                         }
                     }
                 }
-                if (all || sheetMode == SheetMode.SPEED) {
+                if ((all || sheetMode == SheetMode.SPEED) && tv == null) {
                     SheetLabel(stringResource(R.string.player_speed))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Speeds.forEach { s ->
@@ -889,6 +1030,64 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 }
             }
         }
+    }
+}
+
+/** The televisions of the house. They are looked for only while this is open. */
+@Composable
+private fun TvSection(current: TvTarget?, onPick: (TvTarget?) -> Unit) {
+    val context = LocalContext.current
+    var found by remember { mutableStateOf<List<TvTarget>>(emptyList()) }
+    var searching by remember { mutableStateOf(true) }
+    var noWifi by remember { mutableStateOf(false) }
+    var round by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(round) {
+        searching = true
+        val network = TvLink.homeNetwork(context)
+        noWifi = network == null
+        if (network != null) {
+            try {
+                TvLink.search(context, network) { d -> scope.launch { if (found.none { it.device.id == d.id }) found = found + TvTarget(d) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                android.util.Log.w("AnimePlayer", "TV search failed: $e")
+            }
+        }
+        searching = false
+    }
+    SheetLabel(stringResource(R.string.player_tv))
+    @Composable
+    fun row(text: String, chosen: Boolean, onClick: () -> Unit) = Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(if (chosen) DarkColors.accent.copy(alpha = 0.18f) else Color.Transparent)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(SumikaIcons.Tv, null, tint = if (chosen) DarkColors.accent else Color.White, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(text, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (chosen) Text(stringResource(R.string.player_now_playing), color = DarkColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+    if (current != null) {
+        row(current.device.name, true) {}
+        Spacer(Modifier.height(8.dp))
+        PillChip(stringResource(R.string.player_tv_here), selected = false) { onPick(null) }
+    }
+    found.filter { it.device.id != current?.device?.id }.forEach { t -> row(t.device.name, false) { onPick(t) } }
+    when {
+        noWifi -> Text(stringResource(R.string.player_tv_no_wifi), color = DarkColors.textSecondary, fontSize = 14.sp)
+        searching -> Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(color = DarkColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(R.string.player_tv_searching), color = DarkColors.textSecondary, fontSize = 14.sp)
+        }
+        found.isEmpty() && current == null -> Text(stringResource(R.string.player_tv_none), color = DarkColors.textSecondary, fontSize = 14.sp)
+    }
+    if (!searching) {
+        Spacer(Modifier.height(10.dp))
+        PillChip(stringResource(R.string.player_tv_again), selected = false) { round++ }
     }
 }
 

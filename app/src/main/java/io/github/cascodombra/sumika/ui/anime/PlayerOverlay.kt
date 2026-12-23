@@ -82,7 +82,7 @@ import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.delay
 
 /** Which part of the settings sheet to show. */
-internal enum class SheetMode { ALL, SUBTITLES, SPEED, EPISODES }
+internal enum class SheetMode { ALL, SUBTITLES, SPEED, EPISODES, TV }
 
 /** What the overlay shows and the actions it can ask the player for. */
 internal class OverlayState(
@@ -110,6 +110,9 @@ internal class OverlayState(
     val swapGestures: Boolean = false,
     val sub: SubStyle = SubStyle(19, 40, true, false),
     val sleeping: Boolean = false,
+    /** Name of the television the video plays on, and whether it has started there. */
+    val television: String? = null,
+    val televisionReady: Boolean = false,
 )
 
 internal class OverlayActions(
@@ -175,8 +178,9 @@ internal fun PlayerOverlay(
                     },
                 )
             }
-            .pointerInput(locked, s.inPip, s.swapGestures) {
-                if (locked || s.inPip) return@pointerInput
+            .pointerInput(locked, s.inPip, s.swapGestures, s.television != null) {
+                // On a television the volume keys act there, and this screen has no picture to brighten.
+                if (locked || s.inPip || s.television != null) return@pointerInput
                 var kind: GestureKind? = null
                 detectVerticalDragGestures(
                     onDragStart = { o ->
@@ -196,6 +200,18 @@ internal fun PlayerOverlay(
                 )
             },
     ) {
+        if (s.television != null) {
+            Column(Modifier.align(Alignment.TopCenter).padding(top = 84.dp, start = 32.dp, end = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(SumikaIcons.Tv, null, tint = DarkColors.accent, modifier = Modifier.size(34.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    stringResource(if (s.televisionReady) R.string.player_tv_on else R.string.player_tv_connecting, s.television),
+                    color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (!s.televisionReady) Text(stringResource(R.string.player_tv_allow), color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+            }
+        }
+
         // Subtitles: lifted above the controls while they are visible.
         val subBottom by animateDpAsState(if (controls && !locked && !s.inPip) 150.dp else 28.dp, label = "subs")
         if (s.cues.isNotBlank()) {
@@ -310,8 +326,10 @@ internal fun PlayerOverlay(
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ActionPill(SumikaIcons.Lock, stringResource(R.string.player_lock)) { locked = true; lockHint = true; onControls(false) }
-                        ActionPill(SumikaIcons.Speed, formatSpeed(s.speed)) { a.sheet(SheetMode.SPEED) }
-                        ActionPill(SumikaIcons.Aspect, stringResource(R.string.player_resize_short), onClick = a.toggleFill)
+                        if (s.television == null) {
+                            ActionPill(SumikaIcons.Speed, formatSpeed(s.speed)) { a.sheet(SheetMode.SPEED) }
+                            ActionPill(SumikaIcons.Aspect, stringResource(R.string.player_resize_short), onClick = a.toggleFill)
+                        }
                         if (s.skip == null) ActionPill(SumikaIcons.FastForward, "+${s.introSeconds}s") { a.seekBy(s.introSeconds * 1000L) }
                         if (s.sleeping) Icon(SumikaIcons.Moon, stringResource(R.string.player_sleep), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
                         Spacer(Modifier.weight(1f))
@@ -391,6 +409,7 @@ private fun TopBar(s: OverlayState, a: OverlayActions) {
         }
         IconButton(onClick = { a.sheet(SheetMode.EPISODES) }) { Icon(SumikaIcons.Episodes, stringResource(R.string.player_episodes), tint = Color.White) }
         IconButton(onClick = { a.sheet(SheetMode.SUBTITLES) }) { Icon(SumikaIcons.Subtitles, stringResource(R.string.player_subtitles), tint = Color.White) }
+        IconButton(onClick = { a.sheet(SheetMode.TV) }) { Icon(SumikaIcons.Tv, stringResource(R.string.player_tv), tint = if (s.television != null) DarkColors.accent else Color.White) }
         a.pip?.let { pip -> IconButton(onClick = pip) { Icon(SumikaIcons.Pip, stringResource(R.string.player_pip), tint = Color.White) } }
         IconButton(onClick = { a.sheet(SheetMode.ALL) }) { Icon(SumikaIcons.Sliders, stringResource(R.string.player_settings), tint = Color.White) }
     }

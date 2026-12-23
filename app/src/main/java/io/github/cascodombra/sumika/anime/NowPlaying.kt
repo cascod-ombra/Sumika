@@ -1,7 +1,5 @@
 package io.github.cascodombra.sumika.anime
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -18,6 +16,7 @@ import androidx.media3.session.MediaStyleNotificationHelper
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.cascodombra.sumika.MainActivity
 import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.anime.tv.TvService
 import io.github.cascodombra.sumika.work.UpdateWorker.Companion.hideTitlesWhenLocked
 
 /**
@@ -25,54 +24,83 @@ import io.github.cascodombra.sumika.work.UpdateWorker.Companion.hideTitlesWhenLo
  * while the player is on screen or in its small window. Main thread only; [close] before the player is released.
  */
 @OptIn(UnstableApi::class)
-class NowPlaying(private val context: Context, private val player: Player, title: String, episode: String) {
-    private val shown = SessionPlayer(player, title, episode)
+class NowPlaying(private val context: Context, player: Player, private val title: String, private val episode: String) {
+    private var player = player
+    private var shown = SessionPlayer(player, title, episode)
     private val session = MediaSession.Builder(context, shown).setId("player").setSessionActivity(openApp()).build()
     private val notifications = NotificationManagerCompat.from(context)
     private val events = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = post()
     }
     private var visible = false
+    private var onTv = false
+    private var previous: (() -> Unit)? = null
+    private var next: (() -> Unit)? = null
+    private var image: ByteArray? = null
+
+    /** The controls move to another player: the television, or back. There they stay with the app closed or the phone locked. */
+    fun moveTo(other: Player, television: Boolean) {
+        if (other === player) return
+        player.removeListener(events)
+        player = other
+        onTv = television
+        shown = SessionPlayer(other, title, episode).also { p ->
+            p.neighbours(previous, next)
+            image?.let(p::artwork)
+            p.onScreen = visible || onTv
+        }
+        session.player = shown
+        other.addListener(events)
+        TvService.card = null
+        if (visible || onTv) post() else notifications.cancel(ID)
+    }
 
     init { player.addListener(events) }
 
     /** Previous and next episode; null when there is none. */
-    fun neighbours(previous: (() -> Unit)?, next: (() -> Unit)?) = shown.neighbours(previous, next)
+    fun neighbours(previous: (() -> Unit)?, next: (() -> Unit)?) {
+        this.previous = previous
+        this.next = next
+        shown.neighbours(previous, next)
+    }
 
     /** The cover, as PNG or JPEG bytes. */
-    fun artwork(image: ByteArray) = shown.artwork(image)
+    fun artwork(image: ByteArray) {
+        this.image = image
+        shown.artwork(image)
+    }
 
     /** With the player off screen nothing can play, so there is nothing to control. */
     fun show(show: Boolean) {
         visible = show
-        shown.onScreen = show
-        if (show) post() else notifications.cancel(ID)
+        shown.onScreen = show || onTv
+        if (show || onTv) post() else notifications.cancel(ID)
     }
 
     fun close() {
         visible = false
         player.removeListener(events)
         session.release()
-        notifications.cancel(ID)
+        TvService.card = null
+        if (!onTv) notifications.cancel(ID)
     }
 
     // Media notifications need no permission; without it, only the ordinary notification is missing.
     @android.annotation.SuppressLint("MissingPermission")
     private fun post() {
-        if (!visible) return
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.notify_channel_playing), NotificationManager.IMPORTANCE_LOW),
-        )
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        if (!visible && !onTv) return
+        TvService.channel(context)
+        val notification = NotificationCompat.Builder(context, TvService.CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(shown.title)
-            .setContentText(shown.episode)
+            .setContentTitle(title)
+            .setContentText(episode)
             .setContentIntent(openApp())
             .setStyle(MediaStyleNotificationHelper.MediaStyle(session))
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .hideTitlesWhenLocked(context, context.getString(R.string.notify_channel_playing))
             .build()
+        if (onTv) TvService.card = notification
         notifications.notify(ID, notification)
     }
 
@@ -81,14 +109,13 @@ class NowPlaying(private val context: Context, private val player: Player, title
     )
 
     private companion object {
-        const val CHANNEL = "playing"
-        const val ID = 1004
+        const val ID = TvService.NOTIFICATION
     }
 }
 
 /** The player with what it does not know: title, cover, and the episodes before and after. */
 @OptIn(UnstableApi::class)
-internal class SessionPlayer(player: Player, val title: String, val episode: String) : ForwardingSimpleBasePlayer(player) {
+internal class SessionPlayer(player: Player, private val title: String, private val episode: String) : ForwardingSimpleBasePlayer(player) {
     private var previous: (() -> Unit)? = null
     private var next: (() -> Unit)? = null
     private var image: ByteArray? = null
