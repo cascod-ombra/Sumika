@@ -6,6 +6,8 @@ Open-source manga and anime reader for Android. No account, no servers, no ads.
 
 - Works with Tachiyomi/Mihon-compatible extensions (lib 1.6) for manga and Aniyomi-compatible extensions (lib 14–16) for anime, loaded as private extensions.
 - Plays episodes on TVs that support DLNA (most Samsung, LG and Sony), over the home Wi-Fi, with no extra app or account.
+- Automatic downloads for the series you choose, and a calendar of the next anime episodes in your library.
+- Optional progress both ways with AniList and MyAnimeList.
 - Previous, next and pause from the system media controls.
 - Optional sharper picture for low resolution episodes, drawn by the phone's GPU. Off by default.
 - No sources included: you add the extension repositories you trust.
