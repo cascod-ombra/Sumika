@@ -561,10 +561,6 @@
     <string name="pset_seek_hint">Double tap the left or right side to go back or forward.</string>
     <string name="pset_hold">Hold for 2x speed</string>
     <string name="pset_hold_hint">Keep a finger on the video to play it at double speed. Lift it to go back to normal.</string>
-    <string name="pset_swap">Swap brightness and volume</string>
-    <string name="pset_swap_hint">By default brightness is on the left side and volume on the right.</string>
-    <string name="pset_brightness">Remember brightness</string>
-    <string name="pset_brightness_hint">Keeps the brightness you set in the player for the next episode.</string>
     <string name="pset_skip_buttons">Skip button</string>
     <string name="pset_skip_buttons_hint">Shows "Skip opening" and "Skip ending" when the episode has them.</string>
     <string name="pset_auto_skip">Skip automatically</string>
@@ -578,8 +574,6 @@
     <string name="reader_page_short">p. %1$d</string>
     <string name="player_resize_short">Fit</string>
     <string name="player_settings">Player settings</string>
-    <string name="player_lock">Lock</string>
-    <string name="player_unlock">Unlock</string>
     <string name="player_skip_opening">Skip opening</string>
     <string name="player_skip_ending">Skip ending</string>
     <string name="player_skip_recap">Skip recap</string>
@@ -608,8 +602,9 @@
     <string name="player_sub_bold">Bold</string>
     <string name="player_sub_yellow">Yellow</string>
     <string name="player_seconds">%1$d seconds</string>
-    <string name="player_brightness">Brightness</string>
     <string name="player_volume">Volume</string>
+    <string name="player_mute">Mute</string>
+    <string name="player_unmute">Unmute</string>
     <string name="player_up_next_in">Next episode in %1$s s</string>
     <string name="player_play_now">Play now</string>
     <string name="player_try_other">Try another source</string>

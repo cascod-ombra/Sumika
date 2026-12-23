@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -478,9 +479,6 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             // Adaptive streams (HLS/DASH) on a metered network: automatic quality stays within the limit.
             meteredCap?.let { setMaxVideoSize(io.github.cascodombra.sumika.anime.maxWidthForHeight(it), it) }
         }.build()
-        if (io.github.cascodombra.sumika.anime.PlayerSettings.rememberBrightness(context)) {
-            io.github.cascodombra.sumika.anime.PlayerSettings.brightness(context).takeIf { it >= 0 }?.let { GestureKind.BRIGHTNESS.write(context, activity, it) }
-        }
         // Play/pause buttons inside the Picture in Picture window.
         val receiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context, i: android.content.Intent) {
@@ -492,10 +490,6 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         )
         onDispose {
             runCatching { context.unregisterReceiver(receiver) }
-            if (io.github.cascodombra.sumika.anime.PlayerSettings.rememberBrightness(context)) {
-                activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0 }?.let { io.github.cascodombra.sumika.anime.PlayerSettings.setBrightness(context, it) }
-            }
-            activity?.resetPlayerBrightness()
             val pos = tv?.resumePoint ?: player.currentPosition
             val dur = live().duration
             if (dur > 0) engineScopeSave(engine, episode.id, pos, dur, privateSession)
@@ -853,6 +847,18 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             modifier = Modifier.fillMaxSize(),
             contentScale = if (fill) ContentScale.Crop else ContentScale.Fit,
         )
+        val televisionVolume by produceState<Float?>(null, tv) {
+            val screen = tv
+            value = null
+            if (screen == null) return@produceState
+            fun read() { value = if (screen.isCommandAvailable(Player.COMMAND_GET_DEVICE_VOLUME)) screen.deviceVolume.toFloat() / screen.deviceInfo.maxVolume else null }
+            val listener = object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) = read()
+            }
+            read()
+            screen.addListener(listener)
+            awaitDispose { screen.removeListener(listener) }
+        }
         PlayerOverlay(
             s = OverlayState(
                 title = state.anime.title,
@@ -877,11 +883,11 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 notice = notice,
                 seekSeconds = (seekMs / 1000).toInt(),
                 introSeconds = io.github.cascodombra.sumika.anime.PlayerSettings.introSeconds(context),
-                swapGestures = io.github.cascodombra.sumika.anime.PlayerSettings.swapGestures(context),
                 sub = subStyle,
                 sleeping = sleepAt != null || sleepAtEnd,
                 television = target?.device?.name,
                 televisionReady = target != null && everPlayed && !buffering,
+                televisionVolume = televisionVolume,
             ),
             a = OverlayActions(
                 back = onBack,
@@ -900,10 +906,10 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 next = { upNext = false; state.next?.let { onEpisode(it.id) } },
                 cancelUpNext = { upNext = false; controls = true },
                 skipSegment = { currentSkip?.let { skipped += it.startMs; live().seekTo(it.endMs); position = it.endMs } },
+                televisionVolume = { level -> tv?.let { it.setDeviceVolume(kotlin.math.round(level * it.deviceInfo.maxVolume).toInt(), 0) } },
             ),
             controls = controls,
             onControls = { controls = it },
-            activity = activity,
         )
     }
 

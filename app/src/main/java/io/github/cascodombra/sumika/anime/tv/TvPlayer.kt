@@ -49,6 +49,7 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
     private var spotAt = 0L
     private var volume = 0
     private var hasVolume = false
+    private var volumeAt = 0L
 
     private var loading: Job? = null
     private var started = false
@@ -64,13 +65,30 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
     /** The television takes a moment to obey: until then what it says is old. */
     private var askedAt = 0L
     private var heardAt = 0L
+    private var said: String? = null
     private var ended = false
 
     init {
         scope.launch {
-            ask { remote.volume() }?.let { volume = it; hasVolume = true; invalidateState() }
-            while (isActive) { delay(POLL_MS); poll() }
+            hearVolume()
+            var turn = 0
+            while (isActive) {
+                delay(POLL_MS)
+                poll()
+                if (++turn % VOLUME_EVERY == 0) hearVolume()
+            }
         }
+    }
+
+    /** Its own remote changes it too. What was just asked from here counts until the television has had time to obey. */
+    private suspend fun hearVolume() {
+        if (hasVolume && now() - volumeAt < 2_500) return
+        val before = volumeAt
+        val heard = ask { remote.volume() } ?: return
+        if (before != volumeAt || hasVolume && heard == volume) return
+        volume = heard
+        hasVolume = true
+        invalidateState()
     }
 
     /** Puts a video on the television. [lengthMs] is the duration if already known, or 0. */
@@ -152,6 +170,7 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
             return
         }
         heardAt = now()
+        if (state != said) { said = state; Log.i(TAG, "Television: $state at ${at.positionMs / 1000} s, ${now() - loadedAt} ms after the start") }
         if (started && at.uri.startsWith("http") && !server.owns(at.uri)) return end(TvEnd.STOPPED_THERE, leaveAlone = true)
         val settled = now() - askedAt > 2_500
         // Until it settles, this phone knows better where the video is.
@@ -233,6 +252,7 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
 
     override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> {
         volume = deviceVolume.coerceIn(0, MAX_VOLUME)
+        volumeAt = now()
         val wanted = volume
         tell { remote.volume(wanted) }
         return Futures.immediateVoidFuture()
@@ -311,6 +331,7 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
         /** One command at a time, in order, also across episodes: the "stop" of one must not land on the next. */
         private val line = Dispatchers.IO.limitedParallelism(1)
         private const val POLL_MS = 1_000L
+        private const val VOLUME_EVERY = 5
         private const val SILENCE_MS = 18_000L
         private const val MAX_VOLUME = 100
 

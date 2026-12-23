@@ -68,9 +68,17 @@ internal object TvLink {
     }
 
     private class AndroidHomeNetwork(private val network: Network, override val address: InetAddress) : HomeNetwork {
-        // A VPN set to let nothing through refuses this: then the ordinary way is tried and the search finds nothing.
-        override fun bind(socket: Socket) { runCatching { network.bindSocket(socket) }.onFailure { Log.w("TvLink", "Not bound: $it") } }
-        override fun bind(socket: DatagramSocket) { runCatching { network.bindSocket(socket) }.onFailure { Log.w("TvLink", "Not bound: $it") } }
+        // A VPN may refuse this: the ordinary way is tried, which works when it leaves the home network alone.
+        private var told = false
+
+        private fun unbound(why: Throwable) {
+            // Every question to the television would say it again.
+            if (!told) Log.w("TvLink", "Not bound: $why")
+            told = true
+        }
+
+        override fun bind(socket: Socket) { runCatching { network.bindSocket(socket) }.onFailure(::unbound) }
+        override fun bind(socket: DatagramSocket) { runCatching { network.bindSocket(socket) }.onFailure(::unbound) }
     }
 }
 

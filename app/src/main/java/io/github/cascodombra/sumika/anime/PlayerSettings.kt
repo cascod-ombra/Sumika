@@ -27,10 +27,6 @@ object PlayerSettings {
     fun hideAfterMs(c: Context) = p(c).getInt("player_hide_ms", 4_000)
     fun setHideAfterMs(c: Context, v: Int) = p(c).edit().putInt("player_hide_ms", v).apply()
 
-    /** Volume on the left, brightness on the right. */
-    fun swapGestures(c: Context) = p(c).getBoolean("player_swap_gestures", false)
-    fun setSwapGestures(c: Context, v: Boolean) = p(c).edit().putBoolean("player_swap_gestures", v).apply()
-
     /** Holding a finger on the video plays it at double speed until it is lifted. */
     fun holdSpeed(c: Context) = p(c).getBoolean("player_hold_speed", true)
     fun setHoldSpeed(c: Context, v: Boolean) = p(c).edit().putBoolean("player_hold_speed", v).apply()
@@ -46,11 +42,6 @@ object PlayerSettings {
     /** Ask AniSkip (a free community service) for opening and ending times when the source has none. */
     fun aniSkip(c: Context) = p(c).getBoolean("player_aniskip", true)
     fun setAniSkip(c: Context, v: Boolean) = p(c).edit().putBoolean("player_aniskip", v).apply()
-
-    fun rememberBrightness(c: Context) = p(c).getBoolean("player_remember_brightness", false)
-    fun setRememberBrightness(c: Context, v: Boolean) = p(c).edit().putBoolean("player_remember_brightness", v).apply()
-    fun brightness(c: Context) = p(c).getFloat("player_brightness", -1f)
-    fun setBrightness(c: Context, v: Float) = p(c).edit().putFloat("player_brightness", v).apply()
 
     /** Last audio and subtitle language picked; "off" = subtitles turned off. Chosen again next time. */
     fun audioLanguage(c: Context): String? = p(c).getString("player_audio_lang", null)

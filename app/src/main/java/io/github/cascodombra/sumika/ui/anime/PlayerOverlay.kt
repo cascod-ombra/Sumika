@@ -15,14 +15,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedContent
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
-import android.app.Activity
-import android.content.Context
-import android.media.AudioManager
-import android.provider.Settings
-import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -32,7 +26,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,7 +66,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -114,12 +106,13 @@ internal class OverlayState(
     val notice: String? = null,
     val seekSeconds: Int = 10,
     val introSeconds: Int = 85,
-    val swapGestures: Boolean = false,
     val sub: SubStyle = SubStyle(19, 40, true, false),
     val sleeping: Boolean = false,
     /** Name of the television the video plays on, and whether it has started there. */
     val television: String? = null,
     val televisionReady: Boolean = false,
+    /** Its volume, 0 to 1; null when it does not say. */
+    val televisionVolume: Float? = null,
 )
 
 internal class OverlayActions(
@@ -138,14 +131,14 @@ internal class OverlayActions(
     val next: () -> Unit,
     val cancelUpNext: () -> Unit,
     val skipSegment: () -> Unit = {},
+    val televisionVolume: (Float) -> Unit = {},
 )
 
 private const val UP_NEXT_SECONDS = 5
 
 /**
  * Everything drawn over the video: gradients, top bar, centre controls, seek bar, the action row,
- * gestures (tap, double tap to skip, vertical drags for brightness and volume), screen lock,
- * subtitles and the "Up next" card.
+ * gestures (tap, double tap to skip, hold for speed), subtitles and the "Up next" card.
  */
 @Composable
 internal fun PlayerOverlay(
@@ -153,20 +146,18 @@ internal fun PlayerOverlay(
     a: OverlayActions,
     controls: Boolean,
     onControls: (Boolean) -> Unit,
-    activity: Activity?,
 ) {
-    val context = LocalContext.current
-    var locked by remember { mutableStateOf(false) }
-    var lockHint by remember { mutableStateOf(false) }
     var scrub by remember { mutableStateOf<Float?>(null) }
     var showRemaining by remember { mutableStateOf(false) }
     // Double-tap feedback: side (-1 left, 1 right), accumulated seconds, a key to restart the timer.
     var seekSide by remember { mutableIntStateOf(0) }
     var seekSeconds by remember { mutableIntStateOf(0) }
     var seekKey by remember { mutableIntStateOf(0) }
-    // Vertical drag feedback.
-    var gesture by remember { mutableStateOf<GestureKind?>(null) }
-    var gestureLevel by remember { mutableFloatStateOf(0f) }
+    /** A finger is on the volume: the controls stay until it is lifted. */
+    var settingVolume by remember { mutableStateOf(false) }
+    val shown = controls || settingVolume
+    val phoneBefore = remember { mutableFloatStateOf(0.3f) }
+    val televisionBefore = remember(s.television) { mutableFloatStateOf(0.1f) }
     val controlsNow by rememberUpdatedState(controls)
     var fast by remember { mutableStateOf(false) }
     val canHold by rememberUpdatedState(s.holdToSpeed && !s.inPip)
@@ -174,55 +165,30 @@ internal fun PlayerOverlay(
     val haptic = LocalHapticFeedback.current
 
     LaunchedEffect(seekKey) { if (seekKey > 0) { delay(750); seekSide = 0; seekSeconds = 0 } }
-    LaunchedEffect(lockHint) { if (lockHint) { delay(2_000); lockHint = false } }
 
     Box(
         Modifier.fillMaxSize()
-            .pointerInput(locked, s.seekSeconds) {
+            .pointerInput(s.seekSeconds) {
                 detectTapGestures(
                     onPress = {
-                        // Also when the gesture is taken away half way (screen locked, another window): never left fast.
+                        // Also when the gesture is taken away half way (another window): never left fast.
                         try { tryAwaitRelease() } finally { if (fast) { fast = false; actions.holdSpeed(false) } }
                     },
                     onLongPress = {
-                        if (!locked && canHold) {
+                        if (canHold) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             fast = true
                             actions.holdSpeed(true)
                         }
                     },
-                    onTap = { if (locked) lockHint = !lockHint else onControls(!controlsNow) },
+                    onTap = { onControls(!controlsNow) },
                     onDoubleTap = { o ->
-                        if (locked) return@detectTapGestures
                         val side = if (o.x < size.width / 2) -1 else 1
                         seekSeconds = if (seekSide == side) seekSeconds + s.seekSeconds else s.seekSeconds
                         seekSide = side
                         seekKey++
                         a.seekBy(side * s.seekSeconds * 1000L)
                     },
-                )
-            }
-            .pointerInput(locked, s.inPip, s.swapGestures, s.television != null) {
-                // On a television the volume keys act there, and this screen has no picture to brighten.
-                if (locked || s.inPip || s.television != null) return@pointerInput
-                var kind: GestureKind? = null
-                detectVerticalDragGestures(
-                    onDragStart = { o ->
-                        // A finger held for speed wanders a little: that is not a brightness gesture.
-                        if (fast) return@detectVerticalDragGestures
-                        val left = o.x < size.width / 2
-                        kind = if (left != s.swapGestures) GestureKind.BRIGHTNESS else GestureKind.VOLUME
-                        gesture = kind
-                        gestureLevel = kind!!.read(context, activity)
-                    },
-                    onVerticalDrag = { change, dy ->
-                        change.consume()
-                        val k = kind ?: return@detectVerticalDragGestures
-                        gestureLevel = (gestureLevel - dy / (size.height * 0.8f)).coerceIn(0f, 1f)
-                        k.write(context, activity, gestureLevel)
-                    },
-                    onDragEnd = { kind = null; gesture = null },
-                    onDragCancel = { kind = null; gesture = null },
                 )
             },
     ) {
@@ -239,7 +205,7 @@ internal fun PlayerOverlay(
         }
 
         // Subtitles: lifted above the controls while they are visible.
-        val subBottom by animateDpAsState(if (controls && !locked && !s.inPip) 150.dp else 28.dp, label = "subs")
+        val subBottom by animateDpAsState(if (shown && !s.inPip) 150.dp else 28.dp, label = "subs")
         if (s.cues.isNotBlank()) {
             Text(
                 s.cues,
@@ -254,15 +220,14 @@ internal fun PlayerOverlay(
             )
         }
 
-        if (s.buffering && s.error == null && !(controls && !locked)) {
+        if (s.buffering && s.error == null && !shown) {
             CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.align(Alignment.Center).size(52.dp))
         }
 
         SeekFeedback(seekSide, seekSeconds)
-        gesture?.let { GestureIndicator(it, gestureLevel) }
         AnimatedVisibility(
             fast, enter = fadeIn(), exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (controls) 84.dp else 24.dp),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (shown) 84.dp else 24.dp),
         ) {
             Row(
                 Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -293,17 +258,8 @@ internal fun PlayerOverlay(
             }
         }
 
-        // Locked: only a small unlock button, shown when the screen is tapped.
-        AnimatedVisibility(locked && lockHint, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.CenterStart)) {
-            Box(
-                Modifier.padding(start = 28.dp).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { locked = false; lockHint = false; onControls(true) },
-                contentAlignment = Alignment.Center,
-            ) { Icon(SumikaIcons.Unlock, stringResource(R.string.player_unlock), tint = Color.White) }
-        }
-
         AnimatedVisibility(
-            visible = controls && !locked && !s.inPip,
+            visible = shown && !s.inPip,
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -367,7 +323,11 @@ internal fun PlayerOverlay(
                         onSeek = a.seekTo,
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionPill(SumikaIcons.Lock, stringResource(R.string.player_lock)) { locked = true; lockHint = true; onControls(false) }
+                        val hold = { on: Boolean -> settingVolume = on }
+                        val touch = { onControls(true) }
+                        if (s.television == null) PhoneVolume(phoneBefore, hold, touch)
+                        // One order at a time is enough for a television: it takes the value where the finger is lifted.
+                        else s.televisionVolume?.let { VolumePill(it, televisionBefore, live = false, onHold = hold, onTouch = touch, onLevel = a.televisionVolume) }
                         if (s.television == null) {
                             ActionPill(SumikaIcons.Speed, formatSpeed(s.speed)) { a.sheet(SheetMode.SPEED) }
                             ActionPill(SumikaIcons.Aspect, stringResource(R.string.player_resize_short), onClick = a.toggleFill)
@@ -387,9 +347,9 @@ internal fun PlayerOverlay(
         }
 
         // "Skip opening" stays reachable even with the controls hidden, as on streaming apps.
-        val skipBottom by animateDpAsState(if (controls && !locked) 128.dp else 36.dp, label = "skip")
+        val skipBottom by animateDpAsState(if (shown) 128.dp else 36.dp, label = "skip")
         AnimatedVisibility(
-            visible = s.skip != null && !locked && !s.inPip && !s.upNext,
+            visible = s.skip != null && !s.inPip && !s.upNext,
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 28.dp, bottom = skipBottom),
         ) {
@@ -407,7 +367,7 @@ internal fun PlayerOverlay(
         AnimatedVisibility(
             visible = s.notice != null, enter = fadeIn(), exit = fadeOut(),
             // Below the title when the controls are on screen.
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (controls) 80.dp else 28.dp),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (shown) 80.dp else 28.dp),
         ) {
             Text(
                 s.notice.orEmpty(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
@@ -543,60 +503,6 @@ private fun SeekFeedback(side: Int, seconds: Int) {
                     Text(stringResource(R.string.player_seconds, seconds), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-        }
-    }
-}
-
-internal enum class GestureKind {
-    BRIGHTNESS, VOLUME;
-
-    fun read(context: Context, activity: Activity?): Float = when (this) {
-        BRIGHTNESS -> activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0 }
-            ?: runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f)
-        VOLUME -> context.audio().let { it.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / it.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
-    }
-
-    fun write(context: Context, activity: Activity?, level: Float) {
-        when (this) {
-            BRIGHTNESS -> activity?.window?.let { w ->
-                w.attributes = w.attributes.apply { screenBrightness = level.coerceIn(0.01f, 1f) }
-            }
-            VOLUME -> context.audio().let {
-                val max = it.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                it.setStreamVolume(AudioManager.STREAM_MUSIC, (level * max).toInt().coerceIn(0, max), 0)
-            }
-        }
-    }
-}
-
-private fun Context.audio() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-
-/** Restores the system brightness when the player closes. */
-internal fun Activity.resetPlayerBrightness() {
-    window.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
-}
-
-@Composable
-private fun GestureIndicator(kind: GestureKind, level: Float) {
-    val animated by animateFloatAsState(level, label = "level")
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.align(if (kind == GestureKind.BRIGHTNESS) Alignment.CenterStart else Alignment.CenterEnd)
-                .padding(horizontal = 56.dp)
-                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(22.dp)).padding(vertical = 14.dp, horizontal = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                if (kind == GestureKind.BRIGHTNESS) SumikaIcons.Brightness else SumikaIcons.Volume,
-                stringResource(if (kind == GestureKind.BRIGHTNESS) R.string.player_brightness else R.string.player_volume),
-                tint = Color.White, modifier = Modifier.size(22.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            Box(Modifier.width(6.dp).height(120.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.25f)), contentAlignment = Alignment.BottomCenter) {
-                Box(Modifier.fillMaxWidth().fillMaxHeight(animated).background(DarkColors.accent))
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("${(level * 100).toInt()}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

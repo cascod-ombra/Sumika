@@ -53,23 +53,31 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
 
         fun indexAt(ms: Long): Int = parts.indexOfLast { it.startMs <= ms }.coerceAtLeast(0)
 
-        /** Gives the pieces from [first] on as the television must get them. [patiently] tries again what does not load. */
+        /**
+         * Gives the pieces from [first] on as the television must get them. [patiently] tries again what does not load; it
+         * is called from several threads.
+         */
         fun forEachFrom(first: Int, patiently: (() -> ByteArray) -> ByteArray, send: (ByteArray) -> Unit) {
-            val mixer = if (sound.isEmpty()) null else mixer(first, patiently)
-            for (i in first until parts.size) {
-                val video = patiently { read(parts[i]) }
-                send(mixer?.mix(video, parts[i].span, last = i == parts.lastIndex) ?: video)
+            Together(parts.size, AT_ONCE) { i, slowDown -> patiently { slowerAfter(slowDown) { read(parts[i]) } } }.use { pictures ->
+                Together(sound.size, AT_ONCE) { i, slowDown -> patiently { slowerAfter(slowDown) { plain(sound[i]) } } }.use { sounds ->
+                    val mixer = if (sound.isEmpty()) null else mixer(first, sounds::get)
+                    for (i in first until parts.size) {
+                        val video = pictures[i]
+                        send(mixer?.mix(video, parts[i].span, last = i == parts.lastIndex) ?: video)
+                    }
+                }
             }
         }
 
-        private fun mixer(first: Int, patiently: (() -> ByteArray) -> ByteArray) =
-            TsMixer(sound.map { it.span }, parts[first].startMs) { patiently { plain(sound[it]) } }
+        private fun slowerAfter(slowDown: () -> Unit, get: () -> ByteArray) = try { get() } catch (e: IOException) { slowDown(); throw e }
+
+        private fun mixer(first: Int, piece: (Int) -> ByteArray) = TsMixer(sound.map { it.span }, parts[first].startMs, piece)
 
         /** Fails if this cannot go to a television. */
         fun check() {
             val video = read(parts[0])
             if (sound.isEmpty()) return
-            try { mixer(0) { it() }.mix(video, parts[0].span) } catch (e: NotMixable) {
+            try { mixer(0) { plain(sound[it]) }.mix(video, parts[0].span) } catch (e: NotMixable) {
                 Log.w("TvMedia", "The sound cannot go with the video: ${e.message}")
                 throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
             }
@@ -241,6 +249,7 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
         }
 
         private const val MAX_HEIGHT = 1080
+        private const val AT_ONCE = 3
         private const val HEAD_BYTES = 1024
         private const val TS_PACKET = 188
         private const val TS_SYNC: Byte = 0x47

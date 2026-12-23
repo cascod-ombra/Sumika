@@ -25,12 +25,10 @@ fun PlayerSettingsPage() {
     var autoplay by remember { mutableStateOf(PlayerSettings.autoplayNext(c)) }
     var seen by remember { mutableIntStateOf(PlayerSettings.seenPercent(c)) }
     var hide by remember { mutableIntStateOf(PlayerSettings.hideAfterMs(c)) }
-    var swap by remember { mutableStateOf(PlayerSettings.swapGestures(c)) }
     var hold by remember { mutableStateOf(PlayerSettings.holdSpeed(c)) }
     var skipButtons by remember { mutableStateOf(PlayerSettings.skipButtons(c)) }
     var autoSkip by remember { mutableStateOf(PlayerSettings.autoSkip(c)) }
     var aniSkip by remember { mutableStateOf(PlayerSettings.aniSkip(c)) }
-    var brightness by remember { mutableStateOf(PlayerSettings.rememberBrightness(c)) }
     var upscale by remember { mutableStateOf(PlayerSettings.upscale(c)) }
     var meteredQuality by remember { mutableStateOf(PlayerSettings.meteredQuality(c)) }
 
@@ -70,12 +68,6 @@ fun PlayerSettingsPage() {
         }
         SwitchRow(stringResource(R.string.pset_hold), stringResource(R.string.pset_hold_hint), hold) {
             hold = it; PlayerSettings.setHoldSpeed(c, it)
-        }
-        SwitchRow(stringResource(R.string.pset_swap), stringResource(R.string.pset_swap_hint), swap) {
-            swap = it; PlayerSettings.setSwapGestures(c, it)
-        }
-        SwitchRow(stringResource(R.string.pset_brightness), stringResource(R.string.pset_brightness_hint), brightness) {
-            brightness = it; PlayerSettings.setRememberBrightness(c, it)
         }
     }
 

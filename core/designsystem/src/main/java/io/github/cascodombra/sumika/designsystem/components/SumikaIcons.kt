@@ -467,13 +467,6 @@ object SumikaIcons {
         )
     }
 
-    val Lock: ImageVector by lazy {
-        sumikaIcon("Lock",
-            shape = "M7.2 10.4H16.8A2.2 2.2 0 0 1 19 12.6V18A2.2 2.2 0 0 1 16.8 20.2H7.2A2.2 2.2 0 0 1 5 18V12.6A2.2 2.2 0 0 1 7.2 10.4Z",
-            lines = "M8 10.4V7.8A4 4 0 0 1 16 7.8V10.4",
-        )
-    }
-
     val Unlock: ImageVector by lazy {
         sumikaIcon("Unlock",
             shape = "M7.2 10.4H16.8A2.2 2.2 0 0 1 19 12.6V18A2.2 2.2 0 0 1 16.8 20.2H7.2A2.2 2.2 0 0 1 5 18V12.6A2.2 2.2 0 0 1 7.2 10.4Z",
@@ -537,18 +530,18 @@ object SumikaIcons {
         )
     }
 
-    val Brightness: ImageVector by lazy {
-        sumikaIcon("Brightness",
-            shape = "M8.2 12A3.8 3.8 0 1 0 15.8 12A3.8 3.8 0 1 0 8.2 12Z",
-            lines = "M12 3.4V5.2M12 18.8V20.6M3.4 12H5.2M18.8 12H20.6M5.9 5.9L7.2 7.2M16.8 16.8L18.1 18.1M5.9 18.1L7.2 16.8M16.8 7.2L18.1 5.9",
-        )
-    }
-
     val Volume: ImageVector by lazy {
         sumikaIcon("Volume",
             shape = "M4 9.4H7.2L11.8 5.4V18.6L7.2 14.6H4Z",
             lines = "M15 9A4.2 4.2 0 0 1 15 15M17.6 6.4A7.8 7.8 0 0 1 17.6 17.6",
             mirror = true,
+        )
+    }
+
+    val Muted: ImageVector by lazy {
+        sumikaIcon("Muted",
+            shape = "M4 9.4H7.2L11.8 5.4V18.6L7.2 14.6H4Z",
+            lines = "M15.6 9.6L20.4 14.4M20.4 9.6L15.6 14.4",
         )
     }
 

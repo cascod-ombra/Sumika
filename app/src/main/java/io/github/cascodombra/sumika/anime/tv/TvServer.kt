@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Hands the video to one television, and to nobody else: it listens on the home network only, answers only
@@ -72,6 +73,8 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
 
     private fun answer(connection: Socket) {
         connection.soTimeout = 15_000
+        // The last bytes of a piece do not wait for the next one.
+        connection.tcpNoDelay = true
         val input = BufferedInputStream(connection.getInputStream())
         val request = TvHttp.readLine(input).split(' ')
         val headers = TvHttp.readHeaders(input)
@@ -97,11 +100,27 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
         when (val media = item.media) {
             is TvMedia.Parts -> {
                 out.head("200 OK", *common, "Accept-Ranges: none")
-                if (!onlyHeaders) media.forEachFrom(item.first, { patiently(it) }) { out.write(it) }
+                if (!onlyHeaders) parts(media, item.first, out)
             }
             is TvMedia.File -> file(media, headers["range"], common, onlyHeaders, out)
         }
         out.flush()
+    }
+
+    private fun parts(media: TvMedia.Parts, first: Int, out: OutputStream) {
+        // Small phones give an app little memory.
+        val ahead = Ahead(minOf(AHEAD_PARTS, Runtime.getRuntime().maxMemory() / 8))
+        val since = System.nanoTime()
+        var sent = 0L
+        val sourceMs = AtomicLong()
+        try {
+            ahead.run({ put -> media.forEachFrom(first, { get ->
+                patiently(ahead) { val asked = System.nanoTime(); get().also { sourceMs.addAndGet((System.nanoTime() - asked) / 1_000_000) } }
+            }, put) }) { out.write(it); sent += it.size }
+        } finally {
+            // Numbers only: this is how a stutter on the television is told from one of the source.
+            Log.i(TAG, "Sent ${sent / 1024} KB in ${(System.nanoTime() - since) / 1_000_000} ms, source $sourceMs ms, ${ahead.gaps} gaps, ${ahead.waitedMs} ms without anything to send")
+        }
     }
 
     private fun file(media: TvMedia.File, range: String?, common: Array<String>, onlyHeaders: Boolean, out: OutputStream) {
@@ -120,8 +139,13 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
         if (!onlyHeaders) copy(media, span.first, size, out)
     }
 
-    /** Goes on from where it was when the source drops the line. */
     private fun copy(media: TvMedia.File, from: Long, length: Long, out: OutputStream) {
+        val ahead = Ahead(AHEAD_FILE)
+        ahead.run({ put -> read(media, from, length, ahead, put) }) { out.write(it) }
+    }
+
+    /** Goes on from where it was when the source drops the line. */
+    private fun read(media: TvMedia.File, from: Long, length: Long, ahead: Ahead, put: (ByteArray) -> Unit) {
         val buffer = ByteArray(64 * 1024)
         var done = 0L
         var failures = 0
@@ -132,14 +156,12 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
                 while (true) {
                     val n = source.read(buffer, 0, buffer.size)
                     if (n == C.RESULT_END_OF_INPUT) return
-                    try { out.write(buffer, 0, n) } catch (e: IOException) { throw TelevisionLeft(e) }
+                    put(buffer.copyOf(n))
                     done += n
                     failures = 0
                 }
-            } catch (e: TelevisionLeft) {
-                throw e
             } catch (e: IOException) {
-                if (++failures > RETRIES || socket.isClosed) throw e
+                if (ahead.stopped || ++failures > RETRIES || socket.isClosed) throw e
                 Thread.sleep(1_000L * failures)
             } finally {
                 runCatching { source.close() }
@@ -147,13 +169,11 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
         }
     }
 
-    private class TelevisionLeft(cause: IOException) : IOException(cause)
-
-    private fun <T> patiently(block: () -> T): T {
+    private fun <T> patiently(ahead: Ahead, block: () -> T): T {
         var failures = 0
         while (true) {
             try { return block() } catch (e: IOException) {
-                if (e is TvUnsupported || e is NotMixable || ++failures > RETRIES || socket.isClosed) throw e
+                if (e is TvUnsupported || e is NotMixable || ahead.stopped || ++failures > RETRIES || socket.isClosed) throw e
                 Thread.sleep(1_000L * failures)
             }
         }
@@ -166,6 +186,12 @@ internal class TvServer(address: InetAddress, private val client: InetAddress) {
     internal companion object {
         private const val TAG = "TvServer"
         private const val RETRIES = 4
+
+        /** Half a minute or more of a stream at 1080p. */
+        private const val AHEAD_PARTS = 24L * 1024 * 1024
+
+        /** Less: a television often drops a file to ask for another point of it. */
+        private const val AHEAD_FILE = 8L * 1024 * 1024
 
         /** What a DLNA player is told: whether bytes can be asked for (OP) and that this is a stream. */
         fun dlnaFeatures(media: TvMedia): String {
