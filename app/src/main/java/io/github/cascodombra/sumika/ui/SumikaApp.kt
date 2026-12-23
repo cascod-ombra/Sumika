@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.ui
 
+import io.github.cascodombra.sumika.ui.site.SiteDoor
+import io.github.cascodombra.sumika.ui.site.SiteScreen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.outlined.Explore
@@ -316,6 +318,8 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         )
         PageHost(openChapter, motion = PageMotion.FADE) { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { key(id) { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } } }
         if (shown == ContentMode.ANIME) AnimeOverlays()
+        // Over everything, because any screen may need it: the site asking to see a person, or opened from a menu.
+        PageHost(SiteDoor.visit) { visit -> key(visit) { SiteScreen(visit, onClose = { SiteDoor.close(it) }) } }
         UpdateDialog()
         if (splash) LaunchSplash(onDone = { splash = false })
     }

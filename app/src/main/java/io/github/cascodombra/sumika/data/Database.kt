@@ -232,6 +232,12 @@ interface ChapterDao {
     @Query("UPDATE chapter SET last_page = :page, page_count = :count, read = read OR :read, last_read_at = :now WHERE id = :id")
     suspend fun saveProgress(id: Long, page: Int, count: Int, read: Boolean, now: Long)
 
+    @Query("UPDATE chapter SET bookmark = :on WHERE id IN (:ids)")
+    suspend fun setBookmark(ids: List<Long>, on: Boolean)
+
+    @Query("SELECT bookmark FROM chapter WHERE id = :id")
+    fun bookmarked(id: Long): Flow<Boolean?>
+
     @Query("UPDATE chapter SET read = :read, last_page = CASE WHEN :read THEN last_page ELSE 0 END WHERE id IN (:ids)")
     suspend fun setRead(ids: List<Long>, read: Boolean)
 

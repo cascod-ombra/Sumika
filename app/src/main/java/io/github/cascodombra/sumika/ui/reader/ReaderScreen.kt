@@ -1,5 +1,8 @@
 package io.github.cascodombra.sumika.ui.reader
 
+import io.github.cascodombra.sumika.ui.site.RetryAfterVisit
+import io.github.cascodombra.sumika.ui.site.SiteDoor
+import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.graphicsLayer
@@ -378,7 +381,9 @@ private fun ChapterReader(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(stringResource(R.string.reader_error_title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            val check = rememberSiteCheck(l.message)
+            RetryAfterVisit(check?.host) { attempt++ }
+            Text(stringResource(if (check != null) R.string.site_check_title else R.string.reader_error_title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Text(l.message, color = DarkColors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
@@ -386,9 +391,9 @@ private fun ChapterReader(
                 TextButton(onClick = onBack) { Text(stringResource(R.string.back), color = Color.White) }
                 Spacer(Modifier.width(8.dp))
                 Button(
-                    onClick = { attempt++ },
+                    onClick = { if (check != null) SiteDoor.pass(check) else attempt++ },
                     colors = ButtonDefaults.buttonColors(containerColor = DarkColors.accent, contentColor = DarkColors.onAccent),
-                ) { Text(stringResource(R.string.update_retry)) }
+                ) { Text(stringResource(if (check != null) R.string.site_check_verify else R.string.update_retry)) }
             }
         }
         is Load.Ready -> LoadedReader(
@@ -469,8 +474,17 @@ private fun LoadedReader(
     var current by remember { mutableIntStateOf(start) }
     var showUi by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
-    var showChapters by remember { mutableStateOf(false) }
     var autoRunning by remember { mutableStateOf(false) }
+    var showChapters by remember { mutableStateOf(false) }
+    var pagePick by remember { mutableStateOf<PagePick?>(null) }
+    val bookmarkFlow = remember(state.chapter.id) { library.bookmarked(state.chapter.id) }
+    val bookmarked by bookmarkFlow.collectAsState(state.chapter.bookmark)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val onHold: (PagePick) -> Unit = {
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        autoRunning = false
+        pagePick = it
+    }
     var touching by remember { mutableStateOf(false) }
     var lastActivity by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var jumpToStrip by remember { mutableStateOf<Int?>(null) }
@@ -533,10 +547,12 @@ private fun LoadedReader(
     // (not while its pages are still on screen).
     val finished = current >= count - 1
     val finishedState = androidx.compose.runtime.rememberUpdatedState(finished)
+    // A bookmark means "I want this one again".
+    val keepState = androidx.compose.runtime.rememberUpdatedState(bookmarked)
     val appContext = LocalContext.current.applicationContext
     androidx.compose.runtime.DisposableEffect(state.chapter.id) {
         onDispose {
-            if (finishedState.value && io.github.cascodombra.sumika.AppPrefs.deleteAfterRead(appContext) && !privateReading) {
+            if (finishedState.value && !keepState.value && io.github.cascodombra.sumika.AppPrefs.deleteAfterRead(appContext) && !privateReading) {
                 (appContext as SumikaApplication).downloads.delete(state.manga.id, state.chapter.id)
             }
         }
@@ -645,6 +661,7 @@ private fun LoadedReader(
                 onJumped = { jumpToStrip = null },
                 onPage = { current = it; anchorPage = it; atEnd = false },
                 onTap = onTapZone,
+                onHold = onHold,
                 end = end,
             )
         } else {
@@ -678,6 +695,7 @@ private fun LoadedReader(
                     }
                 },
                 onTap = onTapZone,
+                onHold = onHold,
                 end = end,
             )
         }
@@ -712,6 +730,12 @@ private fun LoadedReader(
                 hasNext = state.next != null,
                 hasPrevious = state.previous != null,
                 autoRunning = autoRunning,
+                bookmarked = bookmarked,
+                onBookmark = { (appContext as SumikaApplication).appScope.launch { library.setBookmark(listOf(state.chapter.id), !bookmarked) } },
+                onPage = {
+                    val pages = currentSpread?.pages ?: listOf(current.coerceAtMost(count - 1))
+                    pagePick = PagePick(pages, pages.first())
+                },
                 spreads = if (doublePageActive) spreads else null,
                 onBack = onBack,
                 onSeek = { page ->
@@ -733,6 +757,8 @@ private fun LoadedReader(
             )
         }
     }
+
+    pagePick?.let { PageSheet(loader, it, state.manga.title, state.chapter.name) { pagePick = null } }
 
     if (showChapters) {
         ChapterListSheet(
@@ -820,6 +846,7 @@ private fun PagedReader(
     onJumped: () -> Unit,
     onSpreadChanged: (spreadIndex: Int, spread: Spread?, isRepair: Boolean) -> Unit,
     onTap: (Zone) -> Unit,
+    onHold: (PagePick) -> Unit,
     end: @Composable () -> Unit,
 ) {
     val currentSpreads by rememberUpdatedState(spreads)
@@ -873,7 +900,7 @@ private fun PagedReader(
     val content: @Composable (Int) -> Unit = { index ->
         val list = currentSpreads
         if (index >= list.size) end()
-        else PagedSpread(loader, list[index], index, pager, mode, swapPages, look, onTap)
+        else PagedSpread(loader, list[index], index, pager, mode, swapPages, look, onTap, onHold)
     }
     if (mode == ReaderMode.VERTICAL) {
         VerticalPager(pager, beyondViewportPageCount = 1, key = keyFn) { content(it) }
@@ -909,9 +936,10 @@ private fun PagedSpread(
     swapPages: Boolean,
     look: PageLook,
     onTap: (Zone) -> Unit,
+    onHold: (PagePick) -> Unit,
 ) {
     if (!spread.isPair) {
-        PagedPage(loader, spread.first, spreadIndex, pager, mode, look, onTap)
+        PagedPage(loader, spread.first, spreadIndex, pager, mode, look, onTap, onHold)
         return
     }
     val ordered = remember(spread, mode, swapPages) {
@@ -940,6 +968,7 @@ private fun PagedSpread(
                     .zoomable(
                         state = zoom,
                         onClick = { currentOnTap(zoneOf(it, currentSize, currentMode)) },
+                        onLongClick = { onHold(PagePick(spread.pages, ordered[if (it.x < currentSize.width / 2f) 0 else 1])) },
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1003,6 +1032,7 @@ private fun PagedPage(
     mode: ReaderMode,
     look: PageLook,
     onTap: (Zone) -> Unit,
+    onHold: (PagePick) -> Unit,
 ) {
     val state by loader.state(index).collectAsState()
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -1025,6 +1055,7 @@ private fun PagedPage(
                     alignment = alignmentFor(scale, mode == ReaderMode.RIGHT_TO_LEFT),
                     modifier = Modifier.fillMaxSize(),
                     onClick = { onTap(zoneOf(it, size, mode)) },
+                    onLongClick = { onHold(PagePick(listOf(index), index)) },
                 )
             }
             else -> PagePlaceholder(index, s, onRetry = { loader.retry(index) }, modifier = Modifier.fillMaxSize().pointerInput(mode) {
@@ -1043,10 +1074,12 @@ private fun PagePlaceholder(index: Int, state: PageState, onRetry: () -> Unit, m
                 Spacer(Modifier.height(4.dp))
                 Text(state.message, color = DarkColors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
                 Spacer(Modifier.height(12.dp))
+                val check = rememberSiteCheck(state.message)
+                RetryAfterVisit(check?.host, onRetry)
                 Button(
-                    onClick = onRetry,
+                    onClick = { if (check != null) SiteDoor.pass(check) else onRetry() },
                     colors = ButtonDefaults.buttonColors(containerColor = DarkColors.accent, contentColor = DarkColors.onAccent),
-                ) { Text(stringResource(R.string.update_retry)) }
+                ) { Text(stringResource(if (check != null) R.string.site_check_verify else R.string.update_retry)) }
             } else {
                 CircularProgressIndicator(color = DarkColors.accent, strokeWidth = 3.dp)
                 Spacer(Modifier.height(10.dp))
@@ -1072,6 +1105,7 @@ private fun StripReader(
     onJumped: () -> Unit,
     onPage: (Int) -> Unit,
     onTap: (Zone) -> Unit,
+    onHold: (PagePick) -> Unit,
     end: @Composable () -> Unit,
 ) {
     val count = loader.pages.size
@@ -1082,6 +1116,7 @@ private fun StripReader(
     val density = LocalDensity.current
     val zoom = remember(loader, list) { StripZoom(list) }
     val scope = rememberCoroutineScope()
+    val currentOnHold by rememberUpdatedState(onHold)
     val currentOnTap by rememberUpdatedState(onTap)
     LaunchedEffect(list) {
         snapshotFlow {
@@ -1202,7 +1237,22 @@ private fun StripReader(
             .pointerInput(zoom, edgesTurn) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    var held = true
+                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation().also { held = false } }
+                    if (held) {
+                        // Where hold-to-scroll works (top and bottom) the strip is already moving: only the rest opens the page.
+                        if (holdDirection != 0) return@awaitEachGesture
+                        val y = (down.position.y - zoom.pan.y) / zoom.scale
+                        list.layoutInfo.visibleItemsInfo.firstOrNull { it.index < count && y >= it.offset && y < it.offset + it.size }
+                            ?.let { currentOnHold(PagePick(listOf(it.index), it.index)) }
+                        // Lifting the finger afterwards is not a tap.
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                        return@awaitEachGesture
+                    }
+                    if (up == null) return@awaitEachGesture
                     // Moving a zoomed page sideways is not a tap: the list, which scrolls only up and down, does not take it.
                     if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) return@awaitEachGesture
                     up.consume()
@@ -1345,6 +1395,9 @@ private fun ReaderBars(
     hasNext: Boolean,
     hasPrevious: Boolean,
     autoRunning: Boolean,
+    bookmarked: Boolean,
+    onBookmark: () -> Unit,
+    onPage: () -> Unit,
     spreads: List<Spread>?,
     onBack: () -> Unit,
     onSeek: (Int) -> Unit,
@@ -1381,6 +1434,13 @@ private fun ReaderBars(
                     )
                 }
             }
+            IconButton(onClick = onBookmark) {
+                Icon(
+                    if (bookmarked) SumikaIcons.BookmarkSolid else SumikaIcons.Bookmark,
+                    stringResource(if (bookmarked) R.string.chapter_bookmark_remove else R.string.chapter_bookmark),
+                    tint = if (bookmarked) DarkColors.accent else Color.White,
+                )
+            }
             IconButton(onClick = onAuto) {
                 Icon(
                     if (autoRunning) SumikaIcons.Pause else SumikaIcons.Play,
@@ -1402,6 +1462,11 @@ private fun ReaderBars(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            io.github.cascodombra.sumika.designsystem.components.GlassIconButton(
+                SumikaIcons.Share, stringResource(R.string.page_actions), Modifier.align(Alignment.CenterEnd),
+                source = glass, look = GlassDark, tint = Color.White, onClick = onPage,
+            )
             if (dragging != null) Text(
                 if (shownSpread != null && shownSpread.isPair) {
                     stringResource(R.string.reader_pages_of, shownSpread.first + 1, shownSpread.last + 1, count)
@@ -1412,6 +1477,7 @@ private fun ReaderBars(
                 modifier = Modifier.sumikaGlass(glass, RoundedCornerShape(50), GlassDark)
                     .padding(horizontal = 14.dp, vertical = 5.dp),
             )
+            }
             Spacer(Modifier.height(8.dp))
             // In manga the bar runs right to left, like the pages.
             CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -1507,6 +1573,10 @@ private fun ChapterListSheet(
                         if (sub.isNotEmpty()) Text(sub, color = DarkColors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.width(10.dp))
+                    if (c.bookmark) {
+                        Icon(SumikaIcons.BookmarkSolid, stringResource(R.string.chapter_bookmarked), tint = DarkColors.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
                     when {
                         current -> Text(stringResource(R.string.reader_reading_now), color = DarkColors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         c.read -> Text(stringResource(R.string.reader_read), color = DarkColors.textSecondary, fontSize = 12.sp)

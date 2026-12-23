@@ -197,8 +197,11 @@ class Library(private val context: Context, private val extensions: ExtensionMan
                 oldChapters.map { Progress(it.number, it.read, it.lastPage.toLong(), it.readMillis, it.lastReadAt) },
                 newChapters.map { it.number },
             )
+            val marked = oldChapters.filter { it.bookmark && it.number >= 0 }.mapTo(HashSet()) { it.number }
             val changed = newChapters.zip(moved).mapNotNull { (c, p) ->
-                p?.let { c.copy(read = c.read || it.done, lastPage = if (it.done) c.lastPage else it.position.toInt(), readMillis = c.readMillis + it.millis, lastReadAt = maxOf(c.lastReadAt, it.lastAt)) }
+                val kept = if (c.number in marked) c.copy(bookmark = true) else c
+                if (p == null) kept.takeIf { it != c }
+                else p.let { kept.copy(read = c.read || it.done, lastPage = if (it.done) c.lastPage else it.position.toInt(), readMillis = c.readMillis + it.millis, lastReadAt = maxOf(c.lastReadAt, it.lastAt)) }
             }
             if (changed.isNotEmpty()) chapterDao.update(changed)
         }
@@ -267,6 +270,10 @@ class Library(private val context: Context, private val extensions: ExtensionMan
             }
         }
     }
+
+    /** Kept in incognito too, like adding a series to the library: it is asked for, not a trace of what was read. */
+    suspend fun setBookmark(ids: List<Long>, on: Boolean) = ids.chunked(500).forEach { chapterDao.setBookmark(it, on) }
+    fun bookmarked(chapterId: Long): Flow<Boolean> = chapterDao.bookmarked(chapterId).map { it == true }.distinctUntilChanged()
 
     /** [session]: the incognito session the page was opened in. Then it never reaches the database, even if the session has just ended. */
     suspend fun saveProgress(chapterId: Long, page: Int, count: Int, session: Int?) {

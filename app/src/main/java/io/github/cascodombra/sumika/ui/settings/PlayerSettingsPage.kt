@@ -26,6 +26,7 @@ fun PlayerSettingsPage() {
     var seen by remember { mutableIntStateOf(PlayerSettings.seenPercent(c)) }
     var hide by remember { mutableIntStateOf(PlayerSettings.hideAfterMs(c)) }
     var swap by remember { mutableStateOf(PlayerSettings.swapGestures(c)) }
+    var hold by remember { mutableStateOf(PlayerSettings.holdSpeed(c)) }
     var skipButtons by remember { mutableStateOf(PlayerSettings.skipButtons(c)) }
     var autoSkip by remember { mutableStateOf(PlayerSettings.autoSkip(c)) }
     var aniSkip by remember { mutableStateOf(PlayerSettings.aniSkip(c)) }
@@ -66,6 +67,9 @@ fun PlayerSettingsPage() {
     CardGroup(stringResource(R.string.pset_group_gestures)) {
         ChoiceValueRow(stringResource(R.string.pset_seek), stringResource(R.string.pset_seek_hint), listOf(5, 10, 15, 30), seek, { stringResource(R.string.pset_seconds_short, it) }) {
             seek = it; PlayerSettings.setSeekSeconds(c, it)
+        }
+        SwitchRow(stringResource(R.string.pset_hold), stringResource(R.string.pset_hold_hint), hold) {
+            hold = it; PlayerSettings.setHoldSpeed(c, it)
         }
         SwitchRow(stringResource(R.string.pset_swap), stringResource(R.string.pset_swap_hint), swap) {
             swap = it; PlayerSettings.setSwapGestures(c, it)

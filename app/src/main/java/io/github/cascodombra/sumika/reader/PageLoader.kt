@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.reader
 
+import eu.kanade.tachiyomi.network.SiteCheck
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -185,9 +186,11 @@ internal class PageLoader(
                 return
             }
         }
-        if (passes) passing.add(index)
         val root = generateSequence(e) { it.cause }.last()
-        states[index].value = PageState.Error(root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName)
+        val message = root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName
+        // Once the user has passed the site's check on one page, the others that ran into it follow.
+        if (passes || SiteCheck.find(message) != null) passing.add(index)
+        states[index].value = PageState.Error(message)
     }
 
     private suspend fun fetch(index: Int, tmp: File): File {

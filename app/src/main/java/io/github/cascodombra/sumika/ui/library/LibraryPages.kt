@@ -1,5 +1,7 @@
 package io.github.cascodombra.sumika.ui.library
 
+import eu.kanade.tachiyomi.network.SiteCheck
+import io.github.cascodombra.sumika.ui.site.SiteCheckCard
 import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.material3.CheckboxDefaults
@@ -304,6 +306,9 @@ fun DownloadsPage(onBack: () -> Unit) {
         title = stringResource(R.string.library_downloads),
         onBack = onBack,
         actions = {
+            if (queue.any { it.error != null }) {
+                TextButton(onClick = { app.downloads.retryAll() }) { Text(stringResource(R.string.downloads_retry_all), color = SumikaColors.accent) }
+            }
             if (queue.isNotEmpty()) {
                 TextButton(onClick = { app.downloads.clearQueue() }) { Text(stringResource(R.string.downloads_cancel_all), color = SumikaColors.danger) }
             }
@@ -317,6 +322,11 @@ fun DownloadsPage(onBack: () -> Unit) {
         }
         if (queue.isEmpty()) {
             item { EmptyState(stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body), icon = SumikaIcons.Download) }
+        }
+        queue.mapNotNull { q -> q.error?.let { SiteCheck.find(it) } }.distinctBy { it.host }.forEach { check ->
+            item(key = "check-${check.host}") {
+                SiteCheckCard(SiteCheck.message(check.host), onRetry = { app.downloads.retryAll() }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            }
         }
         if (queue.any { it.error == null }) {
             item(key = "network-banner") {

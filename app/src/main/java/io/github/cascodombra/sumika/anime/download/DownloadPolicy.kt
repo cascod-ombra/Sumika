@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.anime.download
 
+import eu.kanade.tachiyomi.network.SiteCheckException
 import androidx.annotation.OptIn
 import androidx.media3.common.ParserException
 import androidx.media3.common.util.UnstableApi
@@ -267,6 +268,7 @@ internal fun friendlyDownloadError(phase: String, error: Throwable): String {
 @OptIn(UnstableApi::class)
 private fun describeError(error: Throwable): String {
     findInCauseChain<MissingSourceException>(error)?.let { return "Source extension is not installed" }
+    findInCauseChain<SiteCheckException>(error)?.let { return it.message.orEmpty() }
     findInCauseChain<UnsupportedDrmException>(error)?.let { return "DRM streams are not supported" }
     findInCauseChain<DrmSession.DrmSessionException>(error)?.let { return "DRM streams are not supported" }
     findInCauseChain<HttpDataSource.InvalidResponseCodeException>(error)?.let { http ->

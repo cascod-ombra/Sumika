@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the copies made to be shared can be read by the app that receives them. -->
+<paths>
+    <cache-path name="pages" path="shared/" />
+</paths>

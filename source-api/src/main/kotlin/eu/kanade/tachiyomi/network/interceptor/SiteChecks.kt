@@ -18,9 +18,18 @@ internal class SiteChecks(
         var failedAt = 0L
         var failedWith: String? = null
         val failedPages = HashSet<String>()
+
+        /** Set from outside the lock, which a check in progress may hold for a while. */
+        @Volatile
+        var forgiven = false
     }
 
     private val sites = ConcurrentHashMap<String, Site>()
+
+    /** Forgets the checks that failed on [site]: the user has just dealt with it. */
+    fun forgive(site: String) {
+        sites[site]?.forgiven = true
+    }
 
     /**
      * Returns true when the request can be sent again. [sent] is the cookie it was refused with: if
@@ -42,7 +51,8 @@ internal class SiteChecks(
             if (canceled()) throw IOException("Canceled")
             val now = cookie()
             if (now != null && now != sent) return true
-            if (state.failedWith != now || clock() - state.failedAt >= failedForMs) state.failedPages.clear()
+            if (state.forgiven || state.failedWith != now || clock() - state.failedAt >= failedForMs) state.failedPages.clear()
+            state.forgiven = false
             if (page in state.failedPages || state.failedPages.size >= 2) return false
             val solved = solve(now)
             if (solved) {

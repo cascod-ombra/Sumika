@@ -267,6 +267,17 @@
     <string name="ropt_auto_hint">Start it with the play button in the reader menu. It pauses while you touch the screen.</string>
     <string name="ropt_auto_speed">Long strip speed</string>
     <string name="ropt_auto_seconds">Seconds per page</string>
+    <string name="page_actions">Save or share this page</string>
+    <string name="page_save">Save</string>
+    <string name="page_share">Share</string>
+    <string name="page_saved_gallery">Saved in Pictures/Sumika</string>
+    <string name="page_saved">Page saved</string>
+    <string name="page_export_failed">This page could not be saved or shared.</string>
+    <string name="chapter_bookmark">Bookmark</string>
+    <string name="chapter_bookmark_remove">Remove bookmark</string>
+    <string name="chapter_bookmarked">Bookmarked</string>
+    <string name="chapters_bookmarked_only">Show only bookmarked chapters</string>
+    <string name="chapters_show_all">Show all chapters</string>
     <string name="reader_auto_play">Start auto-scroll</string>
     <string name="reader_auto_pause">Pause auto-scroll</string>
     <string name="appearance_icon">App icon</string>
@@ -391,7 +402,7 @@
         <item quantity="other">%1$d chapters</item>
     </plurals>
     <string name="settings_delete_after_read">Delete after reading</string>
-    <string name="settings_delete_after_read_hint">A downloaded chapter is deleted once you finish it.</string>
+    <string name="settings_delete_after_read_hint">A downloaded chapter is deleted once you finish it. Bookmarked chapters are kept.</string>
     <string name="settings_cache_covers">Cover cache</string>
     <string name="settings_cache_video">Video cache (anime)</string>
     <string name="settings_cache_pages">Page cache</string>
@@ -497,7 +508,16 @@
     <string name="series_mark_all_read">Mark all as read</string>
     <string name="series_mark_all_unread">Mark all as unread</string>
     <string name="series_clear_history">Clear reading history</string>
-    <string name="series_open_web">Open in browser</string>
+    <string name="series_open_web">Open website</string>
+    <string name="site_external">Open in browser</string>
+    <string name="site_check_title">Are you human?</string>
+    <string name="site_check_body">%1$s wants to be sure before it answers. Tap Verify and follow its page: it takes a few seconds, then this loads by itself.</string>
+    <string name="site_check_line">%1$s wants to check that you are human</string>
+    <string name="site_check_verify">Verify</string>
+    <string name="site_check_hint">Do what the page asks, if anything. It closes by itself.</string>
+    <string name="site_check_done">Done, going back…</string>
+    <string name="site_no_view_title">Cannot show websites</string>
+    <string name="site_no_view_body">Android System WebView is missing or switched off on this device. Turn it on in the system settings and try again.</string>
     <string name="series_share">Share</string>
     <string name="series_mark_all_seen">Mark all as watched</string>
     <string name="series_mark_all_unseen">Mark all as unwatched</string>
@@ -515,6 +535,8 @@
     <string name="pset_seconds_short">%1$d s</string>
     <string name="pset_seek">Double tap jumps</string>
     <string name="pset_seek_hint">Double tap the left or right side to go back or forward.</string>
+    <string name="pset_hold">Hold for 2x speed</string>
+    <string name="pset_hold_hint">Keep a finger on the video to play it at double speed. Lift it to go back to normal.</string>
     <string name="pset_swap">Swap brightness and volume</string>
     <string name="pset_swap_hint">By default brightness is on the left side and volume on the right.</string>
     <string name="pset_brightness">Remember brightness</string>

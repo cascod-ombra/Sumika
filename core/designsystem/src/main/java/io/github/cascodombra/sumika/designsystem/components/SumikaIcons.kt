@@ -568,6 +568,14 @@ object SumikaIcons {
         )
     }
 
+    val Bookmark: ImageVector by lazy {
+        sumikaIcon("Bookmark", shape = "M7.2 4H16.8A1.7 1.7 0 0 1 18.5 5.7V20L12 15.6L5.5 20V5.7A1.7 1.7 0 0 1 7.2 4Z")
+    }
+
+    val BookmarkSolid: ImageVector by lazy {
+        sumikaIcon("BookmarkSolid", shape = "M7.2 4H16.8A1.7 1.7 0 0 1 18.5 5.7V20L12 15.6L5.5 20V5.7A1.7 1.7 0 0 1 7.2 4Z", solid = true)
+    }
+
     val HeartSolid: ImageVector by lazy {
         sumikaIcon("HeartSolid",
             shape = "M12 20C5.5 15.4 3.5 12.4 3.5 9.2A4.4 4.4 0 0 1 12 7.4A4.4 4.4 0 0 1 20.5 9.2C20.5 12.4 18.5 15.4 12 20Z",

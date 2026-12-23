@@ -175,6 +175,7 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         cacheDir.resolve("private-reader").deleteRecursively()
+        io.github.cascodombra.sumika.reader.PageExport.forgetOldCopies(this)
         io.github.cascodombra.sumika.reader.ReaderPrefs.migrateIfNeeded(this)
         io.github.cascodombra.sumika.security.AppLock.init(this)
         // Prima di caricare le estensioni: gli oggetti che chiederanno a Injekt.

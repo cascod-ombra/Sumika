@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import eu.kanade.tachiyomi.network.SiteCheckException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
@@ -29,11 +30,15 @@ internal fun playbackFailure(errorCode: Int, httpStatus: Int?): PlaybackFailure 
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun PlaybackException.failure(): PlaybackFailure = playbackFailure(
-    errorCode,
-    generateSequence<Throwable>(this) { it.cause }.take(10)
-        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode,
-)
+internal fun PlaybackException.failure(): PlaybackFailure = playbackFailure(errorCode, this)
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun playbackFailure(errorCode: Int, error: Throwable): PlaybackFailure {
+    val causes = generateSequence(error) { it.cause }.take(10).toList()
+    // Reported as a lost connection, but waiting and trying again does not help: only the user can.
+    if (causes.any { it is SiteCheckException }) return PlaybackFailure.OTHER
+    return playbackFailure(errorCode, causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode)
+}
 
 /** Whether [error] comes from a missing or stalled connection rather than from the server's answer. */
 internal fun isConnectionProblem(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(10).any {

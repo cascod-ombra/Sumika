@@ -31,6 +31,10 @@ object PlayerSettings {
     fun swapGestures(c: Context) = p(c).getBoolean("player_swap_gestures", false)
     fun setSwapGestures(c: Context, v: Boolean) = p(c).edit().putBoolean("player_swap_gestures", v).apply()
 
+    /** Holding a finger on the video plays it at double speed until it is lifted. */
+    fun holdSpeed(c: Context) = p(c).getBoolean("player_hold_speed", true)
+    fun setHoldSpeed(c: Context, v: Boolean) = p(c).edit().putBoolean("player_hold_speed", v).apply()
+
     /** Show "Skip opening / ending / recap" when the episode has those times. */
     fun skipButtons(c: Context) = p(c).getBoolean("player_skip_buttons", true)
     fun setSkipButtons(c: Context, v: Boolean) = p(c).edit().putBoolean("player_skip_buttons", v).apply()

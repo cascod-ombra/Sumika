@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.download
 
+import eu.kanade.tachiyomi.network.SiteCheckException
 import eu.kanade.tachiyomi.network.HttpException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -124,7 +125,8 @@ internal fun isExpiredUrlCode(code: Int): Boolean = code == 403 || code == 404 |
 
 /** Whether a failed page fetch or URL lookup should be retried with backoff. */
 internal fun isRetryablePageError(error: Throwable): Boolean {
-    if (findInChain(error) { it is CancellationException || it is InterruptedException } != null) {
+    // Asking again does not help with a site check either: that one is for the user.
+    if (findInChain(error) { it is CancellationException || it is InterruptedException || it is SiteCheckException } != null) {
         return false
     }
     val http = findHttpException(error)
@@ -164,6 +166,7 @@ internal fun computeRetryDelayMs(
 /** Short, clear English error message naming the failing page (1-based) and the reason. */
 internal fun formatPageError(pageIndex: Int, error: Throwable): String {
     val pageNum = pageIndex + 1
+    findInChain(error) { it is SiteCheckException }?.let { return it.message.orEmpty() }
     val http = findHttpException(error)
     val reason = when {
         http != null -> when (http.code) {

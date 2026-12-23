@@ -1,5 +1,10 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import io.github.cascodombra.sumika.ui.site.RetryAfterVisit
+import io.github.cascodombra.sumika.ui.site.SiteDoor
+import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
 import kotlin.math.ceil
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.withFrameNanos
@@ -95,6 +100,8 @@ internal class OverlayState(
     val buffered: Long,
     val duration: Long,
     val speed: Float,
+    /** Holding a finger on the video speeds it up right now: it plays, here, and slower than that. */
+    val holdToSpeed: Boolean,
     val inPip: Boolean,
     val hasPrev: Boolean,
     val nextName: String?,
@@ -124,6 +131,8 @@ internal class OverlayActions(
     val seekBy: (Long) -> Unit,
     val toggleFill: () -> Unit,
     val pip: (() -> Unit)?,
+    /** Double speed for as long as the finger stays down. */
+    val holdSpeed: (Boolean) -> Unit,
     val sheet: (SheetMode) -> Unit,
     val prev: () -> Unit,
     val next: () -> Unit,
@@ -159,6 +168,10 @@ internal fun PlayerOverlay(
     var gesture by remember { mutableStateOf<GestureKind?>(null) }
     var gestureLevel by remember { mutableFloatStateOf(0f) }
     val controlsNow by rememberUpdatedState(controls)
+    var fast by remember { mutableStateOf(false) }
+    val canHold by rememberUpdatedState(s.holdToSpeed && !s.inPip)
+    val actions by rememberUpdatedState(a)
+    val haptic = LocalHapticFeedback.current
 
     LaunchedEffect(seekKey) { if (seekKey > 0) { delay(750); seekSide = 0; seekSeconds = 0 } }
     LaunchedEffect(lockHint) { if (lockHint) { delay(2_000); lockHint = false } }
@@ -167,6 +180,17 @@ internal fun PlayerOverlay(
         Modifier.fillMaxSize()
             .pointerInput(locked, s.seekSeconds) {
                 detectTapGestures(
+                    onPress = {
+                        // Also when the gesture is taken away half way (screen locked, another window): never left fast.
+                        try { tryAwaitRelease() } finally { if (fast) { fast = false; actions.holdSpeed(false) } }
+                    },
+                    onLongPress = {
+                        if (!locked && canHold) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            fast = true
+                            actions.holdSpeed(true)
+                        }
+                    },
                     onTap = { if (locked) lockHint = !lockHint else onControls(!controlsNow) },
                     onDoubleTap = { o ->
                         if (locked) return@detectTapGestures
@@ -184,6 +208,8 @@ internal fun PlayerOverlay(
                 var kind: GestureKind? = null
                 detectVerticalDragGestures(
                     onDragStart = { o ->
+                        // A finger held for speed wanders a little: that is not a brightness gesture.
+                        if (fast) return@detectVerticalDragGestures
                         val left = o.x < size.width / 2
                         kind = if (left != s.swapGestures) GestureKind.BRIGHTNESS else GestureKind.VOLUME
                         gesture = kind
@@ -234,6 +260,19 @@ internal fun PlayerOverlay(
 
         SeekFeedback(seekSide, seekSeconds)
         gesture?.let { GestureIndicator(it, gestureLevel) }
+        AnimatedVisibility(
+            fast, enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (controls) 84.dp else 24.dp),
+        ) {
+            Row(
+                Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(formatSpeed(HOLD_SPEED), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(6.dp))
+                Icon(SumikaIcons.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+        }
 
         s.error?.let {
             Column(
@@ -243,7 +282,10 @@ internal fun PlayerOverlay(
             ) {
                 Text(it, color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
-                ActionPill(SumikaIcons.Refresh, stringResource(R.string.update_retry), accent = !s.canChooseQuality) { a.retry() }
+                val check = rememberSiteCheck(it)
+                RetryAfterVisit(check?.host) { a.retry() }
+                if (check != null) ActionPill(SumikaIcons.Shield, stringResource(R.string.site_check_verify), accent = !s.canChooseQuality) { SiteDoor.pass(check) }
+                else ActionPill(SumikaIcons.Refresh, stringResource(R.string.update_retry), accent = !s.canChooseQuality) { a.retry() }
                 if (s.canChooseQuality) {
                     Spacer(Modifier.height(8.dp))
                     ActionPill(SumikaIcons.Sliders, stringResource(R.string.player_try_other), accent = true) { a.sheet(SheetMode.ALL) }

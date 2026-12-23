@@ -1,5 +1,8 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.ui.site.RetryAfterVisit
+import io.github.cascodombra.sumika.ui.site.SiteDoor
+import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import io.github.cascodombra.sumika.designsystem.components.GlassSheet
 import android.app.Activity
@@ -160,6 +163,9 @@ private data class TvTarget(val device: TvDevice)
 
 private const val PIP_ACTION = "io.github.cascodombra.sumika.PIP_PLAY_PAUSE"
 
+/** While a finger is held on the video. */
+internal const val HOLD_SPEED = 2f
+
 private val Speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 /**
@@ -244,7 +250,11 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
             is Load.Failed -> Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(state.message, color = Color.White, fontSize = 15.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
-                PillChip(stringResource(R.string.update_retry), selected = true) { reloadTick++ }
+                val check = rememberSiteCheck(state.message)
+                RetryAfterVisit(check?.host) { reloadTick++ }
+                PillChip(stringResource(if (check != null) R.string.site_check_verify else R.string.update_retry), selected = true) {
+                    if (check != null) SiteDoor.pass(check) else reloadTick++
+                }
             }
             is Load.Ready -> PlayerContent(
                 state,
@@ -327,6 +337,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var fill by remember { mutableStateOf(false) }
     val privateSession = remember { io.github.cascodombra.sumika.data.Incognito.session.value?.id }
     val privatePlayback = privateSession != null
+    val holdToSpeed = remember { io.github.cascodombra.sumika.anime.PlayerSettings.holdSpeed(context) }
     var speed by remember { mutableFloatStateOf(io.github.cascodombra.sumika.AppPrefs.playerSpeed(context)) }
     var sheetMode by remember { mutableStateOf(SheetMode.ALL) }
     var buffered by remember { mutableLongStateOf(0L) }
@@ -669,6 +680,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         resuming = false
         val why = failure
         if (error == null || why == null) return@LaunchedEffect
+        // The site is waiting for the user: leave the question on screen.
+        if (eu.kanade.tachiyomi.network.SiteCheck.find(error) != null) return@LaunchedEffect
         if (why == PlaybackFailure.NETWORK) {
             // A server that never played, with others to choose from, is given up sooner.
             val patient = everPlayed || streamVideos.size < 2
@@ -851,6 +864,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 buffered = buffered,
                 duration = duration,
                 speed = speed,
+                holdToSpeed = holdToSpeed && isPlaying && target == null && speed < HOLD_SPEED,
                 inPip = inPip,
                 hasPrev = state.prev != null,
                 nextName = state.next?.name,
@@ -880,6 +894,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 },
                 toggleFill = { fill = !fill },
                 pip = activity?.takeIf { target == null }?.let { act -> { runCatching { act.enterPictureInPictureMode(pipParams()) } } },
+                holdSpeed = { on -> player.setPlaybackSpeed(if (on) HOLD_SPEED else speed) },
                 sheet = { sheetMode = it; settings = true },
                 prev = { state.prev?.let { onEpisode(it.id) } },
                 next = { upNext = false; state.next?.let { onEpisode(it.id) } },

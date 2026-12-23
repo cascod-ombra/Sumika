@@ -1,6 +1,8 @@
 package io.github.cascodombra.sumika.anime
 
 import androidx.media3.common.PlaybackException
+import eu.kanade.tachiyomi.network.SiteCheck
+import eu.kanade.tachiyomi.network.SiteCheckException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,6 +20,13 @@ class PlaybackRecoveryTest {
         assertEquals(PlaybackFailure.NETWORK, playbackFailure(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT, null))
         assertEquals(PlaybackFailure.OTHER, playbackFailure(PlaybackException.ERROR_CODE_DECODING_FAILED, null))
         assertEquals(PlaybackFailure.OTHER, playbackFailure(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 500))
+    }
+
+    @Test fun `a site that wants to see a person is not a lost connection`() {
+        val check = SiteCheckException(SiteCheck("example.org", "https://example.org/"))
+        val code = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        assertEquals(PlaybackFailure.OTHER, playbackFailure(code, IOException(check)))
+        assertEquals(PlaybackFailure.NETWORK, playbackFailure(code, IOException("reset")))
     }
 
     @Test fun `connection problems are found under other errors`() {

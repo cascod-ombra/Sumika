@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.network.interceptor
 
+import eu.kanade.tachiyomi.network.SiteCheck
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -89,5 +90,28 @@ class SiteChecksTest {
             go.set(true)
             assertTrue(first.get(3, TimeUnit.SECONDS))
         } finally { pool.shutdownNow() }
+    }
+
+    @Test fun afterTheUserHasPassedTheSiteIsTriedAgainAtOnce() {
+        assertFalse(pass(page = "/a") { false })
+        assertFalse(pass(page = "/b") { false })
+        assertFalse(pass(page = "/c") { true })
+        checks.forgive("a")
+        assertTrue(pass(page = "/c") { true })
+    }
+
+    @Test fun onlyTheKindThatWaitsForATapIsShownAtOnce() {
+        assertTrue(asksForTap("window._cf_chl_opt = {cvId: '3', cType: 'interactive', cRay: 'x'}"))
+        assertTrue(asksForTap("cType:\"interactive\""))
+        assertFalse(asksForTap("window._cf_chl_opt = {cType: 'managed'}"))
+        assertFalse(asksForTap("an interactive page"))
+    }
+
+    @Test fun aCheckIsFoundAgainFromTheTextOfItsError() {
+        val asked = SiteCheck.ask(SiteCheck("one.example", "https://one.example/list?page=2"))
+        assertEquals("https://one.example/list?page=2", SiteCheck.find("java.io.IOException: " + asked.message)?.url)
+        assertEquals("https://two.example/", SiteCheck.find(SiteCheck.message("two.example"))?.url)
+        assertEquals(null, SiteCheck.find("HTTP error 403"))
+        assertEquals(null, SiteCheck.find(null))
     }
 }

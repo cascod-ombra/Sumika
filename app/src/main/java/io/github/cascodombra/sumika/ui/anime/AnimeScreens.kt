@@ -1,5 +1,10 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import eu.kanade.tachiyomi.network.SiteCheck
+import io.github.cascodombra.sumika.ui.site.SiteCheckCard
+import io.github.cascodombra.sumika.ui.site.SiteLink
+import io.github.cascodombra.sumika.ui.site.SourceProblem
+import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
 import io.github.cascodombra.sumika.ui.common.steadyStatusBarHeight
 import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.image.CoverColorEffect
@@ -710,6 +715,11 @@ private fun AnimeDownloadsPage() {
                 )
             }
         }
+        queue.mapNotNull { q -> q.error?.let { SiteCheck.find(it) } }.distinctBy { it.host }.forEach { check ->
+            item(key = "check-${check.host}") {
+                SiteCheckCard(SiteCheck.message(check.host), onRetry = { downloads.retryAll() }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            }
+        }
         if (queue.any { it.error == null }) {
             item(key = "network-banner") {
                 io.github.cascodombra.sumika.ui.library.DownloadWaitingBanner(wifiOnly) {
@@ -1216,6 +1226,12 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     fun endSelection() { selecting = false; selected.clear() }
     androidx.activity.compose.BackHandler(selecting) { endSelection() }
 
+    val site = remember(source) { SiteLink.of(source) }
+    val webUrl = remember(a.url, source) {
+        (source as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.let { s ->
+            runCatching { s.getAnimeUrl(eu.kanade.tachiyomi.animesource.model.SAnime.create().apply { url = a.url; title = a.title }) }.getOrNull()
+        }
+    }
     val listGlass = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
     Refreshable(refreshing, onRefresh = { refreshTick++ }, enabled = !selecting, top = steadyStatusBarHeight()) {
@@ -1259,11 +1275,8 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 Spacer(Modifier.width(4.dp))
                 AnimeMenu(
                     hasCustomCover = !a.customCover.isNullOrBlank(),
-                    webUrl = remember(a.url, source) {
-                        (source as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.let { s ->
-                            runCatching { s.getAnimeUrl(eu.kanade.tachiyomi.animesource.model.SAnime.create().apply { url = a.url; title = a.title }) }.getOrNull()
-                        }
-                    },
+                    webUrl = webUrl,
+                    onOpenWeb = { webUrl?.let { (site ?: SiteLink(it, null)).page(it).open() } },
                     title = a.title,
                     onEditNote = { editNote = true },
                     onChangeCover = {
@@ -1334,15 +1347,13 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
             }
             episodes.isEmpty() && error != null -> item {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = SumikaIcons.Offline)
-                    TextButton(onClick = { refreshTick++ }) { Text(stringResource(R.string.update_retry), color = accent, fontWeight = FontWeight.Bold) }
-                }
+                SourceProblem(error.orEmpty(), webUrl?.let { site?.page(it) }, onRetry = { refreshTick++ }, accent, onAccent)
             }
             episodes.isEmpty() -> item { EmptyState(stringResource(R.string.anime_no_episodes_title), stringResource(R.string.anime_no_episodes_body)) }
             else -> {
                 if (error != null) item {
-                    Text(
+                    if (rememberSiteCheck(error) != null) SiteCheckCard(error, { refreshTick++ }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), accent, onAccent)
+                    else Text(
                         stringResource(R.string.manga_refresh_failed, error.orEmpty()), color = SumikaColors.textSecondary, fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
@@ -1509,6 +1520,7 @@ internal fun continueEpisode(episodes: List<EpisodeEntity>): EpisodeEntity? {
 private fun AnimeMenu(
     hasCustomCover: Boolean,
     webUrl: String?,
+    onOpenWeb: () -> Unit,
     title: String,
     onEditNote: () -> Unit,
     onChangeCover: () -> Unit,
@@ -1538,9 +1550,7 @@ private fun AnimeMenu(
             item(R.string.series_mark_all_unseen, SumikaIcons.Undo, onAllUnseen)
             item(R.string.series_clear_watch_history, SumikaIcons.History, onClearHistory)
             if (webUrl != null) {
-                item(R.string.series_open_web, SumikaIcons.OpenWeb) {
-                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(webUrl))) }
-                }
+                item(R.string.series_open_web, SumikaIcons.OpenWeb, onOpenWeb)
                 item(R.string.series_share, SumikaIcons.Share) {
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(android.content.Intent.EXTRA_TEXT, "$title\n$webUrl")

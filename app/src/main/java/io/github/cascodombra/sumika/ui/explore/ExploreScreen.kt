@@ -1,5 +1,11 @@
 package io.github.cascodombra.sumika.ui.explore
 
+import eu.kanade.tachiyomi.network.SiteCheck
+import io.github.cascodombra.sumika.ui.site.SiteCheckCard
+import io.github.cascodombra.sumika.ui.site.SiteLink
+import io.github.cascodombra.sumika.ui.site.SourceProblem
+import io.github.cascodombra.sumika.ui.site.errorText
+import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
 import kotlinx.coroutines.launch
 import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
@@ -294,6 +300,9 @@ private fun SourceBrowser(source: Source, initialQuery: String, initialTag: Stri
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         var favorite by remember(source.id) { mutableStateOf(source.id in AppPrefs.favoriteSources(context, false)) }
         PageHeader(source.name, stringResource(R.string.back), onBack, inset = 16.dp) {
+            remember(source) { SiteLink.of(source) }?.let { site ->
+                IconButton(onClick = { site.open() }) { Icon(SumikaIcons.OpenWeb, stringResource(R.string.series_open_web), tint = SumikaColors.textPrimary) }
+            }
             // Favourite source: its Popular list is shown in Home.
             IconButton(onClick = {
                 favorite = !favorite
@@ -438,6 +447,8 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // Trying again after a failed pull means pulling again: the pages already here have nothing left to ask.
     var pullFailed by remember { mutableStateOf(false) }
+    // Pulled, but the site wants to see a person first: asked above the titles already here.
+    var pullCheck by remember { mutableStateOf<String?>(null) }
     fun refresh() {
         if (refreshing) return
         refreshing = true
@@ -445,6 +456,7 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
             try {
                 val result = load(1)
                 error = null
+                pullCheck = null
                 pullFailed = false
                 if (result.mangas.isNotEmpty()) {
                     items.clear()
@@ -458,10 +470,13 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                val why = generateSequence(e) { it.cause }.last().let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+                val why = errorText(e)
                 if (items.isEmpty()) {
                     pullFailed = true
                     error = why
+                } else if (SiteCheck.find(why) != null) {
+                    pullCheck = why
+                    grid.animateScrollToItem(0)
                 } else {
                     // What is on screen is still good, and its next pages too: a short notice is enough.
                     android.widget.Toast.makeText(context, R.string.catalogue_refresh_failed, android.widget.Toast.LENGTH_SHORT).show()
@@ -482,6 +497,7 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
         error = null
         try {
             val result = load(catalog.page)
+            pullCheck = null
             val seen = items.mapTo(HashSet()) { it.url }
             val fresh = result.mangas.filter { seen.add(it.url) }
             val first = items.isEmpty()
@@ -496,7 +512,7 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            error = generateSequence(e) { it.cause }.last().let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+            error = errorText(e)
         } finally {
             loading = false
         }
@@ -514,11 +530,7 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
         }
         items.isEmpty() && error != null -> Refreshable(refreshing, onRefresh = { again() }) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = SumikaIcons.Offline)
-                Button(
-                    onClick = { again() },
-                    colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
-                ) { Text(stringResource(R.string.update_retry)) }
+                SourceProblem(error.orEmpty(), remember(source) { SiteLink.of(source) }, onRetry = { again() })
             }
         }
         items.isEmpty() && !hasNext -> Refreshable(refreshing, onRefresh = { refresh() }) {
@@ -534,11 +546,14 @@ private fun MangaGrid(source: Source, listing: Listing, search: SearchRequest, o
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp),
         ) {
+            if (pullCheck != null) item(key = "check", span = { GridItemSpan(maxLineSpan) }) { SiteCheckCard(pullCheck, onRetry = { refresh() }) }
             itemsIndexed(items, key = { _, m -> m.url }) { _, manga -> MangaCard(source, manga, customCovers[source.id to manga.url]) { onOpen(manga) } }
             if (loading || error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                        if (error != null) {
+                        if (rememberSiteCheck(error) != null) {
+                            SiteCheckCard(error, onRetry = { again() })
+                        } else if (error != null) {
                             Button(
                                 onClick = { again() },
                                 colors = ButtonDefaults.buttonColors(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent),
@@ -591,7 +606,9 @@ private val globalSearchLimit = kotlinx.coroutines.sync.Semaphore(4)
 /** One source in a search across all sources: its name, then the first results in a row. */
 @Composable
 private fun GlobalSearchRow(source: Source, query: String, onOpenSource: () -> Unit, onOpen: (SManga) -> Unit) {
-    val result by androidx.compose.runtime.produceState<Result<List<SManga>>?>(null, source.id, query) {
+    var attempt by remember(source.id, query) { mutableIntStateOf(0) }
+    val result by androidx.compose.runtime.produceState<Result<List<SManga>>?>(null, source.id, query, attempt) {
+        value = null
         value = try {
             val filters = (source as? CatalogueSource)?.safeFilters() ?: FilterList()
             val page = globalSearchLimit.withPermit { withContext(Dispatchers.IO) { source.getSearchManga(1, query, filters) } }
@@ -613,6 +630,7 @@ private fun GlobalSearchRow(source: Source, query: String, onOpenSource: () -> U
             },
             onClick = onOpenSource,
         )
+        SiteCheckCard(result?.exceptionOrNull()?.let { errorText(it) }, onRetry = { attempt++ }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         val list = result?.getOrNull().orEmpty()
         if (list.isNotEmpty()) {
             val context = LocalContext.current

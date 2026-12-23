@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.anime.download
 
+import eu.kanade.tachiyomi.network.SiteCheckException
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -137,6 +138,7 @@ internal fun isRetryableDownloadError(error: Throwable): Boolean {
         when (current) {
             is CancellationException,
             is InterruptedException,
+            is SiteCheckException,
             is UnsupportedDrmException,
             is DrmSession.DrmSessionException,
             is ParserException,

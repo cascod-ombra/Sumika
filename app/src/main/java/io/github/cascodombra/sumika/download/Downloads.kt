@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.download
 
+import eu.kanade.tachiyomi.network.SiteCheck
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
@@ -232,6 +233,19 @@ class Downloads(private val context: Context) {
             true
         }
         if (!added) return
+        queueChanged.trySend(Unit)
+        start()
+    }
+
+    /** The chapters that failed go back in the queue, keeping the pages they already have. */
+    fun retryAll() {
+        val changed = synchronized(queueLock) {
+            if (_queue.value.none { it.error != null }) return@synchronized false
+            _queue.update { q -> q.map { if (it.error == null) it else it.copy(error = null) } }
+            saveQueue()
+            true
+        }
+        if (!changed) return
         queueChanged.trySend(Unit)
         start()
     }
@@ -542,7 +556,7 @@ class Downloads(private val context: Context) {
                 else -> generateSequence(e) { it.cause }.last().message?.takeIf { it.isNotBlank() }
                     ?: e.javaClass.simpleName
             }
-            if (e !is PermanentChapterError && canAutoRetry()) {
+            if (e !is PermanentChapterError && SiteCheck.find(errorMsg) == null && canAutoRetry()) {
                 // Retry once later in the same run, keeping valid pages already on disk.
                 synchronized(queueLock) {
                     val current = _queue.value.firstOrNull { it.chapterId == item.chapterId } ?: return@synchronized

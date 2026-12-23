@@ -1,5 +1,9 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import io.github.cascodombra.sumika.ui.site.SiteCheckCard
+import io.github.cascodombra.sumika.ui.site.SiteLink
+import io.github.cascodombra.sumika.ui.site.SourceProblem
+import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
 import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.ui.common.steadyStatusBarHeight
 import io.github.cascodombra.sumika.image.CoverColorEffect
@@ -142,6 +146,12 @@ fun MangaScreen(
     var newestFirst by rememberSaveable { mutableStateOf(true) }
     val m = manga ?: return Box(Modifier.fillMaxSize().background(SumikaColors.background))
     val source = remember(m.source) { library.source(m.source) }
+    val site = remember(source) { SiteLink.of(source) }
+    val webUrl = remember(m.url, source) {
+        (source as? eu.kanade.tachiyomi.source.online.HttpSource)?.let { s ->
+            runCatching { s.getMangaUrl(eu.kanade.tachiyomi.source.model.SManga.create().apply { url = m.url; title = m.title }) }.getOrNull()
+        }
+    }
 
     LaunchedEffect(mangaId, refreshTick) {
         val current = library.mangaOnce(mangaId) ?: return@LaunchedEffect
@@ -185,7 +195,13 @@ fun MangaScreen(
     val target = ThemeState.coverAccent(m.coverColor)
     val accent by animateColorAsState(target, label = "coverAccent")
     val onAccent = onColorFor(accent)
-    val ordered = if (newestFirst) visibleChapters else visibleChapters.asReversed()
+    // Goes back to every chapter by itself when the last bookmark is removed.
+    var onlyBookmarked by remember(m.id) { mutableStateOf(false) }
+    val hasBookmarks = remember(visibleChapters) { visibleChapters.any { it.bookmark } }
+    val filtering = onlyBookmarked && hasBookmarks
+    LaunchedEffect(hasBookmarks) { if (!hasBookmarks) onlyBookmarked = false }
+    val shownChapters = remember(visibleChapters, filtering) { if (filtering) visibleChapters.filter { it.bookmark } else visibleChapters }
+    val ordered = if (newestFirst) shownChapters else shownChapters.asReversed()
     val volumes = remember(ordered) { io.github.cascodombra.sumika.data.Volumes.group(ordered) { it.name } }
     var byVolume by remember { mutableStateOf(AppPrefs.chaptersByVolume(context)) }
     val openVolumes = remember(m.id) { androidx.compose.runtime.mutableStateListOf<String>() }
@@ -227,9 +243,9 @@ fun MangaScreen(
     var selecting by remember(mangaId) { mutableStateOf(false) }
     val selected = remember(mangaId) { androidx.compose.runtime.mutableStateListOf<Long>() }
     fun endSelection() { selecting = false; selected.clear() }
-    LaunchedEffect(visibleChapters) {
+    LaunchedEffect(shownChapters) {
         if (selected.isNotEmpty()) {
-            val ids = visibleChapters.mapTo(HashSet(visibleChapters.size)) { it.id }
+            val ids = shownChapters.mapTo(HashSet(shownChapters.size)) { it.id }
             selected.removeAll { it !in ids }
             if (selected.isEmpty()) selecting = false
         }
@@ -252,11 +268,8 @@ fun MangaScreen(
                 SeriesMenu(
                     canMigrate = !isLocal,
                     hasCustomCover = !m.customCover.isNullOrBlank(),
-                    webUrl = remember(m.url, source) {
-                        (source as? eu.kanade.tachiyomi.source.online.HttpSource)?.let { s ->
-                            runCatching { s.getMangaUrl(eu.kanade.tachiyomi.source.model.SManga.create().apply { url = m.url; title = m.title }) }.getOrNull()
-                        }
-                    },
+                    webUrl = webUrl,
+                    onOpenWeb = { webUrl?.let { (site ?: SiteLink(it, null)).page(it).open() } },
                     title = m.title,
                     onEditNote = { editNote = true },
                     onChangeCover = {
@@ -297,12 +310,14 @@ fun MangaScreen(
         if (m.genreList.isNotEmpty()) item { TagChips(m.genreList) { onTag(m.source, it) } }
         item {
             ChaptersHeader(
-                count = visibleChapters.size,
+                count = shownChapters.size,
+                onlyBookmarked = if (hasBookmarks) filtering else null,
+                onOnlyBookmarked = { onlyBookmarked = it },
                 newestFirst = newestFirst,
                 onSort = { newestFirst = !newestFirst },
                 byVolume = if (volumes != null) byVolume else null,
                 onByVolume = { byVolume = it; AppPrefs.setChaptersByVolume(context, it) },
-                onDownloadUnread = if (isLocal) null else ({ download(visibleChapters.filter { !it.read }.asReversed()) }),
+                onDownloadUnread = if (isLocal) null else ({ download(shownChapters.filter { !it.read }.asReversed()) }),
             )
         }
         when {
@@ -312,19 +327,15 @@ fun MangaScreen(
                 }
             }
             visibleChapters.isEmpty() && error != null -> item {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    EmptyState(stringResource(R.string.source_error_title), error.orEmpty(), icon = SumikaIcons.Offline)
-                    TextButton(onClick = { refreshTick++ }) {
-                        Text(stringResource(R.string.update_retry), color = accent, fontWeight = FontWeight.Bold)
-                    }
-                }
+                SourceProblem(error.orEmpty(), webUrl?.let { site?.page(it) }, onRetry = { refreshTick++ }, accent, onAccent)
             }
             visibleChapters.isEmpty() -> item {
                 EmptyState(stringResource(R.string.manga_no_chapters_title), stringResource(R.string.manga_no_chapters_body))
             }
             else -> {
                 if (error != null) item {
-                    Text(
+                    if (rememberSiteCheck(error) != null) SiteCheckCard(error, { refreshTick++ }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), accent, onAccent)
+                    else Text(
                         stringResource(R.string.manga_refresh_failed, error.orEmpty()),
                         color = SumikaColors.textSecondary, fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -358,6 +369,12 @@ fun MangaScreen(
                             // Chapters come newest first: the ones after this are the earlier ones.
                             val earlier = visibleChapters.dropWhile { it.id != chapter.id }.drop(1)
                             if (earlier.isNotEmpty()) add(ListAction(SumikaIcons.DoneAll, res.getString(R.string.chapter_mark_previous_read)) { scope.launch { library.setRead(earlier.map { it.id }, true) } })
+                            add(
+                                ListAction(
+                                    if (chapter.bookmark) SumikaIcons.BookmarkSolid else SumikaIcons.Bookmark,
+                                    res.getString(if (chapter.bookmark) R.string.chapter_bookmark_remove else R.string.chapter_bookmark),
+                                ) { scope.launch { library.setBookmark(listOf(chapter.id), !chapter.bookmark) } },
+                            )
                             if (!isLocal) add(
                                 when (state) {
                                     ItemDownload.Done -> ListAction(SumikaIcons.Delete, res.getString(R.string.download_delete)) { downloads.delete(m.id, chapter.id) }
@@ -390,17 +407,22 @@ fun MangaScreen(
         glass = listGlass,
         visible = selecting,
         count = selected.size,
-        allSelected = visibleChapters.isNotEmpty() && selected.size == visibleChapters.size,
+        allSelected = shownChapters.isNotEmpty() && selected.size == shownChapters.size,
         accent = accent,
-        onToggleAll = { if (selected.size == visibleChapters.size) selected.clear() else { selected.clear(); selected.addAll(visibleChapters.map { it.id }) } },
+        onToggleAll = { if (selected.size == shownChapters.size) selected.clear() else { selected.clear(); selected.addAll(shownChapters.map { it.id }) } },
         onClose = { endSelection() },
         actions = buildList {
-            val picked = { visibleChapters.filter { it.id in selected } }
+            val picked = { shownChapters.filter { it.id in selected } }
             if (!isLocal) add(ListAction(SumikaIcons.Download, stringResource(R.string.manga_download)) {
                 download(picked().filter { it.id !in downloaded && queued[it.id] == null }.asReversed()); endSelection()
             })
             add(ListAction(SumikaIcons.DoneAll, stringResource(R.string.selection_read)) { val ids = selected.toList(); scope.launch { library.setRead(ids, true) }; endSelection() })
             add(ListAction(SumikaIcons.Undo, stringResource(R.string.selection_unread)) { val ids = selected.toList(); scope.launch { library.setRead(ids, false) }; endSelection() })
+            // Takes them off only when every selected chapter already has one.
+            val marked = selected.isNotEmpty() && picked().all { it.bookmark }
+            add(ListAction(if (marked) SumikaIcons.BookmarkSolid else SumikaIcons.Bookmark, stringResource(if (marked) R.string.chapter_bookmark_remove else R.string.chapter_bookmark)) {
+                val ids = selected.toList(); scope.launch { library.setBookmark(ids, !marked) }; endSelection()
+            })
         },
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarInset.current + 8.dp),
     )
@@ -477,6 +499,7 @@ private fun SeriesMenu(
     canMigrate: Boolean,
     hasCustomCover: Boolean,
     webUrl: String?,
+    onOpenWeb: () -> Unit,
     title: String,
     onEditNote: () -> Unit,
     onChangeCover: () -> Unit,
@@ -510,9 +533,7 @@ private fun SeriesMenu(
             item(R.string.series_mark_all_unread, SumikaIcons.Undo, onAllUnread)
             item(R.string.series_clear_history, SumikaIcons.History, onClearHistory)
             if (webUrl != null) {
-                item(R.string.series_open_web, SumikaIcons.OpenWeb) {
-                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(webUrl))) }
-                }
+                item(R.string.series_open_web, SumikaIcons.OpenWeb, onOpenWeb)
                 item(R.string.series_share, SumikaIcons.Share) {
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(android.content.Intent.EXTRA_TEXT, "$title\n$webUrl")
@@ -804,7 +825,7 @@ private fun Description(text: String) {
 }
 
 @Composable
-private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit, byVolume: Boolean?, onByVolume: (Boolean) -> Unit, onDownloadUnread: (() -> Unit)?) {
+private fun ChaptersHeader(count: Int, onlyBookmarked: Boolean?, onOnlyBookmarked: (Boolean) -> Unit, newestFirst: Boolean, onSort: () -> Unit, byVolume: Boolean?, onByVolume: (Boolean) -> Unit, onDownloadUnread: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 18.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -816,6 +837,14 @@ private fun ChaptersHeader(count: Int, newestFirst: Boolean, onSort: () -> Unit,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
         )
+        // There only when at least one chapter is bookmarked.
+        if (onlyBookmarked != null) IconButton(onClick = { onOnlyBookmarked(!onlyBookmarked) }) {
+            Icon(
+                if (onlyBookmarked) SumikaIcons.BookmarkSolid else SumikaIcons.Bookmark,
+                stringResource(if (onlyBookmarked) R.string.chapters_show_all else R.string.chapters_bookmarked_only),
+                tint = if (onlyBookmarked) SumikaColors.accent else SumikaColors.textSecondary,
+            )
+        }
         if (byVolume != null) IconButton(onClick = { onByVolume(!byVolume) }) {
             Icon(
                 if (byVolume) SumikaIcons.ListLines else SumikaIcons.Volumes,
@@ -903,6 +932,10 @@ private fun ChapterRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (chapter.bookmark) {
+            Spacer(Modifier.width(8.dp))
+            Icon(SumikaIcons.BookmarkSolid, stringResource(R.string.chapter_bookmarked), tint = accent, modifier = Modifier.size(18.dp))
         }
         if (chapter.read) {
             Spacer(Modifier.width(8.dp))
