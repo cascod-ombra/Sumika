@@ -2,7 +2,8 @@
 
 The desktop version of Sumika: a manga reader and anime player written in Rust with [Slint](https://slint.dev), using the same
 extensions as the Android app. It has repositories, extensions, catalogues, library,
-reader and player. Downloads, tracking and backups are not here yet.
+reader, player and backups. Downloads and tracking are not here yet.
+Restoring an Android backup leaves the reading mode unchanged when it is set to VERTICAL, which Windows does not support.
 
 ## How it is made
 
@@ -98,4 +99,4 @@ process, open only for that. The cookies it returns stay in the library file and
 ## Next stages
 
 1. **Downloads.**
-2. **Tracking and backups.**
+2. **Tracking.**

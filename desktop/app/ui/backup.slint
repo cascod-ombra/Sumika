@@ -1,0 +1,31 @@
+import { Theme } from "theme.slint";
+import { Button, Busy, Sheet } from "parts.slint";
+
+export global BackupUi {
+    in-out property <bool> busy;
+    in-out property <bool> confirm;
+    in-out property <bool> failed;
+    in-out property <string> title;
+    in-out property <string> detail;
+    callback choose(bool);
+    callback restore();
+    callback dismiss();
+}
+
+export component BackupActions inherits HorizontalLayout {
+    spacing: 10px;
+    Button { text: "Create a backup"; clicked => { BackupUi.choose(true); } }
+    Button { text: "Restore"; clicked => { BackupUi.choose(false); } }
+}
+
+export component BackupSheet inherits Sheet {
+    dismissed => { BackupUi.dismiss(); }
+    Text { text: BackupUi.title; color: BackupUi.failed ? Theme.danger : Theme.text; font-size: 22px; font-weight: 700; }
+    if BackupUi.detail != "": Text { text: BackupUi.detail; color: Theme.muted; font-size: 15px; wrap: word-wrap; }
+    if BackupUi.busy: Busy {}
+    if !BackupUi.busy: HorizontalLayout {
+        alignment: end; spacing: 10px; padding-top: 6px;
+        Button { text: BackupUi.confirm ? "Cancel" : "Close"; clicked => { BackupUi.dismiss(); } }
+        if BackupUi.confirm: Button { text: "Restore"; primary: true; clicked => { BackupUi.restore(); } }
+    }
+}
