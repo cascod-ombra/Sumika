@@ -160,6 +160,9 @@ export global Backend {
     in-out property <int> default-mode;
     in property <string> cache-size;
     in property <string> version;
+    in-out property <bool> about;
+    in property <string> about-error;
+    callback open-notices();
     callback pick-theme(int);
     callback pick-default-mode(int);
     callback clear-cache();

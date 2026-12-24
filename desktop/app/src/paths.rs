@@ -9,6 +9,8 @@ pub struct Paths {
     pub host_lib: PathBuf,
     /// The video engine and its shaders.
     pub video: PathBuf,
+    /// Licences of the libraries, written by pack.sh beside the EXE.
+    pub notices: PathBuf,
 }
 
 impl Paths {
@@ -35,7 +37,7 @@ impl Paths {
             Some(v) => PathBuf::from(v),
             None => here.join("video"),
         };
-        Ok(Paths { data, java, host_lib, video })
+        Ok(Paths { data, java, host_lib, video, notices: here.join("THIRD-PARTY.txt") })
     }
 
     pub fn dir(&self, name: &str) -> PathBuf {
@@ -51,6 +53,14 @@ impl Paths {
     pub fn chapter(&self, source: &str, url: &str) -> PathBuf {
         self.data.join("pages").join(short_hash(&format!("{source}|{url}")))
     }
+}
+
+/// Opens a file of the app with the program the person uses for it.
+pub fn open(file: &Path) -> bool {
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    use windows::core::{HSTRING, w};
+    // Above 32 means that it worked.
+    file.is_file() && unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(file), None, None, SW_SHOWNORMAL) }.0 as usize > 32
 }
 
 pub fn short_hash(s: &str) -> String {

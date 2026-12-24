@@ -418,6 +418,12 @@ impl App {
                 let _ = a.db.set("mode", &a.default_mode.stored().to_string());
             })
         });
+        b.on_open_notices(|| {
+            with(|a| {
+                let failed = !crate::paths::open(&a.paths.notices);
+                a.b().set_about_error(if failed { "The file THIRD-PARTY.txt could not be opened. It should be in the folder of Sumika." } else { "" }.into());
+            })
+        });
         b.on_clear_cache(|| {
             with(|a| {
                 let dir = a.paths.dir("pages");

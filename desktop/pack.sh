@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the folder of Sumika for Windows: dist/Sumika with the EXE, a small Java runtime and the extension host.
-# Needs JAVA_HOME (JDK 17) and, on the PATH, cargo and the MinGW tools.
+# Needs JAVA_HOME (JDK 17) and, on the PATH, cargo, the MinGW tools and Python 3.10 or later.
 set -e
 cd "$(dirname "$0")"
 [ -f video/libmpv-2.dll ] && [ -f video/LICENSE.mpv.txt ] || { echo "video/libmpv-2.dll or its licence is missing: see the README"; exit 1; }
@@ -27,4 +27,6 @@ cp "$loader/x64/WebView2Loader.dll" "$out/"
 # The video engine and its shaders: see the README.
 cp -r video "$out/video"
 cp ../LICENSE "$out/LICENSE.txt"
+# Stops here if a library has no licence, or one nobody has looked at yet.
+python notices.py . "$out"
 du -sh "$out" "$out"/*

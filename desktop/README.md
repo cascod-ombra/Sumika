@@ -86,7 +86,11 @@ process, open only for that. The cookies it returns stay in the library file and
 
 ## Before a release
 
-- Notices of the libraries used, `WebView2Loader.dll` and what is inside `libmpv-2.dll` included, and where its source is.
+- `notices.py`, at the end of `pack.sh`, writes `THIRD-PARTY.txt` and stops when a library has no licence or one that is
+  not in its list: read it, then add it. `licences/video.txt` is by hand: look at it again with a new `libmpv-2.dll`.
+- mpv, FFmpeg and Java ask that their source goes with the program. The notices say where it is; a copy of that source
+  beside the download is safer, because those pages can change.
+- Slint is free of charge as long as its box stays in About, which opens from the sidebar.
 - The Android classes in `host/shim` were written for Sumika from what 300 extensions refer to. An extension that needs
   another one fails alone, with a message. Not there yet: seasons of anime and videos that an extension serves by itself.
 - Some extensions published only as APK do not work: their converted code is refused by Java.

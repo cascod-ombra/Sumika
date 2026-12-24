@@ -5,6 +5,7 @@ import { HomeScreen, LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, 
 import { ReaderScreen } from "reader.slint";
 import { PlayerScreen } from "player.slint";
 import { Button } from "parts.slint";
+import { AboutSheet } from "about.slint";
 export { Theme, Backend, Player }
 
 component NavItem inherits Rectangle {
@@ -60,7 +61,8 @@ export component AppWindow inherits Window {
         key-pressed(e) => {
             if e.text == Key.F11 { Backend.toggle-fullscreen(); return accept; }
             if e.text == Key.Escape {
-                if Backend.settings-sheet { Backend.close-settings(); }
+                if Backend.about { Backend.about = false; }
+                else if Backend.settings-sheet { Backend.close-settings(); }
                 else if Backend.repo-sheet > 0 { Backend.repo-sheet = 0; }
                 else if Player.menu != "" { Player.open-menu(""); }
                 else if Backend.fullscreen { Backend.fullscreen-off(); }
@@ -87,7 +89,7 @@ export component AppWindow inherits Window {
                 if e.text == " " { return Backend.reader-key(e.modifiers.shift ? "pageup" : "pagedown") ? accept : reject; }
                 return Backend.reader-key(e.text) ? accept : reject;
             }
-            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 { Backend.back(); return accept; }
+            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 && !Backend.about { Backend.back(); return accept; }
             reject
         }
         if !Backend.reader-open && !Player.open: HorizontalLayout {
@@ -106,6 +108,17 @@ export component AppWindow inherits Window {
                     NavItem { index: 2; narrow: root.narrow; text: "Library"; icon: Icons.library; solid: Icons.library-solid; }
                     NavItem { index: 3; narrow: root.narrow; text: "Settings"; icon: Icons.settings; solid: Icons.settings-solid; }
                 }
+                about := Rectangle {
+                    x: 14px; y: parent.height - self.height - 14px;
+                    width: parent.width - 28px; height: 34px;
+                    border-radius: 12px;
+                    background: about-touch.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "About Sumika";
+                    accessible-action-default => { Backend.about = true; }
+                    Text { x: root.narrow ? (parent.width - self.width) / 2 : 15px; text: "About"; color: Theme.muted; font-size: 13px; }
+                    about-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.about = true; } }
+                }
             }
             Rectangle {
                 clip: true;
@@ -123,6 +136,7 @@ export component AppWindow inherits Window {
         if Player.open: PlayerScreen { width: 100%; height: 100%; }
         if Backend.repo-sheet > 0: RepoSheet { width: 100%; height: 100%; }
         if Backend.settings-sheet: SourceSheet { width: 100%; height: 100%; }
+        if Backend.about: AboutSheet { width: 100%; height: 100%; }
         if Backend.toast != "": Rectangle {
             y: parent.height - self.height - 28px;
             width: min(note.preferred-width + 44px, parent.width - 60px); height: note.preferred-height + 24px;

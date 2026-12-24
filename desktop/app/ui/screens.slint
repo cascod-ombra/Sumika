@@ -515,8 +515,9 @@ export component SettingsScreen inherits VerticalLayout {
                         VerticalLayout {
                             alignment: center; spacing: 3px; horizontal-stretch: 1;
                             Label { text: "Sumika for Windows " + Backend.version; font-size: 16px; font-weight: 600; }
-                            Text { text: "Free software under the Apache License 2.0. Sources come from extensions you add yourself: Sumika does not host or provide any content. Made with Slint."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                            Text { text: "Free software under the Apache License 2.0. Sources come from extensions you add yourself: Sumika does not host or provide any content."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
                         }
+                        Mid { Button { small: true; text: "Licences"; clicked => { Backend.about = true; } } }
                     }
                 }
             }
