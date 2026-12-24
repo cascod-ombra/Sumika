@@ -199,6 +199,22 @@ export component Busy inherits HorizontalLayout {
     }
 }
 
+// How much is done, as a ring; a faint one while waiting.
+export component Ring inherits Rectangle {
+    in property <float> part;
+    in property <length> size: 20px;
+    property <angle> to: 360deg * clamp(root.part, 0, 0.999);
+    width: root.size; height: root.size;
+    Rectangle { border-radius: root.size / 2; border-width: 2px; border-color: Theme.elevated; }
+    if root.part > 0: Path {
+        width: 100%; height: 100%;
+        viewbox-width: 20; viewbox-height: 20;
+        stroke: Theme.accent; stroke-width: 2px; stroke-line-cap: round;
+        MoveTo { x: 10; y: 1; }
+        ArcTo { x: 10 + 9 * sin(root.to); y: 10 - 9 * cos(root.to); radius-x: 9; radius-y: 9; large-arc: root.part > 0.5; sweep: true; }
+    }
+}
+
 export component Notice inherits VerticalLayout {
     in property <Drawing> icon: Icons.book;
     in property <string> title;

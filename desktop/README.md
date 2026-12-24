@@ -2,7 +2,7 @@
 
 The desktop version of Sumika: a manga reader and anime player written in Rust with [Slint](https://slint.dev), using the same
 extensions as the Android app. It has repositories, extensions, catalogues, library,
-reader and player. Downloads, tracking and backups are not here yet.
+reader, player and downloads. Tracking and backups are not here yet.
 
 ## How it is made
 
@@ -10,6 +10,7 @@ reader and player. Downloads, tracking and backups are not here yet.
   - `app.rs` is what happens on screen, `reader.rs` and `layout.rs` the reader, `grid.rs` the cover lists.
   - `db.rs` is the library (SQLite), `repo.rs` reads extension repositories, `pictures.rs` decodes images.
   - `player.rs` is the player, `mpv.rs` the engine under it.
+  - `downloads.rs` is the queue, `save.rs` brings one chapter or episode to the disk, `hls.rs` reads the playlists of videos.
   - `host.rs` talks to the process below, `confine.rs` keeps it apart, `sitecheck.rs` is the check window.
 - `host/`: a small Java process that runs the extensions, which are Android code. It starts when a source is
   needed and leaves after a minute without work. The two speak JSON, one message a line.
@@ -52,6 +53,7 @@ mpv draws in a window of its own over ours. The controls are Slint's, drawn unde
 mpv, which puts it over the video, and only while something is to be seen. The engine is loaded with the first video.
 
 Addresses come from strangers: the engine opens only the web, reads no settings, scripts or local files.
+The one exception are the videos Sumika saved itself, see below.
 
 **Upscaling**, only when a video is smaller than the window: RTX Video Super Resolution on NVIDIA cards and Intel's
 own on theirs, through Direct3D; Anime4K on the others. Asking the card never fails, even when it does nothing, so
@@ -63,6 +65,26 @@ own on theirs, through Direct3D; Anime4K on the others. Asking the card never fa
 2. In the NVIDIA app: System, Video, **Super Resolution** on. The same page says whether it is active while a video plays.
 3. While watching, the gear of the player says what is in use. "Not needed" means that the video is not smaller than the
    window: try full screen, or a lower quality from the globe.
+
+## Downloads
+
+The queue is a table of the library, so it survives a restart; with nothing to save there is no thread and no timer.
+Each chapter or episode has a folder of its own, in `downloads` of the data folder unless another one is chosen:
+
+- a chapter is its pages, `0001.jpg` and on. Each is written under another name first, and checked to be a picture;
+- an episode is one video file, with its voices and subtitles beside it when the site keeps them apart. Playlists (HLS)
+  are read here and their pieces joined, decrypted when they use plain AES-128. Protected and live videos are refused.
+
+What came before a cut or a restart is kept: pages, bytes of a file (`video.part`) and pieces (`video.journal`). A file
+whose server gives no mark to recognise it goes on only if its last 64 KB are still the same.
+While saving, `sumika-files.txt` lists the files made there. Only files listed there or in the library are ever deleted:
+others in the same folder stay, also with names like ours.
+At least 500 MB of the disk stay free. A full disk, a missing folder or no network pause the queue and say so.
+
+Names in a folder are made safe for Windows and never lead outside it. Only http and https are followed, also in
+playlists and after a redirect. `Authorization` and `Cookie` go only to the site of the video, here and in the player;
+the other headers of an extension go to all its servers. A saved video is still a file from a stranger: before it is opened its first bytes must
+be those of a video, never of a playlist, and the engine may then open that file and nothing else.
 
 ## "Are you human?" checks
 
@@ -79,6 +101,5 @@ process, open only for that. The cookies it returns stay in the library file and
 
 ## Next stages
 
-1. **Downloads.**
-2. **A browser for extensions** that need one, and PDF pages.
-3. **Tracking and backups.**
+1. **A browser for extensions** that need one, and PDF pages.
+2. **Tracking and backups.**

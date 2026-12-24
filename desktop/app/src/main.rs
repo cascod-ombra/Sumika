@@ -4,8 +4,10 @@
 mod app;
 mod confine;
 mod db;
+mod downloads;
 mod fonts;
 mod grid;
+mod hls;
 mod host;
 mod layout;
 mod mpv;
@@ -13,8 +15,9 @@ mod paths;
 mod pictures;
 mod player;
 mod reader;
-mod settings;
 mod repo;
+mod save;
+mod settings;
 mod sitecheck;
 #[cfg(feature = "testkit")]
 mod testkit;

@@ -36,6 +36,30 @@ pub fn ask() {
     }
 }
 
+/// The file named by SUMIKA_FAKE answers downloads in place of an extension:
+/// {"servers": [..], "videos": [[..], ..], "pages": [{"imageUrl": ..}, ..]}. Read each time.
+pub fn pretend(cmd: &str, what: &serde_json::Value, to: Option<&std::path::Path>) -> Option<Result<serde_json::Value, String>> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var_os("SUMIKA_FAKE")?).ok()?).ok()?;
+    if let Some(e) = v["error"].as_str() {
+        return Some(Err(e.into()));
+    }
+    Some(match (cmd, to) {
+        ("videos", _) => Ok(v["videos"][what["server"].as_u64().unwrap_or(0) as usize].clone()),
+        ("image", Some(to)) => ureq::get(what["imageUrl"].as_str().unwrap_or_default())
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(c) => format!("HTTP error {c}"),
+                e => format!("NETWORK {e}"),
+            })
+            .and_then(|r| {
+                let mut f = std::fs::File::create(to).map_err(|e| format!("The file could not be saved ({e})"))?;
+                std::io::copy(&mut r.into_body().into_reader(), &mut f).map_err(|e| format!("NETWORK {e}"))?;
+                Ok(serde_json::Value::Null)
+            }),
+        _ => Ok(v[cmd].clone()),
+    })
+}
+
 fn run(ui: &AppWindow, line: &str) -> String {
     let w = ui.window();
     let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -108,6 +132,33 @@ fn run(ui: &AppWindow, line: &str) -> String {
             crate::app::with(move |a| drop(tx.send(a.inside())));
             return format!("- {}", rx.recv().unwrap_or_default());
         }
+        "seed" => {
+            let v: serde_json::Value = serde_json::from_str(rest).unwrap_or_default();
+            crate::app::with(move |a| a.seed(&v));
+        }
+        "down" => ui.global::<Backend>().invoke_download(rest.parse().unwrap_or(0)),
+        "down-many" => ui.global::<Backend>().invoke_download_many(rest.parse().unwrap_or(0)),
+        "down-cancel" => ui.global::<Backend>().invoke_download_cancel(rest.parse().unwrap_or(0)),
+        "down-cancel-all" => ui.global::<Backend>().invoke_download_cancel_all(),
+        "down-retry" => ui.global::<Backend>().invoke_download_retry_all(),
+        "down-pause" => ui.global::<Backend>().invoke_download_pause(),
+        "down-delete" => ui.global::<Backend>().invoke_download_delete(rest.parse().unwrap_or(0)),
+        "down-folder" => {
+            let f = std::path::PathBuf::from(rest);
+            crate::app::with(move |a| match crate::downloads::usable(&f, &a.paths.data) {
+                Ok(()) => a.set_folder(&f),
+                Err(e) => a.toast(&e),
+            });
+        }
+        "down-together" => ui.global::<Backend>().invoke_pick_downloads_together(rest.parse().unwrap_or(0)),
+        "down-quality" => ui.global::<Backend>().invoke_pick_downloads_quality(rest.parse().unwrap_or(0)),
+        "down-after" => ui.global::<Backend>().invoke_pick_downloads_after(rest == "1"),
+        "disk" => crate::save::pretend::FREE.store(rest.parse().unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed),
+        "slow-disk" => crate::save::pretend::SLOW.store(rest.parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
+        "offline" => crate::save::pretend::OFFLINE.store(rest == "1", std::sync::atomic::Ordering::Relaxed),
+        "yes" => ui.global::<Backend>().invoke_question_yes(),
+        "tab" => ui.global::<Backend>().invoke_go_tab(rest.parse().unwrap_or(0)),
+        "open" => ui.global::<Backend>().invoke_open_manga(rest.parse().unwrap_or(0)),
         "kind" => ui.global::<Backend>().invoke_pick_kind(rest.parse().unwrap_or(0)),
         "menu" => ui.global::<Player>().invoke_open_menu(rest.into()),
         "pick" => ui.global::<Player>().invoke_pick(rest.parse().unwrap_or(0)),
@@ -142,8 +193,15 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "card": p.get_card_state().as_str(), "checking": p.get_card_checking(),
                 "rows": p.get_rows().iter().map(|r| serde_json::json!([r.text.as_str(), r.note.as_str(), r.on])).collect::<Vec<_>>(),
             });
+            let downs = serde_json::json!({
+                "paused": b.get_downloads_paused(), "trouble": b.get_downloads_trouble().as_str(), "space": b.get_downloads_space().as_str(),
+                "folder": b.get_downloads_folder().as_str(), "question": b.get_question().as_str(), "questionBody": b.get_question_body().as_str(),
+                "saved": b.get_series_saved(),
+                "rows": b.get_downloads().iter().map(|r| serde_json::json!([r.kind, r.id, r.state, r.title.as_str(), r.info.as_str(), r.note.as_str(), r.part])).collect::<Vec<_>>(),
+                "chapters": b.get_chapters().iter().map(|c| serde_json::json!([c.id, c.name.as_str(), c.down, c.part, c.read])).collect::<Vec<_>>(),
+            });
             return serde_json::json!({
-                "player": player, "anime": b.get_anime(), "tab": b.get_tab(), "catalog": b.get_catalog_open(), "series": b.get_series_open(), "reader": b.get_reader_open(),
+                "downs": downs, "player": player, "anime": b.get_anime(), "tab": b.get_tab(), "catalog": b.get_catalog_open(), "series": b.get_series_open(), "reader": b.get_reader_open(),
                 "toast": b.get_toast().as_str(), "sources": b.get_sources().row_count(), "extensions": b.get_extensions().row_count(),
                 "extLoading": b.get_ext_loading(), "extError": b.get_ext_error().as_str(),
                 "repoSheet": b.get_repo_sheet(), "repoError": b.get_repo_error().as_str(), "repoBusy": b.get_repo_busy(),

@@ -7,6 +7,7 @@ use crate::db::{Chapter, Manga};
 use crate::host::{Cancel, ExtFile, friendly, is_cancelled};
 use crate::mpv::{self, Event, Mpv};
 use crate::reader::around;
+use crate::save::Own;
 use crate::{Player as Ui, PlayerRow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
@@ -22,6 +23,8 @@ const BARS: Duration = Duration::from_millis(3000);
 const OPENING: f64 = 85.0;
 /// From here on an episode counts as seen.
 const SEEN: f64 = 0.85;
+/// From here on it is the end.
+const CREDITS: f64 = 0.95;
 const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// Seconds of video that make an episode really watched, and how many may go by without them.
 const WATCHED: f64 = 10.0;
@@ -30,6 +33,9 @@ const UNWATCHED: u32 = 2;
 const SWITCHES: usize = 8;
 /// Subtitles turned off by choice; "no" is Norwegian.
 const OFF: &str = "off";
+
+/// For an episode saved here: it is one plain file, so nothing in it may lead to another one.
+const OWN: [(&str, &str); 3] = [("access-references", "no"), ("ordered-chapters", "no"), ("demuxer-lavf-o", "protocol_whitelist=none")];
 
 /// How to enlarge, as chosen in the settings.
 pub const AUTO: i32 = 0;
@@ -52,6 +58,8 @@ pub struct Player {
     manga: Manga,
     chapter: Chapter,
     pub ext: ExtFile,
+    /// The episode, when it is saved on this PC: nothing is asked to the source.
+    own: Option<Own>,
     next: Option<Chapter>,
     previous: Option<Chapter>,
     mpv: Mpv,
@@ -118,14 +126,22 @@ fn clock(s: f64) -> String {
 
 /// Where to start: not in the closing credits, nor for a few seconds.
 fn start_at(c: &Chapter) -> i64 {
-    if c.page > 5 && (c.pages == 0 || (c.page as f64) < c.pages as f64 * 0.95) { c.page } else { 0 }
+    if c.page > 5 && (c.pages == 0 || (c.page as f64) < c.pages as f64 * CREDITS) { c.page } else { 0 }
 }
 
 /// Only the web: an extension must not make the engine open files of this computer.
-fn on_the_web(url: &str) -> bool {
+pub fn on_the_web(url: &str) -> bool {
     let u = url.to_ascii_lowercase();
     // Exactly so: with a space in front the engine would take it for the name of a file.
     (u.starts_with("https://") || u.starts_with("http://")) && !url.chars().any(char::is_control)
+}
+
+/// Cookies as the engine reads them, each tied to the site of the video. It is a text and not a file:
+/// nothing is written.
+fn cookie_file(url: &str, header: &str) -> String {
+    let Some(host) = url::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)) else { return String::new() };
+    let pairs = header.split(';').filter_map(|c| c.trim().split_once('=')).filter(|(k, v)| !k.is_empty() && !k.contains('\t') && !v.contains('\t'));
+    pairs.fold(String::from("memory://# Netscape HTTP Cookie File\n"), |f, (k, v)| f + &format!("{host}\tFALSE\t/\tFALSE\t0\t{k}\t{v}\n"))
 }
 
 fn text(v: &Value) -> &str {
@@ -198,7 +214,7 @@ impl App {
         p.on_key(|k| player_key(&k));
     }
 
-    fn window_id(&self) -> Option<isize> {
+    pub fn window_id(&self) -> Option<isize> {
         let slint = self.ui.window().window_handle();
         match slint.window_handle().ok()?.as_raw() {
             RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
@@ -206,8 +222,13 @@ impl App {
         }
     }
 
-    pub fn watch(&mut self, m: Manga, c: Chapter, all: &[Chapter]) {
-        let Some(ext) = self.ext_of(&m.source) else { return self.toast(&friendly("NO_SOURCE")) };
+    pub fn watch(&mut self, m: Manga, c: Chapter, all: &[Chapter], own: Option<Own>) {
+        let Some(ext) = self.ext_of(&m.source).or_else(|| own.is_some().then(ExtFile::default)) else {
+            if self.saved(c.id).is_none() {
+                self.toast(&friendly("NO_SOURCE"));
+            }
+            return;
+        };
         let Some(parent) = self.window_id() else { return self.toast("The video cannot be shown in this window.") };
         self.save_place(true);
         let (next, previous) = around(all, c.id);
@@ -225,10 +246,13 @@ impl App {
             ("slang".into(), self.db.get("subtitle-language").filter(|l| l != OFF).unwrap_or_default()),
             ("sid".into(), if self.db.get("subtitle-language").as_deref() == Some(OFF) { "no" } else { "auto" }.into()),
         ];
+        if own.is_some() {
+            options.extend(OWN.map(|(k, v)| (k.into(), v.into())));
+        }
         #[cfg(feature = "testkit")]
         options.push(("ao".into(), "null".into()));
         // The old engine goes before the new one comes: one sound, one window.
-        self.player = None;
+        self.left_video(Some(c.id));
         let made = Mpv::new(&self.paths.video.join("libmpv-2.dll"), parent, options, move |e| post(move |a| a.video_event(turn, e)));
         let mpv = match made {
             Ok(m) => m,
@@ -257,6 +281,7 @@ impl App {
             manga: m,
             chapter: c,
             ext,
+            own,
             next,
             previous,
             mpv,
@@ -311,11 +336,12 @@ impl App {
     }
 
     pub fn close_player(&mut self) {
+        self.opening += 1;
         if self.player.is_none() {
             return;
         }
         self.save_place(true);
-        self.player = None;
+        self.left_video(None);
         let p = self.p();
         p.set_open(false);
         p.set_held(false);
@@ -324,6 +350,16 @@ impl App {
         p.set_rows(ModelRc::default());
         self.set_fullscreen(false);
         self.after_reading();
+    }
+
+    /// Lets go of the engine; a saved episode seen to its end may go too, also when the credits are cut
+    /// short for the next one.
+    fn left_video(&mut self, next: Option<i64>) {
+        let on = |p: &Player| p.duration > 0.0 && p.position >= p.duration * CREDITS && next.is_some() && next == p.next.as_ref().map(|c| c.id);
+        let seen = self.player.take().filter(|p| p.own.is_some() && (p.ended || on(p)) && next != Some(p.chapter.id)).map(|p| p.chapter.id);
+        if let Some(id) = seen {
+            self.after_saved(id);
+        }
     }
 
     // Servers and videos
@@ -357,7 +393,11 @@ impl App {
 
     fn ask_servers(&mut self, like: Option<String>) {
         self.let_go();
-        let Some(p) = &self.player else { return };
+        let Some(p) = &mut self.player else { return };
+        if let Some(own) = &p.own {
+            (p.videos, p.video) = (vec![json!({ "title": "Saved on this PC", "marks": own.marks })], 0);
+            return self.play();
+        }
         let c = &p.chapter;
         let memo: Value = serde_json::from_str(&c.memo).unwrap_or(json!({}));
         let ask = json!({ "chapter": c.url, "name": c.name, "scanlator": c.scanlator, "memo": memo });
@@ -413,6 +453,9 @@ impl App {
             return;
         }
         self.let_go();
+        if self.look_around() {
+            return;
+        }
         let Some(p) = &mut self.player else { return };
         if p.ended {
             p.position = 0.0;
@@ -425,7 +468,8 @@ impl App {
         m.set("glsl-shaders", "");
         (p.tuned, p.size, p.decoder, p.ended, p.tracks) = (String::new(), (0.0, 0.0), String::new(), false, Value::Null);
         m.command(&["change-list", "http-header-fields", "clr", ""]);
-        let (mut agent, mut from) = ("", "");
+        let (mut agent, mut from, mut cookies) = ("", "", String::new());
+        let video = v;
         for (k, v) in v["headers"].as_object().into_iter().flatten() {
             let v = text(v);
             if v.contains(['\r', '\n']) || k.contains(['\r', '\n', ':']) {
@@ -433,26 +477,62 @@ impl App {
             }
             match k.to_ascii_lowercase().as_str() {
                 "user-agent" => agent = v,
+                // As a header it would go to every site the video names; so, only to its own.
+                "cookie" => cookies = cookie_file(text(&video["url"]), v),
                 "referer" => from = v,
                 // These belong to the connection, which the engine makes in its own way.
                 "accept-encoding" | "host" | "range" | "connection" | "content-length" => {}
                 _ => m.command(&["change-list", "http-header-fields", "append", &format!("{k}: {v}")]),
             }
         }
+        m.set("cookies", if cookies.is_empty() { "no" } else { "yes" });
+        m.set("cookies-file", &cookies);
         m.set("user-agent", agent);
         m.set("referrer", from);
         m.set("start", &if start > 0.0 { start.to_string() } else { "none".into() });
         m.set("pause", "no");
-        m.command(&["loadfile", text(&v["url"])]);
+        match &p.own {
+            Some(own) => m.command(&["loadfile", &own.video.to_string_lossy()]),
+            None => m.command(&["loadfile", text(&v["url"])]),
+        }
         let p = self.p();
         p.set_busy(true);
         p.set_error("".into());
         self.redraw();
     }
 
+    /// The engine sends a password to every site a list names. Before that, a look at where the list
+    /// leads: if elsewhere, the password stays here. True while looking.
+    fn look_around(&mut self) -> bool {
+        let Some(p) = &mut self.player else { return false };
+        let at = p.video;
+        let Some(v) = p.videos.get(at) else { return false };
+        let secret = |k: &str| k.eq_ignore_ascii_case("authorization");
+        if v["alone"] == true || !v["headers"].as_object().is_some_and(|h| h.keys().any(|k| secret(k))) {
+            return false;
+        }
+        let (video, cancel, turn, attempt) = (v.clone(), p.cancel.clone(), p.turn, p.attempt);
+        self.net.run(move || {
+            let alone = crate::save::stays_home(&video["headers"], text(&video["url"]), &cancel);
+            post(move |a| {
+                let Some(p) = a.player.as_mut().filter(|p| p.turn == turn && p.attempt == attempt) else { return };
+                p.videos[at]["alone"] = json!(true);
+                if let Some(h) = p.videos[at]["headers"].as_object_mut().filter(|_| !alone) {
+                    h.retain(|k, _| !secret(k));
+                }
+                a.play();
+            });
+        });
+        self.p().set_busy(true);
+        true
+    }
+
     /// The video in use did not work: fresh addresses once, then the other servers.
     fn broken(&mut self, why: &str) {
         let Some(p) = &mut self.player else { return };
+        if p.own.is_some() {
+            return self.video_error("The saved video cannot be played. Delete it and download it again, or watch it from the source.".into());
+        }
         if p.refreshed {
             return self.next_server(why);
         }
@@ -589,13 +669,15 @@ impl App {
         let Some(p) = &self.player else { return };
         let Some(v) = p.videos.get(p.video) else { return };
         for (kind, cmd, wanted) in [("subtitles", "sub-add", sub.as_deref()), ("audio", "audio-add", voice.as_deref())] {
-            let list: Vec<&Value> = v[kind].as_array().into_iter().flatten().filter(|t| on_the_web(text(&t["url"]))).collect();
-            let same = list.iter().position(|t| wanted.is_some_and(|w| !w.is_empty() && text(&t["lang"]) == w));
+            let list: Vec<(String, String)> = match &p.own {
+                Some(own) => if kind == "audio" { &own.audio } else { &own.subtitles }.iter().map(|(f, l)| (f.to_string_lossy().into_owned(), l.clone())).collect(),
+                None => v[kind].as_array().into_iter().flatten().map(|t| (text(&t["url"]).to_string(), text(&t["lang"]).to_string())).filter(|t| on_the_web(&t.0)).collect(),
+            };
+            let same = list.iter().position(|t| wanted.is_some_and(|w| !w.is_empty() && t.1 == w));
             // Subtitles are there to be read, unless turned off; a second voice only if it was chosen before.
-            let chosen = if wanted == Some(OFF) { None } else { same.or((kind == "subtitles" && !list.is_empty()).then_some(0)) };
-            for (i, t) in list.iter().enumerate() {
-                let name = text(&t["lang"]);
-                p.mpv.command(&[cmd, text(&t["url"]), if chosen == Some(i) { "select" } else { "auto" }, name, name]);
+            let chosen = if wanted == Some(OFF) { None } else { same.or(((kind == "subtitles" || p.own.as_ref().is_some_and(|o| o.silent)) && !list.is_empty()).then_some(0)) };
+            for (i, (url, name)) in list.iter().enumerate() {
+                p.mpv.command(&[cmd, url, if chosen == Some(i) { "select" } else { "auto" }, name, name]);
             }
         }
     }
