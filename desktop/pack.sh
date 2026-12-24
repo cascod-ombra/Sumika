@@ -5,6 +5,12 @@ set -e
 cd "$(dirname "$0")"
 [ -f video/libmpv-2.dll ] && [ -f video/LICENSE.mpv.txt ] || { echo "video/libmpv-2.dll or its licence is missing: see the README"; exit 1; }
 out=dist/Sumika
+# The compiler writes the place of every source file into the program: without this, the folders and name of who builds it.
+w() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
+us=$(printf '\037')
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(w "${CARGO_HOME:-$HOME/.cargo}")=cargo$us--remap-path-prefix=$(w "${RUSTUP_HOME:-$HOME/.rustup}")=rust$us--remap-path-prefix=$(w "$(cd .. && pwd)")=sumika"
+# The same for the libraries in C.
+export CC_SHELL_ESCAPED_FLAGS=1 CFLAGS="'-ffile-prefix-map=$(w "$(cd .. && pwd)")=sumika' '-ffile-prefix-map=$(w "${CARGO_HOME:-$HOME/.cargo}")=cargo'"
 (cd host && ./gradlew :app:dist -q) &
 java=$!
 (cd native && cargo build --release) &
@@ -29,4 +35,9 @@ cp -r video "$out/video"
 cp ../LICENSE "$out/LICENSE.txt"
 # Stops here if a library has no licence, or one nobody has looked at yet.
 python notices.py . "$out"
+# Nothing of this computer's folders may be left in it.
+if grep -rlaiF -e "$(w "$HOME")" -e "$(cygpath -m "$HOME" 2>/dev/null || echo "$HOME")" "$out"; then
+    echo "these files name the folder of whoever built them"
+    exit 1
+fi
 du -sh "$out" "$out"/*
