@@ -318,7 +318,7 @@ impl Db {
                 }
             }
             // Sites sometimes answer with half a list: chapters with a history are only hidden.
-            t.execute("DELETE FROM chapter WHERE manga=?1 AND read=0 AND read_at=0 AND url NOT IN (SELECT url FROM seen)", [id])?;
+            t.execute("DELETE FROM chapter WHERE manga=?1 AND read=0 AND read_at=0 AND page=0 AND url NOT IN (SELECT url FROM seen)", [id])?;
             t.execute("UPDATE chapter SET gone=1 WHERE manga=?1 AND url NOT IN (SELECT url FROM seen)", [id])?;
         }
         t.commit()
@@ -409,7 +409,7 @@ impl Db {
         self.c
             .execute(
                 "DELETE FROM manga WHERE favorite=0 AND opened<?1
-                 AND NOT EXISTS(SELECT 1 FROM chapter c WHERE c.manga=manga.id AND (c.read_at>0 OR c.read=1))",
+                 AND NOT EXISTS(SELECT 1 FROM chapter c WHERE c.manga=manga.id AND (c.read_at>0 OR c.read=1 OR c.page>0))",
                 [now() - 30 * 86_400_000],
             )
             .map(|_| ())

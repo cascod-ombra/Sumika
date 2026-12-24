@@ -16,6 +16,7 @@ pub struct Available {
     pub code: i64,
     pub version: String,
     pub langs: Vec<String>,
+    pub source_ids: Vec<i64>,
     pub nsfw: bool,
 }
 
@@ -132,6 +133,15 @@ pub fn is_anime(pkg: &str) -> bool {
     pkg.contains(".animeextension.")
 }
 
+pub fn missing_extension(offers: &[Available], source: &str, anime: bool) -> String {
+    if let Ok(id) = source.parse::<i64>() {
+        if let Some(e) = offers.iter().find(|e| is_anime(&e.pkg) == anime && e.source_ids.contains(&id) && !e.name.trim().is_empty()) {
+            return format!("Install {} in Explore to open this series.", e.name.trim());
+        }
+    }
+    format!("The extension of this series is not installed. Its source number is {source}.")
+}
+
 /// Everything a repository offers.
 pub fn fetch_extensions(repo: &Repo) -> Result<Vec<Available>, String> {
     let list = if let Some(base) = repo.url.strip_suffix("/repo.json") {
@@ -166,6 +176,11 @@ pub fn valid_pkg(pkg: &str) -> bool {
         })
 }
 
+fn source_ids(e: &Value) -> Vec<i64> {
+    e["sources"].as_array().into_iter().flatten()
+        .filter_map(|s| s["id"].as_i64().or_else(|| s["id"].as_str()?.parse().ok())).collect()
+}
+
 fn parse_legacy(base: &str, bytes: &[u8]) -> Result<Vec<Available>, String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
@@ -185,6 +200,7 @@ fn parse_legacy(base: &str, bytes: &[u8]) -> Result<Vec<Available>, String> {
                 code: e["code"].as_i64().unwrap_or(0),
                 version: s(&e["version"]),
                 langs: unique(langs),
+                source_ids: source_ids(e),
                 nsfw: e["nsfw"].as_i64() == Some(1),
             }
         })
@@ -244,6 +260,7 @@ fn json_entry(e: &Value) -> Available {
         code: e["versionCode"].as_i64().or_else(|| e["versionCode"].as_str()?.parse().ok()).unwrap_or(0),
         version: s(&e["versionName"]),
         langs: unique(e["sources"].as_array().into_iter().flatten().map(|x| s(&x["language"])).collect()),
+        source_ids: source_ids(e),
         nsfw: e["contentWarning"].as_str() == Some("CONTENT_WARNING_NSFW") || e["contentWarning"].as_i64() == Some(3),
     }
 }
@@ -270,8 +287,10 @@ fn proto_entry(b: &[u8]) -> Result<Available, ()> {
             // Repositories disagree on the number of this field.
             (8 | 9, Wire::Bytes(b)) => {
                 for s in fields(b) {
-                    if let (3, Wire::Bytes(b)) = s? {
-                        langs.push(utf8(b));
+                    match s? {
+                        (1, Wire::Int(n)) => a.source_ids.push(n as i64),
+                        (3, Wire::Bytes(b)) => langs.push(utf8(b)),
+                        _ => {}
                     }
                 }
             }
@@ -298,14 +317,14 @@ fn utf8(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-enum Wire<'a> {
+pub(crate) enum Wire<'a> {
     Int(u64),
     Bytes(&'a [u8]),
     Other,
 }
 
 /// Minimal protobuf reader: unknown fields come through and are ignored by the callers.
-fn fields(b: &[u8]) -> impl Iterator<Item = Result<(u32, Wire<'_>), ()>> {
+pub(crate) fn fields(b: &[u8]) -> impl Iterator<Item = Result<(u32, Wire<'_>), ()>> {
     let mut rest = b;
     let mut failed = false;
     std::iter::from_fn(move || {
@@ -323,6 +342,9 @@ fn varint(b: &mut &[u8]) -> Result<u64, ()> {
     for shift in (0..64).step_by(7) {
         let (&c, rest) = b.split_first().ok_or(())?;
         *b = rest;
+        if shift == 63 && c > 1 {
+            return Err(());
+        }
         out |= ((c & 0x7f) as u64) << shift;
         if c & 0x80 == 0 {
             return Ok(out);
@@ -333,7 +355,7 @@ fn varint(b: &mut &[u8]) -> Result<u64, ()> {
 
 fn field<'a>(b: &mut &'a [u8]) -> Result<(u32, Wire<'a>), ()> {
     let tag = varint(b)?;
-    let number = u32::try_from(tag >> 3).ok().filter(|n| *n > 0).ok_or(())?;
+    let number = u32::try_from(tag >> 3).ok().filter(|n| (1..1 << 29).contains(n)).ok_or(())?;
     let mut take = |n: usize| -> Result<&'a [u8], ()> {
         let (a, rest) = b.split_at_checked(n).ok_or(())?;
         *b = rest;
@@ -388,6 +410,18 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!((l[0].pkg.as_str(), l[0].file_url.as_str(), l[0].code), ("a.b.site", "https://x/a.jar", 7));
         assert_eq!(l[0].langs, ["en"]);
+    }
+
+    #[test]
+    fn missing_sources_match_the_right_kind_in_all_three_indexes() {
+        let legacy = parse_legacy("https://x", br#"[{"name":"Book","sources":[{"id":123}]}]"#).unwrap();
+        let List::Here(json) = parse_list(br#"{"extensions":[{"name":"Book","sources":[{"id":"123"}]}]}"#).unwrap() else { panic!() };
+        let binary = vec![proto_entry(&[put(1, b"Book"), put(8, &[8,123])].concat()).unwrap()];
+        for offers in [legacy, json, binary] {
+            assert_eq!(missing_extension(&offers,"123",false),"Install Book in Explore to open this series.");
+            assert!(missing_extension(&offers,"123",true).ends_with("source number is 123."));
+            assert!(missing_extension(&offers,"12",false).ends_with("source number is 12."));
+        }
     }
 
     #[test]

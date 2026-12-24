@@ -5,7 +5,8 @@ import { HomeScreen, LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, 
 import { ReaderScreen } from "reader.slint";
 import { PlayerScreen } from "player.slint";
 import { Button } from "parts.slint";
-export { Theme, Backend, Player }
+import { BackupUi, BackupSheet } from "backup.slint";
+export { Theme, Backend, Player, BackupUi }
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -58,6 +59,10 @@ export component AppWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            if BackupUi.title != "" {
+                if e.text == Key.Escape { BackupUi.dismiss(); }
+                return accept;
+            }
             if e.text == Key.F11 { Backend.toggle-fullscreen(); return accept; }
             if e.text == Key.Escape {
                 if Backend.settings-sheet { Backend.close-settings(); }
@@ -123,6 +128,7 @@ export component AppWindow inherits Window {
         if Player.open: PlayerScreen { width: 100%; height: 100%; }
         if Backend.repo-sheet > 0: RepoSheet { width: 100%; height: 100%; }
         if Backend.settings-sheet: SourceSheet { width: 100%; height: 100%; }
+        if BackupUi.title != "": BackupSheet { width: 100%; height: 100%; }
         if Backend.toast != "": Rectangle {
             y: parent.height - self.height - 28px;
             width: min(note.preferred-width + 44px, parent.width - 60px); height: note.preferred-height + 24px;

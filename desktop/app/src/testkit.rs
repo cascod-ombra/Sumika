@@ -127,6 +127,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
         }
         "state" => {
             let b = ui.global::<Backend>();
+            let backup = ui.global::<crate::BackupUi>();
             let items = b.get_reader_items();
             let sheet = serde_json::json!({
                 "open": b.get_settings_sheet(), "busy": b.get_settings_busy(), "error": b.get_settings_error().as_str(),
@@ -150,6 +151,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "library": b.get_library_size(), "reading": b.get_reading().row_count(),
                 "catalogBusy": b.get_catalog_busy(), "catalogRows": b.get_catalog().row_count(), "catalogError": b.get_catalog_error().as_str(),
                 "sheet": sheet,
+                "backup": [backup.get_title().as_str(), backup.get_detail().as_str(), backup.get_busy(), backup.get_confirm()],
                 "title": b.get_series().title.as_str(), "seriesBusy": b.get_series_busy(), "seriesError": b.get_series_error().as_str(),
                 "chapters": b.get_chapter_count(), "action": b.get_series().action.as_str(),
                 "favorite": b.get_series().favorite, "unread": b.get_series().unread.as_str(),

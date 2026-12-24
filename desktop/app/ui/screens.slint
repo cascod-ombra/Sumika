@@ -1,4 +1,5 @@
 import { ListView, ScrollView } from "std-widgets.slint";
+import { BackupActions } from "backup.slint";
 import { Theme, Icon, Mark } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet } from "parts.slint";
@@ -489,6 +490,13 @@ export component SettingsScreen inherits VerticalLayout {
                     Line {
                         title: Player.card-nvidia ? "Is RTX Video working?" : "Graphics card"; hint: Player.card-state;
                         if Player.card-known: Mid { Button { small: true; text: Player.card-checking ? "Checking…" : "Check now"; enabled: !Player.card-checking; clicked => { Player.check-card(); } } }
+                    }
+                }
+                Group {
+                    title: "Backup";
+                    Line {
+                        title: "Library and progress"; hint: "Share a backup with Sumika on Android.";
+                        Mid { BackupActions {} }
                     }
                 }
                 Group {

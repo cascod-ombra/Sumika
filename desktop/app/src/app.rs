@@ -98,6 +98,7 @@ struct Series {
 }
 
 pub struct App {
+    pub pending_backup: Option<crate::backup::Backup>,
     pub ui: AppWindow,
     pub paths: Arc<Paths>,
     pub db: Db,
@@ -167,6 +168,7 @@ impl App {
     pub fn new(ui: AppWindow, paths: Arc<Paths>, db: Db) -> App {
         let covers: Rc<RefCell<Covers>> = Default::default();
         App {
+            pending_backup: None,
             host: Host::new(paths.clone()),
             library_grid: GridModel::new(covers.clone()),
             catalog_grid: GridModel::new(covers.clone()),
@@ -273,6 +275,7 @@ impl App {
     }
 
     fn connect(&self) {
+        self.connect_backup();
         self.connect_player();
         let p = self.ui.global::<PlayerUi>();
         p.on_pick_upscaling(|i| with(move |a| a.pick_upscaling(i)));
@@ -285,7 +288,13 @@ impl App {
         b.on_open_check(|m| with(move |a| a.open_check(m.to_string())));
         b.on_toggle_fullscreen(|| with(|a| a.toggle_fullscreen()));
         b.on_fullscreen_off(|| with(|a| a.set_fullscreen(false)));
-        b.on_resume(|m, c| with(move |a| a.read(m as i64, c as i64)));
+        b.on_resume(|m, c| with(move |a| {
+            if a.db.manga(m as i64).ok().flatten().is_some_and(|s| a.ext_of(&s.source).is_none()) {
+                a.open_series(m as i64);
+            } else {
+                a.read(m as i64, c as i64);
+            }
+        }));
         b.on_library_search(|t| {
             with(move |a| {
                 a.library_query = t.to_lowercase();
@@ -627,6 +636,9 @@ impl App {
     }
 
     pub fn want_cover(&mut self, source: String, url: String) {
+        if !url.split_once("://").is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")) {
+            return;
+        }
         let (ready, tile) = (self.covers.borrow().fresh(&url), self.covers.borrow().size);
         if let Some(i) = ready {
             return self.place_cover(&url, &i);
@@ -718,7 +730,11 @@ impl App {
     // Home and library
 
     fn load_library(&mut self) {
-        self.library = self.db.library().unwrap_or_default();
+        self.present_library(self.db.library().unwrap_or_default(), self.db.reading(self.anime, 8).unwrap_or_default(), self.library_newest());
+    }
+
+    pub(crate) fn present_library(&mut self, library: Vec<Manga>, recent: Vec<(Manga, Chapter)>, newest: Vec<Manga>) {
+        self.library = library;
         self.show_library();
         let covers = self.covers.clone();
         let image = |m: &Manga| {
@@ -729,10 +745,7 @@ impl App {
             covers.get(&m.cover)
         };
         let mut reading_covers = Vec::new();
-        let reading: Vec<ReadingCard> = self
-            .db
-            .reading(self.anime, 8)
-            .unwrap_or_default()
+        let reading: Vec<ReadingCard> = recent
             .into_iter()
             .map(|(m, c)| {
                 let i = image(&m).map(|c| c.small);
@@ -749,7 +762,7 @@ impl App {
                 }
             })
             .collect();
-        let newest: Vec<Card> = self.library_newest().iter().map(|m| card(&entry(m), image(m).map(|c| c.tile))).collect();
+        let newest: Vec<Card> = newest.iter().map(|m| card(&entry(m), image(m).map(|c| c.tile))).collect();
         self.reading_covers = reading_covers;
         let b = self.b();
         b.set_reading(ModelRc::new(VecModel::from(reading)));
@@ -847,6 +860,11 @@ impl App {
                     a.available_at = Some(Instant::now());
                 }
                 a.show_extensions();
+                if let Some(s) = &a.series {
+                    if a.ext_of(&s.manga.source).is_none() {
+                        a.b().set_series_error(repo::missing_extension(&a.available, &s.manga.source, s.manga.anime).into());
+                    }
+                }
             });
         });
     }
@@ -1307,7 +1325,7 @@ impl App {
     fn open_series(&mut self, id: i64) {
         let Ok(Some(manga)) = self.db.manga(id) else { return };
         self.close_series();
-        let stale = now() - manga.fetched > STALE;
+        let stale = now() - manga.fetched > STALE || self.ext_of(&manga.source).is_none();
         let b = self.b();
         b.set_series_error("".into());
         b.set_series_busy(false);
@@ -1406,8 +1424,8 @@ impl App {
         }
         let (m, cancel) = (s.manga.clone(), s.cancel.clone());
         let Some(ext) = self.ext_of(&m.source) else {
-            self.b().set_series_error(friendly("NO_SOURCE").into());
-            return;
+            self.b().set_series_error(repo::missing_extension(&self.available, &m.source, m.anime).into());
+            return self.refresh_available();
         };
         if let Some(s) = &mut self.series {
             s.busy = true;
@@ -1521,6 +1539,10 @@ fn day(ms: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + (m <= 2) as i64;
+    calendar_day(d, m, y)
+}
+
+pub(crate) fn calendar_day(d: i64, m: i64, y: i64) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     format!("{d} {} {y}", MONTHS[(m - 1) as usize])
 }
