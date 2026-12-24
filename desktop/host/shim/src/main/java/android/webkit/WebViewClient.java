@@ -1,0 +1,18 @@
+package android.webkit;
+
+import android.graphics.Bitmap;
+
+public class WebViewClient {
+    public void onPageStarted(WebView view, String url, Bitmap icon) {}
+    public void onPageFinished(WebView view, String url) {}
+    public void onPageCommitVisible(WebView view, String url) {}
+    public void onLoadResource(WebView view, String url) {}
+    public boolean shouldOverrideUrlLoading(WebView view, String url) { return false; }
+    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return false; }
+    public WebResourceResponse shouldInterceptRequest(WebView view, String url) { return null; }
+    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) { return null; }
+    public void onReceivedError(WebView view, int code, String description, String url) {}
+    public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {}
+    public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {}
+    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) { return false; }
+}

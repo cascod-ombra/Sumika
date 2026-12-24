@@ -1,0 +1,20 @@
+[package]
+name = "sumika-native"
+version = "0.1.0"
+edition = "2024"
+description = "WebP pictures and JavaScript for the extension host of Sumika for Windows"
+license = "Apache-2.0"
+
+[lib]
+name = "sumika_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+image-webp = "0.2.5"
+jni-sys = "0.4.1"
+rquickjs = "0.15.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

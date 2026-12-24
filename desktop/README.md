@@ -1,0 +1,84 @@
+# Sumika for Windows
+
+The desktop version of Sumika: a manga reader and anime player written in Rust with [Slint](https://slint.dev), using the same
+extensions as the Android app. It has repositories, extensions, catalogues, library,
+reader and player. Downloads, tracking and backups are not here yet.
+
+## How it is made
+
+- `app/`: the application. The window is in `ui/`, everything else in `src/`.
+  - `app.rs` is what happens on screen, `reader.rs` and `layout.rs` the reader, `grid.rs` the cover lists.
+  - `db.rs` is the library (SQLite), `repo.rs` reads extension repositories, `pictures.rs` decodes images.
+  - `player.rs` is the player, `mpv.rs` the engine under it.
+  - `host.rs` talks to the process below, `confine.rs` keeps it apart, `sitecheck.rs` is the check window.
+- `host/`: a small Java process that runs the extensions, which are Android code. It starts when a source is
+  needed and leaves after a minute without work. The two speak JSON, one message a line.
+  - `host/shim` holds the Android classes extensions expect, `Settings.kt` turns the settings of a source into a list.
+- `native/`: a small library the Java process loads when an extension needs WebP pictures or JavaScript (QuickJS).
+
+Slow work never runs on the window's thread: it goes to a pool and comes back with `post`.
+
+## Building
+
+Needs Rust, JDK 17 (`JAVA_HOME`) and, with the GNU toolchain, the MinGW tools on
+the `PATH`.
+
+The video engine is not in the repository. Before packing, put in `video/`:
+
+- `libmpv-2.dll`, an **LGPL** build (`-Dgpl=false`) of mpv 0.41 or later for x86-64, and its licence as `LICENSE.mpv.txt`;
+- in `shaders/`, from [Anime4K](https://github.com/bloc97/Anime4K): `Clamp_Highlights`, `Restore_CNN_M` and `_S`,
+  `Upscale_CNN_x2_M` and `_S`, and its licence as `LICENSE.txt`.
+
+    sh pack.sh                      # dist/Sumika: the folder to run
+    cd app && cargo test            # unit tests
+
+While developing, `SUMIKA_JAVA`, `SUMIKA_HOST_LIB`, `SUMIKA_VIDEO` and `SUMIKA_DATA` say where Java, the host's
+jars, the video engine and the data folder are; `sumika_native.dll` goes beside the jars. `cargo build --features testkit` adds commands on stdin that click, type and take screenshots.
+
+Data lives in `%APPDATA%\Sumika`.
+
+## Extensions are kept apart
+
+Extensions are code from strangers. Their process runs in a Windows AppContainer (`confine.rs`): it reads only Java,
+its own jars and the extensions, writes only in folders of `host/`, cannot start programs nor reach other programs on
+the computer, and ends with the app. Inside it, a Java SecurityManager (`Sandbox.kt`) also refuses the local network
+and keeps extensions away from the host's own work. If the container cannot be made, the process does not start.
+
+    cd app && cargo test -- --ignored hostile    # a hostile program in the container: see confine.rs
+
+## Videos
+
+mpv draws in a window of its own over ours. The controls are Slint's, drawn underneath: a picture of them is handed to
+mpv, which puts it over the video, and only while something is to be seen. The engine is loaded with the first video.
+
+Addresses come from strangers: the engine opens only the web, reads no settings, scripts or local files.
+
+**Upscaling**, only when a video is smaller than the window: RTX Video Super Resolution on NVIDIA cards and Intel's
+own on theirs, through Direct3D; Anime4K on the others. Asking the card never fails, even when it does nothing, so
+`mpv::card_works` enlarges a picture with and without it and compares: the same picture means that it is off.
+
+### How to see that RTX is working
+
+1. In Sumika: Settings, Watching, **Check now**.
+2. In the NVIDIA app: System, Video, **Super Resolution** on. The same page says whether it is active while a video plays.
+3. While watching, the gear of the player says what is in use. "Not needed" means that the video is not smaller than the
+   window: try full screen, or a lower quality from the globe.
+
+## "Are you human?" checks
+
+When a site asks, the person passes the check by hand in a small window (`sitecheck.rs`, WebView2). It is a separate
+process, open only for that. The cookies it returns stay in the library file and are given to the extension host.
+
+## Before a release
+
+- Notices of the libraries used, `WebView2Loader.dll` and what is inside `libmpv-2.dll` included, and where its source is.
+- The Android classes in `host/shim` were written for Sumika from what 300 extensions refer to. An extension that needs
+  another one fails alone, with a message. Not there yet: a browser inside the app, PDF pages,
+  seasons of anime and videos that an extension serves by itself.
+- Some extensions published only as APK do not work: their converted code is refused by Java.
+
+## Next stages
+
+1. **Downloads.**
+2. **A browser for extensions** that need one, and PDF pages.
+3. **Tracking and backups.**

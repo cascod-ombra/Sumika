@@ -1,0 +1,568 @@
+//! Library, repositories, extensions and settings, in one SQLite file.
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::Value;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+type R<T> = rusqlite::Result<T>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Repo {
+    pub url: String,
+    pub name: String,
+    pub key: String,
+    pub website: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Extension {
+    pub pkg: String,
+    pub name: String,
+    pub key: String,
+    pub version: String,
+    pub code: i64,
+    /// File name inside the extensions folder.
+    pub file: String,
+    pub nsfw: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Source {
+    pub id: String,
+    pub pkg: String,
+    pub name: String,
+    pub lang: String,
+    pub latest: bool,
+    /// Whether the extension offers settings for it.
+    pub settings: bool,
+    pub anime: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Manga {
+    pub id: i64,
+    pub source: String,
+    pub url: String,
+    pub title: String,
+    pub cover: String,
+    pub author: String,
+    pub artist: String,
+    pub description: String,
+    pub genres: Vec<String>,
+    pub status: i64,
+    pub memo: String,
+    pub favorite: bool,
+    pub fetched: i64,
+    pub mode: Option<i64>,
+    /// Its chapters are episodes: `page` and `pages` count seconds.
+    pub anime: bool,
+    /// Unread chapters; filled only by `library`.
+    pub unread: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Chapter {
+    pub id: i64,
+    #[allow(dead_code)]
+    pub manga: i64,
+    pub url: String,
+    pub name: String,
+    pub scanlator: String,
+    pub date: i64,
+    pub memo: String,
+    pub read: bool,
+    pub page: i64,
+    pub pages: i64,
+}
+
+pub struct Db {
+    c: Connection,
+}
+
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+const SCHEMA: &str = "
+CREATE TABLE repo(url TEXT PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL, website TEXT NOT NULL);
+CREATE TABLE extension(pkg TEXT PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL, version TEXT NOT NULL,
+  code INTEGER NOT NULL, file TEXT NOT NULL, nsfw INTEGER NOT NULL);
+CREATE TABLE source(id TEXT PRIMARY KEY, pkg TEXT NOT NULL REFERENCES extension(pkg) ON DELETE CASCADE,
+  name TEXT NOT NULL, lang TEXT NOT NULL, latest INTEGER NOT NULL, settings INTEGER NOT NULL DEFAULT 1, anime INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE manga(id INTEGER PRIMARY KEY, source TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL,
+  cover TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', artist TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '', genres TEXT NOT NULL DEFAULT '[]', status INTEGER NOT NULL DEFAULT 0,
+  memo TEXT NOT NULL DEFAULT '{}', favorite INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0,
+  fetched INTEGER NOT NULL DEFAULT 0, opened INTEGER NOT NULL DEFAULT 0, mode INTEGER, anime INTEGER NOT NULL DEFAULT 0, UNIQUE(source, url));
+CREATE TABLE chapter(id INTEGER PRIMARY KEY, manga INTEGER NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+  url TEXT NOT NULL, name TEXT NOT NULL, scanlator TEXT NOT NULL DEFAULT '', date INTEGER NOT NULL DEFAULT 0,
+  memo TEXT NOT NULL DEFAULT '{}', pos INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0,
+  page INTEGER NOT NULL DEFAULT 0, pages INTEGER NOT NULL DEFAULT 0, read_at INTEGER NOT NULL DEFAULT 0,
+  gone INTEGER NOT NULL DEFAULT 0, UNIQUE(manga, url));
+CREATE INDEX chapter_read_at ON chapter(read_at) WHERE read_at > 0;
+CREATE TABLE setting(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+";
+
+const MANGA: &str = "m.id, m.source, m.url, m.title, m.cover, m.author, m.artist, m.description, m.genres, m.status, m.memo, m.favorite, m.fetched, m.mode, m.anime";
+const CHAPTER: &str = "c.id, c.manga, c.url, c.name, c.scanlator, c.date, c.memo, c.read, c.page, c.pages";
+
+fn manga(r: &Row) -> R<Manga> {
+    Ok(Manga {
+        id: r.get(0)?,
+        source: r.get(1)?,
+        url: r.get(2)?,
+        title: r.get(3)?,
+        cover: r.get(4)?,
+        author: r.get(5)?,
+        artist: r.get(6)?,
+        description: r.get(7)?,
+        genres: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
+        status: r.get(9)?,
+        memo: r.get(10)?,
+        favorite: r.get(11)?,
+        fetched: r.get(12)?,
+        mode: r.get(13)?,
+        anime: r.get(14)?,
+        unread: 0,
+    })
+}
+
+fn chapter(r: &Row) -> R<Chapter> {
+    Ok(Chapter {
+        id: r.get(0)?,
+        manga: r.get(1)?,
+        url: r.get(2)?,
+        name: r.get(3)?,
+        scanlator: r.get(4)?,
+        date: r.get(5)?,
+        memo: r.get(6)?,
+        read: r.get(7)?,
+        page: r.get(8)?,
+        pages: r.get(9)?,
+    })
+}
+
+fn text(v: &Value, k: &str) -> String {
+    v[k].as_str().unwrap_or_default().trim().to_string()
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Db, String> {
+        Self::init(Connection::open(path).map_err(|e| e.to_string())?)
+    }
+
+    fn init(mut c: Connection) -> Result<Db, String> {
+        let run = |c: &mut Connection| -> R<i64> {
+            c.busy_timeout(std::time::Duration::from_secs(3))?;
+            c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
+            let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if version == 0 {
+                let t = c.transaction()?;
+                t.execute_batch(SCHEMA)?;
+                t.execute_batch("PRAGMA user_version=3")?;
+                t.commit()?;
+                return Ok(3);
+            }
+            if version == 1 || version == 2 {
+                let t = c.transaction()?;
+                if version == 1 {
+                    // Nobody asked these extensions whether they have settings: the button shows, and opening it tells.
+                    t.execute_batch("ALTER TABLE source ADD COLUMN settings INTEGER NOT NULL DEFAULT 1")?;
+                }
+                t.execute_batch(
+                    "ALTER TABLE source ADD COLUMN anime INTEGER NOT NULL DEFAULT 0;
+                     ALTER TABLE manga ADD COLUMN anime INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=3",
+                )?;
+                t.commit()?;
+                return Ok(3);
+            }
+            Ok(version)
+        };
+        let version = run(&mut c).map_err(|e| e.to_string())?;
+        if version > 3 {
+            return Err("this library was made by a newer version of Sumika".into());
+        }
+        Ok(Db { c })
+    }
+
+    // Settings
+
+    pub fn get(&self, k: &str) -> Option<String> {
+        self.c.query_row("SELECT v FROM setting WHERE k=?1", [k], |r| r.get(0)).optional().ok().flatten()
+    }
+
+    pub fn set(&self, k: &str, v: &str) -> R<()> {
+        self.c.execute("INSERT INTO setting VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=?2", [k, v]).map(|_| ())
+    }
+
+    // Repositories and extensions
+
+    pub fn repos(&self) -> R<Vec<Repo>> {
+        let mut s = self.c.prepare("SELECT url,name,key,website FROM repo ORDER BY name")?;
+        s.query_map([], |r| Ok(Repo { url: r.get(0)?, name: r.get(1)?, key: r.get(2)?, website: r.get(3)? }))?.collect()
+    }
+
+    pub fn add_repo(&self, r: &Repo) -> R<()> {
+        self.c.execute(
+            "INSERT INTO repo VALUES(?1,?2,?3,?4) ON CONFLICT(url) DO UPDATE SET name=?2, key=?3, website=?4",
+            params![r.url, r.name, r.key, r.website],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_repo(&self, url: &str) -> R<()> {
+        self.c.execute("DELETE FROM repo WHERE url=?1", [url]).map(|_| ())
+    }
+
+    pub fn extensions(&self) -> R<Vec<Extension>> {
+        let mut s = self.c.prepare("SELECT pkg,name,key,version,code,file,nsfw FROM extension ORDER BY name COLLATE NOCASE")?;
+        s.query_map([], |r| {
+            Ok(Extension {
+                pkg: r.get(0)?,
+                name: r.get(1)?,
+                key: r.get(2)?,
+                version: r.get(3)?,
+                code: r.get(4)?,
+                file: r.get(5)?,
+                nsfw: r.get(6)?,
+            })
+        })?
+        .collect()
+    }
+
+    pub fn save_extension(&mut self, e: &Extension, sources: &[Source]) -> R<()> {
+        let t = self.c.transaction()?;
+        t.execute("DELETE FROM extension WHERE pkg=?1", [&e.pkg])?;
+        t.execute("INSERT INTO extension VALUES(?1,?2,?3,?4,?5,?6,?7)", params![e.pkg, e.name, e.key, e.version, e.code, e.file, e.nsfw])?;
+        for s in sources {
+            t.execute("INSERT INTO source VALUES(?1,?2,?3,?4,?5,?6,?7)", params![s.id, e.pkg, s.name, s.lang, s.latest, s.settings, s.anime])?;
+        }
+        t.commit()
+    }
+
+    pub fn remove_extension(&self, pkg: &str) -> R<()> {
+        self.c.execute("DELETE FROM extension WHERE pkg=?1", [pkg]).map(|_| ())
+    }
+
+    pub fn sources(&self) -> R<Vec<Source>> {
+        let mut s = self.c.prepare("SELECT id,pkg,name,lang,latest,settings,anime FROM source ORDER BY name COLLATE NOCASE, lang")?;
+        s.query_map([], |r| Ok(Source { id: r.get(0)?, pkg: r.get(1)?, name: r.get(2)?, lang: r.get(3)?, latest: r.get(4)?, settings: r.get(5)?, anime: r.get(6)? }))?.collect()
+    }
+
+    // Series
+
+    /// The series behind an entry of a catalogue: found again, or stored so it has an id.
+    pub fn open_manga(&self, source: &str, anime: bool, item: &Value) -> R<Manga> {
+        let url = text(item, "url");
+        self.c.execute(
+            "INSERT INTO manga(source,url,title,cover,memo,opened,anime) VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(source,url) DO UPDATE SET opened=?6, anime=?7, cover=CASE WHEN cover='' THEN ?4 ELSE cover END",
+            params![source, url, text(item, "title"), text(item, "thumbnail"), memo(item), now(), anime],
+        )?;
+        self.c.query_row(&format!("SELECT {MANGA} FROM manga m WHERE source=?1 AND url=?2"), [source, &url], manga)
+    }
+
+    pub fn manga(&self, id: i64) -> R<Option<Manga>> {
+        self.c.query_row(&format!("SELECT {MANGA} FROM manga m WHERE id=?1"), [id], manga).optional()
+    }
+
+    /// Stores what the source answered: details and the whole chapter list, newest first.
+    pub fn update_manga(&mut self, id: i64, details: &Value, chapters: &[Value]) -> R<()> {
+        let t = self.c.transaction()?;
+        let genres: Vec<&str> = details["genres"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        t.execute(
+            "UPDATE manga SET title=CASE WHEN ?2='' THEN title ELSE ?2 END, cover=CASE WHEN ?3='' THEN cover ELSE ?3 END,
+             author=?4, artist=?5, description=?6, genres=?7, status=?8, memo=?9, fetched=?10 WHERE id=?1",
+            params![
+                id,
+                text(details, "title"),
+                text(details, "thumbnail"),
+                text(details, "author"),
+                text(details, "artist"),
+                text(details, "description"),
+                serde_json::to_string(&genres).unwrap_or_else(|_| "[]".into()),
+                details["status"].as_i64().unwrap_or(0),
+                memo(details),
+                now()
+            ],
+        )?;
+        // An empty answer never wipes the chapters we already know.
+        if !chapters.is_empty() {
+            t.execute("CREATE TEMP TABLE IF NOT EXISTS seen(url TEXT PRIMARY KEY)", [])?;
+            t.execute("DELETE FROM seen", [])?;
+            {
+                let mut seen = t.prepare("INSERT OR IGNORE INTO seen VALUES(?1)")?;
+                // A chapter listed twice keeps its first place.
+                let mut fresh = Vec::new();
+                for (i, c) in chapters.iter().enumerate() {
+                    if seen.execute([text(c, "url")])? == 1 {
+                        fresh.push((i, c));
+                    }
+                }
+                // When a site changes the addresses, a chapter with the same name and group is the
+                // same row: what was read stays read, also for a reader open on it.
+                let mut moved = t.prepare(
+                    "UPDATE chapter SET url=?2 WHERE ?3<>'' AND NOT EXISTS(SELECT 1 FROM chapter WHERE manga=?1 AND url=?2)
+                     AND id=(SELECT id FROM chapter WHERE manga=?1 AND name=?3 AND scanlator=?4
+                             AND url NOT IN (SELECT url FROM seen) ORDER BY gone, pos LIMIT 1)",
+                )?;
+                let mut up = t.prepare(
+                    "INSERT INTO chapter(manga,url,name,scanlator,date,memo,pos) VALUES(?1,?2,?3,?4,?5,?6,?7)
+                     ON CONFLICT(manga,url) DO UPDATE SET name=?3, scanlator=?4, date=?5, memo=?6, pos=?7, gone=0",
+                )?;
+                for (i, c) in fresh {
+                    let (url, name, group) = (text(c, "url"), text(c, "name"), text(c, "scanlator"));
+                    moved.execute(params![id, url, name, group])?;
+                    up.execute(params![id, url, name, group, c["date"].as_i64().unwrap_or(0), memo(c), i as i64])?;
+                }
+            }
+            // Sites sometimes answer with half a list: chapters with a history are only hidden.
+            t.execute("DELETE FROM chapter WHERE manga=?1 AND read=0 AND read_at=0 AND url NOT IN (SELECT url FROM seen)", [id])?;
+            t.execute("UPDATE chapter SET gone=1 WHERE manga=?1 AND url NOT IN (SELECT url FROM seen)", [id])?;
+        }
+        t.commit()
+    }
+
+    pub fn chapters(&self, manga: i64) -> R<Vec<Chapter>> {
+        let mut s = self.c.prepare(&format!("SELECT {CHAPTER} FROM chapter c WHERE manga=?1 AND gone=0 ORDER BY pos"))?;
+        s.query_map([manga], chapter)?.collect()
+    }
+
+    pub fn chapter(&self, id: i64) -> R<Option<Chapter>> {
+        self.c.query_row(&format!("SELECT {CHAPTER} FROM chapter c WHERE id=?1"), [id], chapter).optional()
+    }
+
+    pub fn set_favorite(&self, id: i64, on: bool) -> R<()> {
+        self.c.execute("UPDATE manga SET favorite=?2, added=?3 WHERE id=?1", params![id, on, now()]).map(|_| ())
+    }
+
+    pub fn set_mode(&self, id: i64, mode: i64) -> R<()> {
+        self.c.execute("UPDATE manga SET mode=?2 WHERE id=?1", params![id, mode]).map(|_| ())
+    }
+
+    pub fn library(&self) -> R<Vec<Manga>> {
+        let mut s = self.c.prepare(&format!(
+            "SELECT {MANGA}, (SELECT count(*) FROM chapter c WHERE c.manga=m.id AND c.read=0 AND c.gone=0) FROM manga m WHERE favorite=1 ORDER BY title COLLATE NOCASE"
+        ))?;
+        s.query_map([], |r| Ok(Manga { unread: r.get(15)?, ..manga(r)? }))?.collect()
+    }
+
+    /// The last series added to the library.
+    pub fn newest(&self, anime: bool, limit: i64) -> R<Vec<Manga>> {
+        let mut s = self.c.prepare(&format!("SELECT {MANGA} FROM manga m WHERE favorite=1 AND anime=?2 ORDER BY added DESC LIMIT ?1"))?;
+        s.query_map(params![limit, anime], manga)?.collect()
+    }
+
+    /// Series with something read, last one first, each with the chapter to go on with.
+    pub fn reading(&self, anime: bool, limit: i64) -> R<Vec<(Manga, Chapter)>> {
+        let ids: Vec<i64> = {
+            let mut s = self.c.prepare("SELECT manga FROM chapter JOIN manga m ON m.id=manga WHERE read_at>0 AND m.anime=?2 GROUP BY manga ORDER BY max(read_at) DESC LIMIT ?1")?;
+            s.query_map(params![limit, anime], |r| r.get(0))?.collect::<R<_>>()?
+        };
+        let mut out = Vec::new();
+        for id in ids {
+            if let (Some(m), Some(c)) = (self.manga(id)?, resume(&self.chapters_with_time(id)?)) {
+                out.push((m, c));
+            }
+        }
+        Ok(out)
+    }
+
+    fn chapters_with_time(&self, manga: i64) -> R<Vec<(Chapter, i64)>> {
+        let mut s = self.c.prepare(&format!("SELECT {CHAPTER}, c.read_at FROM chapter c WHERE manga=?1 AND gone=0 ORDER BY pos"))?;
+        s.query_map([manga], |r| Ok((chapter(r)?, r.get(10)?)))?.collect()
+    }
+
+    /// The chapter "Continue" opens.
+    pub fn next_to_read(&self, manga: i64) -> R<Option<Chapter>> {
+        let all = self.chapters_with_time(manga)?;
+        Ok(resume(&all).or_else(|| if all.iter().any(|(c, _)| c.read) { None } else { all.last().map(|(c, _)| c.clone()) }))
+    }
+
+    pub fn progress(&self, chapter: i64, page: i64, pages: i64, finished: bool) -> R<()> {
+        self.c
+            .execute(
+                "UPDATE chapter SET page=?2, pages=?3, read=(read OR ?4), read_at=?5 WHERE id=?1",
+                params![chapter, page, pages, finished, now()],
+            )
+            .map(|_| ())
+    }
+
+    pub fn set_read(&self, chapter: i64, read: bool) -> R<()> {
+        self.c.execute("UPDATE chapter SET read=?2, page=0 WHERE id=?1", params![chapter, read]).map(|_| ())
+    }
+
+    /// Marks this chapter and all the older ones.
+    pub fn set_read_below(&self, chapter: i64) -> R<()> {
+        self.c
+            .execute(
+                "UPDATE chapter SET read=1, page=0 WHERE read=0 AND gone=0 AND manga=(SELECT manga FROM chapter WHERE id=?1)
+                 AND pos>=(SELECT pos FROM chapter WHERE id=?1)",
+                [chapter],
+            )
+            .map(|_| ())
+    }
+
+    /// Forgets series that were only looked at: not in the library, nothing read, a month old.
+    pub fn clean(&self) -> R<()> {
+        self.c
+            .execute(
+                "DELETE FROM manga WHERE favorite=0 AND opened<?1
+                 AND NOT EXISTS(SELECT 1 FROM chapter c WHERE c.manga=manga.id AND (c.read_at>0 OR c.read=1))",
+                [now() - 30 * 86_400_000],
+            )
+            .map(|_| ())
+    }
+}
+
+/// From the chapters (newest first): the last one opened if it is unfinished, otherwise the next unread one.
+fn resume(all: &[(Chapter, i64)]) -> Option<Chapter> {
+    let (at, last) = all.iter().enumerate().filter(|(_, (_, t))| *t > 0).max_by_key(|(_, (_, t))| *t)?;
+    if !last.0.read {
+        return Some(last.0.clone());
+    }
+    all[..at].iter().rev().find(|(c, _)| !c.read).map(|(c, _)| c.clone())
+}
+
+fn memo(v: &Value) -> String {
+    if v["memo"].is_object() { v["memo"].to_string() } else { "{}".into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn db() -> Db {
+        Db::init(Connection::open_in_memory().unwrap()).unwrap()
+    }
+
+    fn list(names: &[&str], prefix: &str) -> Vec<Value> {
+        names.iter().map(|n| json!({"url": format!("{prefix}{n}"), "name": n})).collect()
+    }
+
+    fn names(d: &Db, id: i64) -> Vec<String> {
+        d.chapters(id).unwrap().into_iter().map(|c| c.name).collect()
+    }
+
+    #[test]
+    fn opening_twice_is_the_same_series_and_keeps_the_library() {
+        let d = db();
+        let item = json!({"url": "/a", "title": "A", "thumbnail": "https://x/a.webp"});
+        let a = d.open_manga("1", false, &item).unwrap();
+        d.set_favorite(a.id, true).unwrap();
+        let b = d.open_manga("1", false, &item).unwrap();
+        assert_eq!(a.id, b.id);
+        assert!(b.favorite);
+        assert_ne!(d.open_manga("2", false, &item).unwrap().id, a.id);
+    }
+
+    #[test]
+    fn refresh_keeps_what_was_read_even_if_addresses_change() {
+        let mut d = db();
+        let m = d.open_manga("1", false, &json!({"url": "/a", "title": "A"})).unwrap().id;
+        d.update_manga(m, &json!({"title": "A"}), &list(&["3", "2", "1"], "/old/")).unwrap();
+        let two = d.chapters(m).unwrap()[1].id;
+        d.progress(two, 9, 10, true).unwrap();
+        d.update_manga(m, &json!({}), &list(&["4", "3", "2", "1"], "/old/")).unwrap();
+        assert_eq!(names(&d, m), ["4", "3", "2", "1"]);
+        assert!(d.chapters(m).unwrap()[2].read);
+        d.update_manga(m, &json!({}), &list(&["4", "3", "2", "1"], "/new/")).unwrap();
+        let after = d.chapters(m).unwrap();
+        assert_eq!(after.len(), 4);
+        assert!(after[2].read && !after[1].read);
+        assert_eq!(d.manga(m).unwrap().unwrap().title, "A");
+    }
+
+    #[test]
+    fn half_a_list_or_new_addresses_lose_nothing() {
+        let mut d = db();
+        let m = d.open_manga("1", false, &json!({"url": "/a", "title": "A"})).unwrap().id;
+        d.update_manga(m, &json!({}), &list(&["3", "2", "1"], "/")).unwrap();
+        let two = d.chapters(m).unwrap()[1].id;
+        d.set_read_below(two).unwrap(); // marked by hand, never opened
+        d.update_manga(m, &json!({}), &list(&["3"], "/")).unwrap();
+        assert_eq!(names(&d, m), ["3"]);
+        d.update_manga(m, &json!({}), &list(&["3", "2", "1"], "/")).unwrap();
+        assert_eq!(d.chapters(m).unwrap().iter().map(|c| c.read).collect::<Vec<_>>(), [false, true, true]);
+        d.update_manga(m, &json!({}), &list(&["3", "2", "1"], "/new/")).unwrap();
+        let after = d.chapters(m).unwrap();
+        assert_eq!(after.iter().map(|c| c.read).collect::<Vec<_>>(), [false, true, true]);
+        assert_eq!(after[1].id, two); // a reader open on it still saves its page
+    }
+
+    #[test]
+    fn an_empty_answer_does_not_wipe_chapters_and_doubles_are_ignored() {
+        let mut d = db();
+        let m = d.open_manga("1", false, &json!({"url": "/a", "title": "A"})).unwrap().id;
+        d.update_manga(m, &json!({}), &list(&["2", "1", "2"], "/")).unwrap();
+        assert_eq!(names(&d, m), ["2", "1"]);
+        d.update_manga(m, &json!({}), &[]).unwrap();
+        assert_eq!(names(&d, m), ["2", "1"]);
+    }
+
+    #[test]
+    fn continue_goes_to_the_right_chapter() {
+        let mut d = db();
+        let m = d.open_manga("1", false, &json!({"url": "/a", "title": "A"})).unwrap().id;
+        d.update_manga(m, &json!({}), &list(&["3", "2", "1"], "/")).unwrap();
+        let id = |d: &Db, n: usize| d.chapters(m).unwrap()[3 - n].id;
+        assert_eq!(d.next_to_read(m).unwrap().unwrap().name, "1");
+        d.progress(id(&d, 1), 4, 10, false).unwrap();
+        assert_eq!(d.next_to_read(m).unwrap().unwrap().name, "1");
+        d.progress(id(&d, 1), 9, 10, true).unwrap();
+        assert_eq!(d.next_to_read(m).unwrap().unwrap().name, "2");
+        d.set_read_below(id(&d, 3)).unwrap();
+        assert!(d.next_to_read(m).unwrap().is_none());
+        assert!(d.reading(false, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn manga_and_anime_stay_apart() {
+        let mut d = db();
+        for (source, anime) in [("1", false), ("2", true)] {
+            let m = d.open_manga(source, anime, &json!({"url": "/a", "title": source})).unwrap().id;
+            d.set_favorite(m, true).unwrap();
+            d.update_manga(m, &json!({}), &list(&["1"], "/")).unwrap();
+            d.progress(d.chapters(m).unwrap()[0].id, 5, 1440, false).unwrap();
+        }
+        for (title, anime) in [("1", false), ("2", true)] {
+            let (new, going) = (d.newest(anime, 9).unwrap(), d.reading(anime, 9).unwrap());
+            assert_eq!((new.len(), going.len()), (1, 1));
+            assert_eq!((new[0].title.as_str(), new[0].anime, going[0].0.title.as_str()), (title, anime, title));
+        }
+        assert_eq!(d.library().unwrap().iter().map(|m| (m.anime, m.unread)).collect::<Vec<_>>(), [(false, 1), (true, 1)]);
+    }
+
+    #[test]
+    fn a_library_of_the_first_version_opens_with_everything() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(&SCHEMA.replace(", settings INTEGER NOT NULL DEFAULT 1", "").replace(", anime INTEGER NOT NULL DEFAULT 0", "")).unwrap();
+        c.execute_batch(
+            "PRAGMA user_version=1; INSERT INTO extension VALUES('p','P','k','1',1,'f',0);
+             INSERT INTO source VALUES('7','p','S','en',1); INSERT INTO manga(source,url,title,favorite) VALUES('7','/a','A',1);",
+        )
+        .unwrap();
+        let d = Db::init(c).unwrap();
+        assert!(d.sources().unwrap()[0].settings);
+        assert_eq!(d.library().unwrap().len(), 1);
+        let d = Db::init(d.c).unwrap(); // and again
+        assert_eq!(d.sources().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn removing_an_extension_keeps_the_library() {
+        let mut d = db();
+        let e = Extension { pkg: "p.a".into(), ..Default::default() };
+        let s = Source { id: "1".into(), ..Default::default() };
+        d.save_extension(&e, std::slice::from_ref(&s)).unwrap();
+        d.save_extension(&e, &[s]).unwrap(); // an update replaces it
+        assert_eq!(d.sources().unwrap().len(), 1);
+        let m = d.open_manga("1", false, &json!({"url": "/a", "title": "A"})).unwrap().id;
+        d.set_favorite(m, true).unwrap();
+        d.remove_extension("p.a").unwrap();
+        assert!(d.sources().unwrap().is_empty());
+        assert_eq!(d.library().unwrap().len(), 1);
+    }
+}

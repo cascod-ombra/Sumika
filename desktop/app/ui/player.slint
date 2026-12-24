@@ -1,0 +1,170 @@
+import { ScrollView } from "std-widgets.slint";
+import { Icons } from "icons.slint";
+import { Button, IconButton, Busy } from "parts.slint";
+import { Backend, Player } from "backend.slint";
+import { Icon } from "theme.slint";
+
+component Plain inherits Rectangle {
+    in property <string> text;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked;
+    height: 42px; width: t.preferred-width + 40px;
+    border-radius: 18px;
+    background: touch.has-hover ? #d8d8dc : #ffffff;
+    accessible-role: button; accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    t := Text { text: root.text; color: #111114; font-size: 15px; font-weight: 600; }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> ahead;
+    in property <string> label;
+    out property <bool> hovered: slide.has-hover;
+    /// While dragged it follows the mouse, not the video.
+    property <float> shown: slide.pressed ? self.at : root.value;
+    property <float> at: clamp(slide.mouse-x / slide.width, 0, 1);
+    in property <bool> live;
+    callback moved(float);
+    accessible-role: slider; accessible-label: root.label; accessible-value: round(root.value * 100);
+    Rectangle { height: 4px; border-radius: 2px; background: #ffffff33; }
+    Rectangle { x: 0; height: 4px; width: parent.width * max(root.ahead, root.shown); border-radius: 2px; background: #ffffff40; }
+    Rectangle { x: 0; height: 4px; width: parent.width * root.shown; border-radius: 2px; background: white; }
+    Rectangle { x: (parent.width - self.width) * root.shown; width: 14px; height: 14px; border-radius: 7px; background: white; }
+    slide := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        moved => { if root.live { root.moved(root.at); } }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && (e.kind == PointerEventKind.up || (root.live && e.kind == PointerEventKind.down)) { root.moved(root.at); }
+        }
+    }
+}
+
+// Always dark. Nothing moves by itself here: over a video, every change is a new picture to hand over.
+export component PlayerScreen inherits Rectangle {
+    background: Player.video ? transparent : #0c0c0d;
+    property <color> glass: #1c1c1ff0;
+    changed width => { Player.resized(); }
+    changed height => { Player.resized(); }
+    property <bool> held: top.has-hover || bottom.has-hover || seek.hovered || sound.hovered
+        || b1.hovered || b2.hovered || b3.hovered || b4.hovered || b5.hovered || b6.hovered || b7.hovered || b8.hovered || b10.hovered || b11.hovered;
+    changed held => { Player.held = self.held; }
+
+    pad := TouchArea {
+        mouse-cursor: !Player.bars && Backend.fullscreen ? MouseCursor.none : MouseCursor.default;
+        changed mouse-x => { Player.moved(); }
+        changed mouse-y => { Player.moved(); }
+        double-clicked => { Backend.toggle-fullscreen(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Player.pressing(true); }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { Player.pressing(false); }
+            if e.button == PointerEventButton.back && e.kind == PointerEventKind.up { Backend.back(); }
+        }
+        scroll-event(e) => { Player.set-volume(clamp(Player.volume + (e.delta-y > 0px ? 0.05 : -0.05), 0, 1)); accept }
+    }
+
+    if Player.busy && Player.error == "" && !Player.video: Busy { tint: #a5a5ad; }
+    if Player.busy && Player.error == "" && Player.video && Player.note == "": Rectangle {
+        width: 120px; height: 40px; border-radius: 20px; background: root.glass;
+        Text { text: "Loading…"; color: white; font-size: 14px; }
+    }
+    if Player.note != "": Rectangle {
+        y: root.height * 0.2; width: say.preferred-width + 40px; height: 44px; border-radius: 22px; background: root.glass;
+        say := Text { text: Player.note; color: white; font-size: 15px; font-weight: 600; }
+    }
+    if Player.error != "": VerticalLayout {
+        alignment: center; spacing: 14px;
+        HorizontalLayout { alignment: center; Icon { icon: Icons.warning; size: 40px; tint: #a5a5ad; } }
+        HorizontalLayout { alignment: center; Text { width: min(460px, root.width - 60px); text: Player.error; color: white; font-size: 15px; horizontal-alignment: center; wrap: word-wrap; } }
+        HorizontalLayout { alignment: center; Plain { text: Backend.is-check(Player.error) ? "Open the check" : "Try again"; clicked => { if Backend.is-check(Player.error) { Backend.open-check(Player.error); } else { Player.retry(); } } } }
+    }
+    if Player.skip-label != "" && Player.error == "" && Player.menu == "": Plain {
+        x: root.width - self.width - 24px; y: root.height - self.height - 124px;
+        text: Player.skip-label; clicked => { Player.skip(); }
+    }
+
+    Rectangle {
+        visible: Player.bars;
+        x: 16px; y: 14px; width: root.width - 32px; height: 60px;
+        border-radius: 22px; background: root.glass; border-width: 1px; border-color: #ffffff1c;
+        top := TouchArea { }
+        HorizontalLayout {
+            padding-left: 8px; padding-right: 8px; spacing: 4px;
+            VerticalLayout { alignment: center; b1 := IconButton { icon: Icons.back; label: "Back"; tint: white; clicked => { Backend.back(); } } }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 1; min-width: 80px; padding-left: 4px;
+                Text { text: Player.title; color: white; font-size: 15px; font-weight: 600; overflow: elide; }
+                Text { text: Player.episode; color: #aeaeb5; font-size: 13px; overflow: elide; }
+            }
+            VerticalLayout { alignment: center; b2 := IconButton { icon: Icons.globe; label: "Server and video"; tint: white; clicked => { Player.open-menu("server"); } } }
+            VerticalLayout { alignment: center; b3 := IconButton { icon: Icons.subtitles; label: "Subtitles and audio"; tint: white; clicked => { Player.open-menu("tracks"); } } }
+            VerticalLayout { alignment: center; b4 := IconButton { icon: Icons.settings; label: "Speed and upscaling"; tint: white; clicked => { Player.open-menu("more"); } } }
+        }
+    }
+    Rectangle {
+        visible: Player.bars && Player.error == "";
+        x: 16px; y: root.height - self.height - 14px; width: root.width - 32px; height: 92px;
+        border-radius: 22px; background: root.glass; border-width: 1px; border-color: #ffffff1c;
+        bottom := TouchArea { }
+        VerticalLayout {
+            padding-left: 8px; padding-right: 8px; padding-top: 8px; padding-bottom: 4px;
+            HorizontalLayout {
+                height: 32px; padding-left: 12px; padding-right: 12px; spacing: 12px;
+                Text { text: Player.position; min-width: 44px; color: white; font-size: 13px; vertical-alignment: center; }
+                seek := Slider { horizontal-stretch: 1; label: "Position"; value: Player.part; ahead: Player.cached; moved(v) => { Player.seek(v); } }
+                Text { text: Player.length; min-width: 44px; color: #aeaeb5; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                b5 := IconButton { icon: Icons.previous; label: "Previous episode"; tint: white; enabled: Player.has-previous; clicked => { Player.step(-1); } }
+                b6 := IconButton { icon: Player.paused ? Icons.play : Icons.pause; label: Player.paused ? "Play" : "Pause"; tint: white; size: 48px; clicked => { Player.toggle(); } }
+                b7 := IconButton { icon: Icons.next; label: "Next episode"; tint: white; enabled: Player.has-next; clicked => { Player.step(1); } }
+                b8 := IconButton { icon: Player.muted || Player.volume == 0 ? Icons.sound-off : Icons.sound; label: Player.muted ? "Sound on" : "Sound off"; tint: white; clicked => { Player.mute(); } }
+                sound := Slider { width: 110px; label: "Volume"; live: true; value: Player.muted ? 0 : Player.volume; moved(v) => { Player.set-volume(v); } }
+                Rectangle { horizontal-stretch: 1; }
+                b10 := Rectangle {
+                    out property <bool> hovered: jump.has-hover;
+                    width: 74px; height: 44px; border-radius: 22px; background: jump.has-hover ? #ffffff1a : transparent;
+                    accessible-role: button; accessible-label: "Skip the opening"; accessible-action-default => { Player.skip(); }
+                    Text { text: "+85 s"; color: white; font-size: 14px; font-weight: 600; }
+                    jump := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Player.skip(); } }
+                }
+                b11 := IconButton { icon: Icons.aspect; label: "Full screen"; tint: white; clicked => { Backend.toggle-fullscreen(); } }
+            }
+        }
+    }
+    if Player.menu != "" && Player.bars: Rectangle {
+        x: root.width - self.width - 16px; y: 84px;
+        width: 360px; height: min(list.preferred-height + 16px, root.height - 200px);
+        border-radius: 22px; background: #1c1c1f; border-width: 1px; border-color: #ffffff1c;
+        clip: true;
+        TouchArea { scroll-event => { accept } }
+        view := ScrollView {
+            x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+            content-width: self.visible-width; content-height: list.preferred-height;
+            scrolled => { Player.moved(); }
+            list := VerticalLayout {
+                width: view.visible-width;
+                alignment: start;
+                for r[i] in Player.rows: Rectangle {
+                    height: r.heading ? 36px : r.note != "" ? 56px : 40px;
+                    border-radius: 12px;
+                    background: !r.heading && t.has-hover ? #ffffff14 : transparent;
+                    accessible-role: button; accessible-label: r.text;
+                    accessible-action-default => { Player.pick(i); }
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 10px;
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1; spacing: 1px;
+                            Text { text: r.text; color: r.heading ? #aeaeb5 : white; font-size: r.heading ? 13px : 14px; font-weight: r.heading || r.on ? 600 : 400; overflow: elide; }
+                            if r.note != "": Text { text: r.note; color: #aeaeb5; font-size: 12px; overflow: elide; }
+                        }
+                        if r.on: VerticalLayout { alignment: center; Icon { icon: Icons.done; size: 18px; tint: white; } }
+                    }
+                    t := TouchArea { enabled: !r.heading; mouse-cursor: MouseCursor.pointer; clicked => { Player.pick(i); } }
+                }
+            }
+        }
+    }
+}

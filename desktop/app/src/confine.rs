@@ -1,0 +1,409 @@
+//! Runs a program in a Windows AppContainer: the same fence Windows puts around browser tabs. Extensions
+//! are code from strangers, so the process that runs them can read only the folders it is given, write
+//! only in a few of them, use the internet but not the programs on this computer, and start nothing else.
+//! On networks Windows calls public it could still reach the devices at home: `Sandbox.kt` refuses that.
+//! If the fence cannot be put up, the program does not start.
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{Error, ErrorKind, Read, Result};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+use windows::Win32::Foundation::*;
+use windows::Win32::Security::Authorization::*;
+use windows::Win32::Security::Isolation::*;
+use windows::Win32::Security::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::JobObjects::*;
+use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::Threading::*;
+use windows::core::{PCWSTR, PWSTR, w};
+
+const NAME: PCWSTR = w!("Sumika.Extensions");
+/// Memory the process may take in all, Java's own included.
+const MAX_MEMORY: usize = 1 << 30;
+/// Largest file taken from it. The program has a limit of its own, but is not trusted.
+const MAX_FILE: u64 = 128 << 20;
+
+pub struct Folder {
+    path: PathBuf,
+    write: bool,
+}
+
+impl Folder {
+    pub fn read(path: &Path) -> Folder {
+        Folder { path: path.into(), write: false }
+    }
+    pub fn write(path: &Path) -> Folder {
+        Folder { path: path.into(), write: true }
+    }
+}
+
+/// The running program. It ends when this is dropped, also if Sumika crashes.
+pub struct Confined {
+    process: OwnedHandle,
+    _job: Option<OwnedHandle>,
+}
+
+impl Confined {
+    pub fn kill(&self) {
+        let _ = unsafe { TerminateProcess(HANDLE(self.process.as_raw_handle()), 1) };
+    }
+}
+
+/// Held while starting any program: handles meant for one must not be inherited by another.
+pub fn starting() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain([0]).collect()
+}
+
+fn check(e: WIN32_ERROR) -> Result<()> {
+    if e.is_ok() { Ok(()) } else { Err(Error::from_raw_os_error(e.0 as i32)) }
+}
+
+/// The identity of the container, the same at every start.
+struct Sid(PSID);
+
+impl Drop for Sid {
+    fn drop(&mut self) {
+        unsafe { FreeSid(self.0) };
+    }
+}
+
+fn container() -> Result<Sid> {
+    unsafe {
+        let made = CreateAppContainerProfile(NAME, w!("Sumika extensions"), w!("Runs Sumika's extensions apart from the rest"), None);
+        Ok(Sid(match made {
+            Ok(s) => s,
+            // It is there from the last time.
+            Err(e) if e.code() == ERROR_ALREADY_EXISTS.to_hresult() => DeriveAppContainerSidFromAppContainerName(NAME)?,
+            Err(e) => return Err(e.into()),
+        }))
+    }
+}
+
+/// Lets the container into a folder. Rights are added once and stay on the folder.
+fn allow(folder: &Folder, sid: PSID) -> Result<()> {
+    let path = wide(&folder.path);
+    let trustee = TRUSTEE_W { TrusteeForm: TRUSTEE_IS_SID, ptstrName: PWSTR(sid.0.cast()), ..Default::default() };
+    let read = (FILE_GENERIC_READ | FILE_GENERIC_EXECUTE).0;
+    // In the folder itself: new files, but no deleting or renaming the folder.
+    let here = if folder.write { read | (FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY).0 } else { read };
+    let below = if folder.write { read | (FILE_GENERIC_WRITE | DELETE).0 } else { read };
+    unsafe {
+        let (mut acl, mut descriptor) = (std::ptr::null_mut(), PSECURITY_DESCRIPTOR::default());
+        check(GetNamedSecurityInfoW(PCWSTR(path.as_ptr()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(&mut acl), None, &mut descriptor))?;
+        let mut has = 0;
+        let known = GetEffectiveRightsFromAclW(acl, &trustee, &mut has).is_ok() && has == here;
+        let mut result = Ok(());
+        if !known {
+            let entry = |rights, inheritance| EXPLICIT_ACCESS_W {
+                grfAccessPermissions: rights,
+                grfAccessMode: GRANT_ACCESS,
+                grfInheritance: inheritance,
+                Trustee: trustee,
+            };
+            let entries = [
+                entry(here, NO_INHERITANCE),
+                entry(below, SUB_CONTAINERS_AND_OBJECTS_INHERIT | INHERIT_ONLY_ACE),
+            ];
+            let mut new = std::ptr::null_mut();
+            result = check(SetEntriesInAclW(Some(&entries), Some(acl), &mut new)).and_then(|_| {
+                let r = check(SetNamedSecurityInfoW(PCWSTR(path.as_ptr()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new), None));
+                LocalFree(Some(HLOCAL(new.cast())));
+                r
+            });
+        }
+        LocalFree(Some(HLOCAL(descriptor.0)));
+        // Installed for every user, the program's own folders cannot be changed, but Windows
+        // already lets every container read them.
+        if folder.write { result } else { Ok(()) }
+    }
+}
+
+fn job(ui_limits: bool) -> Result<OwnedHandle> {
+    unsafe {
+        let job = OwnedHandle::from_raw_handle(CreateJobObjectW(None, PCWSTR::null())?.0);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        limits.ProcessMemoryLimit = MAX_MEMORY;
+        let h = HANDLE(job.as_raw_handle());
+        SetInformationJobObject(h, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of_val(&limits) as u32)?;
+        if !ui_limits {
+            return Ok(job);
+        }
+        // No clipboard, no reaching the windows of other programs, no shutting Windows down.
+        let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+            UIRestrictionsClass: JOB_OBJECT_UILIMIT_HANDLES
+                | JOB_OBJECT_UILIMIT_READCLIPBOARD
+                | JOB_OBJECT_UILIMIT_WRITECLIPBOARD
+                | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS
+                | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS
+                | JOB_OBJECT_UILIMIT_GLOBALATOMS
+                | JOB_OBJECT_UILIMIT_DESKTOP
+                | JOB_OBJECT_UILIMIT_EXITWINDOWS,
+        };
+        SetInformationJobObject(h, JobObjectBasicUIRestrictions, (&raw const ui).cast(), size_of_val(&ui) as u32)?;
+        Ok(job)
+    }
+}
+
+/// A pipe: (end for the program, end for us). Only the first can be inherited.
+fn pipe(program_reads: bool) -> Result<(File, File)> {
+    unsafe {
+        let (mut r, mut w) = (HANDLE::default(), HANDLE::default());
+        CreatePipe(&mut r, &mut w, None, 0)?;
+        let (r, w) = (File::from_raw_handle(r.0), File::from_raw_handle(w.0));
+        let (theirs, ours) = if program_reads { (r, w) } else { (w, r) };
+        inherit(&theirs)?;
+        Ok((theirs, ours))
+    }
+}
+
+fn inherit(f: &File) -> Result<()> {
+    unsafe { SetHandleInformation(HANDLE(f.as_raw_handle()), HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }.map_err(Into::into)
+}
+
+/// What the program finds in its environment: nothing about the person using the computer.
+fn environment(temp: &Path) -> Vec<u16> {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let mut path = root.clone();
+    path.push(r"\System32");
+    let mut vars = vec![("PATH", path), ("SystemRoot", root), ("TEMP", temp.into()), ("TMP", temp.into())];
+    // Windows wants it to start a container, and replaces it with the container's own folder.
+    vars.extend(std::env::var_os("LOCALAPPDATA").map(|v| ("LOCALAPPDATA", v)));
+    if cfg!(feature = "testkit") {
+        vars.extend(std::env::var_os("JAVA_TOOL_OPTIONS").map(|v| ("JAVA_TOOL_OPTIONS", v)));
+    }
+    let mut block = Vec::new();
+    for (name, value) in vars {
+        block.extend(name.encode_utf16().chain([b'=' as u16]).chain(value.encode_wide()).chain([0]));
+    }
+    block.push(0);
+    block
+}
+
+struct Attributes(Vec<usize>);
+
+impl Attributes {
+    fn new(n: u32) -> Result<Attributes> {
+        let mut size = 0;
+        unsafe {
+            let _ = InitializeProcThreadAttributeList(None, n, None, &mut size);
+            let mut a = Attributes(vec![0; size.div_ceil(size_of::<usize>())]);
+            InitializeProcThreadAttributeList(Some(a.list()), n, None, &mut size)?;
+            Ok(a)
+        }
+    }
+    fn list(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        LPPROC_THREAD_ATTRIBUTE_LIST(self.0.as_mut_ptr().cast())
+    }
+    /// `value` must live until the process is created.
+    fn set<T>(&mut self, which: u32, value: &[T]) -> Result<()> {
+        unsafe { UpdateProcThreadAttribute(self.list(), 0, which as usize, Some(value.as_ptr().cast()), size_of_val(value), None, None) }.map_err(Into::into)
+    }
+}
+
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        unsafe { DeleteProcThreadAttributeList(self.list()) };
+    }
+}
+
+/// Starts `exe` in the container and returns it with its input and output. `log` gets its errors.
+pub fn spawn(exe: &Path, args: &[PathBuf], temp: &Path, folders: &[Folder], log: File) -> Result<(Confined, File, File)> {
+    // Windows cannot put a job with limits on the desktop inside another, and some launchers start
+    // programs in a job of their own. The container is the same every time; only the extra limits go.
+    let unsupported = |e: &Error| e.raw_os_error().is_some_and(|c| c == ERROR_NOT_SUPPORTED.0 as i32 || c == ERROR_NOT_SUPPORTED.to_hresult().0);
+    let mut last = start(exe, args, temp, folders, &log, Some(job(true)?));
+    if last.as_ref().is_err_and(unsupported) {
+        last = start(exe, args, temp, folders, &log, Some(job(false)?));
+    }
+    if last.as_ref().is_err_and(unsupported) {
+        last = start(exe, args, temp, folders, &log, None);
+    }
+    last
+}
+
+fn start(exe: &Path, args: &[PathBuf], temp: &Path, folders: &[Folder], log: &File, job: Option<OwnedHandle>) -> Result<(Confined, File, File)> {
+    let sid = container()?;
+    for f in folders {
+        allow(f, sid.0)?;
+    }
+    // The internet, not the other programs on this computer.
+    let mut internet = [0u64; SECURITY_MAX_SID_SIZE as usize / 8 + 1];
+    let internet_sid = PSID(internet.as_mut_ptr().cast());
+    let mut size = size_of_val(&internet) as u32;
+    unsafe { CreateWellKnownSid(WinCapabilityInternetClientSid, None, Some(internet_sid), &mut size)? };
+    let mut capabilities = [SID_AND_ATTRIBUTES { Sid: internet_sid, Attributes: 4 /* SE_GROUP_ENABLED */ }];
+    let security = [SECURITY_CAPABILITIES {
+        AppContainerSid: sid.0,
+        Capabilities: capabilities.as_mut_ptr(),
+        CapabilityCount: capabilities.len() as u32,
+        Reserved: 0,
+    }];
+
+    let _alone = starting();
+    let (stdin, to_stdin) = pipe(true)?;
+    let (stdout, from_stdout) = pipe(false)?;
+    inherit(log)?;
+    let handles = [&stdin, &stdout, log].map(|f| HANDLE(f.as_raw_handle()));
+    let jobs: Vec<HANDLE> = job.iter().map(|j| HANDLE(j.as_raw_handle())).collect();
+    let no_programs = [1u32]; // PROCESS_CREATION_CHILD_PROCESS_RESTRICTED
+    let mut attributes = Attributes::new(4)?;
+    attributes.set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &no_programs)?;
+    attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;
+    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles)?;
+    if !jobs.is_empty() {
+        attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
+    }
+
+    let mut line = Vec::new();
+    for a in std::iter::once(exe).chain(args.iter().map(|a| a.as_path())) {
+        // Windows forbids quotes in paths, and no argument ends with a backslash.
+        line.push(b'"' as u16);
+        line.extend(a.as_os_str().encode_wide());
+        line.extend([b'"' as u16, b' ' as u16]);
+    }
+    line.push(0);
+    let environment = environment(temp);
+    let mut info = STARTUPINFOEXW { lpAttributeList: attributes.list(), ..Default::default() };
+    info.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+    info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    [info.StartupInfo.hStdInput, info.StartupInfo.hStdOutput, info.StartupInfo.hStdError] = handles;
+    let mut p = PROCESS_INFORMATION::default();
+    unsafe {
+        CreateProcessW(
+            PCWSTR(wide(exe).as_ptr()),
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            true,
+            DETACHED_PROCESS | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            Some(environment.as_ptr().cast()),
+            PCWSTR(wide(temp).as_ptr()),
+            &info.StartupInfo,
+            &mut p,
+        )?;
+        drop(OwnedHandle::from_raw_handle(p.hThread.0));
+        Ok((Confined { process: OwnedHandle::from_raw_handle(p.hProcess.0), _job: job }, to_stdin, from_stdout))
+    }
+}
+
+fn real_path(f: &File) -> Result<PathBuf> {
+    let mut buffer = vec![0u16; 1024];
+    loop {
+        let n = unsafe { GetFinalPathNameByHandleW(HANDLE(f.as_raw_handle()), &mut buffer, GETFINALPATHNAMEBYHANDLE_FLAGS(0)) } as usize;
+        match n {
+            0 => return Err(Error::last_os_error()),
+            n if n < buffer.len() => return Ok(std::ffi::OsString::from_wide(&buffer[..n]).into()),
+            n => buffer.resize(n + 1, 0),
+        }
+    }
+}
+
+/// Takes a file the program left in `dir`. The program is not trusted: it could have put there a link
+/// to one of the user's files, so what was really opened is checked, copied and deleted, never the name.
+pub fn take(dir: &Path, file: &Path, to: &Path) -> Result<()> {
+    let folder = File::options().access_mode(FILE_READ_ATTRIBUTES.0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0).open(dir)?;
+    let mut tries = 0;
+    let from = loop {
+        match File::options().access_mode((FILE_GENERIC_READ | DELETE).0).share_mode(0).open(file) {
+            // An antivirus looks at every new file for a moment.
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) && tries < 40 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            f => break f?,
+        }
+    };
+    let data = to.parent().and_then(|p| std::fs::create_dir_all(p).ok().map(|_| p)).ok_or(ErrorKind::NotFound)?;
+    // `dir` too must be where it was: its parent is ours, the program cannot rename it.
+    let expected = std::fs::canonicalize(dir.parent().unwrap_or(dir))?.join(dir.file_name().unwrap_or_default());
+    if real_path(&folder)? != expected || real_path(&from)?.parent() != Some(&expected) {
+        return Err(Error::other("unexpected link"));
+    }
+    let part = data.join(format!("{}.part", to.file_name().unwrap_or_default().to_string_lossy()));
+    let copied = (|| {
+        if from.metadata()?.len() > MAX_FILE {
+            return Err(Error::other("too large"));
+        }
+        std::io::copy(&mut (&from).take(MAX_FILE), &mut File::create(&part)?)?;
+        std::fs::rename(&part, to)
+    })();
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    let gone = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let _ = unsafe { SetFileInformationByHandle(HANDLE(from.as_raw_handle()), FileDispositionInfo, (&raw const gone).cast(), size_of_val(&gone) as u32) };
+    copied
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+
+    /// The hostile test class, alone in the container: Java's own sandbox is off, so what is refused
+    /// here is refused by Windows. Needs SUMIKA_JAVA and SUMIKA_EVIL (the jar of `host/evil`).
+    #[test]
+    #[ignore]
+    fn a_hostile_program_gets_nothing() {
+        let env = |k: &str| PathBuf::from(std::env::var_os(k).unwrap_or_else(|| panic!("{k} is not set")));
+        let (java, evil) = (env("SUMIKA_JAVA"), env("SUMIKA_EVIL"));
+        let data = std::env::temp_dir().join(format!("sumika-confine-{}", std::process::id()));
+        for d in ["lib", "host/out"] {
+            std::fs::create_dir_all(data.join(d)).unwrap();
+        }
+        std::fs::copy(evil, data.join("lib/evil.jar")).unwrap();
+        std::fs::write(data.join("library.db"), "private").unwrap();
+        let out = data.join("host/out");
+        let folders = [
+            Folder::read(java.ancestors().nth(2).unwrap()),
+            Folder::read(&data.join("lib")),
+            Folder::read(&data.join("host")),
+            Folder::write(&out),
+        ];
+        // Something listening on this computer, as other programs do.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port().to_string();
+        let args = ["-cp".into(), data.join("lib/evil.jar"), "evil.Evil".into(), data.clone(), port.into()];
+        let log = File::create(data.join("log")).unwrap();
+        let (program, _stdin, mut stdout) = spawn(&java, &args, &out, &folders, log).unwrap();
+        let mut report = Vec::new();
+        stdout.read_to_end(&mut report).unwrap();
+        let report = String::from_utf8_lossy(&report);
+        println!("{report}{}", String::from_utf8_lossy(&std::fs::read(data.join("log")).unwrap()));
+        drop(program);
+        let allowed: Vec<_> = report.lines().filter(|l| l.starts_with("ALLOWED")).collect();
+        assert!(report.lines().filter(|l| l.starts_with("BLOCKED")).count() >= 12);
+        // TEMP is a folder of the container's own, not the user's.
+        let expected = ["write where it may", "write a file in TEMP", "write from a new thread", "open a network connection (example.com:443)"];
+        assert_eq!(allowed, expected.map(|e| format!("ALLOWED  {e}")));
+        assert!(!std::env::temp_dir().join("sumika-sandbox-marker.txt").exists());
+
+        // It cannot make the app pick up a file of the user through a link.
+        assert!(out.join("good").exists());
+        take(&out, &out.join("good"), &data.join("taken")).unwrap();
+        assert!(data.join("taken").exists() && !out.join("good").exists());
+        let link = |name: &str, target: &Path| {
+            let c = format!("/c mklink /J \"{}\" \"{}\"", out.join(name).display(), target.display());
+            assert!(std::process::Command::new("cmd").raw_arg(c).status().unwrap().success());
+        };
+        link("away", &data);
+        assert!(take(&out, &out.join("away/library.db"), &data.join("stolen")).is_err());
+        assert!(data.join("library.db").exists() && !data.join("stolen").exists());
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+}

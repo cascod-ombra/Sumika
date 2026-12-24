@@ -1,0 +1,215 @@
+import { GridRow, Card } from "parts.slint";
+
+export struct ReadingCard { id: int, chapter: int, title: string, letter: string, info: string, cover: image, ready: bool, progress: float }
+export struct SourceItem { id: string, name: string, info: string, latest: bool, settings: bool }
+// kind: heading, switch, one, many, text, button, note
+export struct SettingItem {
+    index: int, kind: string, title: string, summary: string, now: string, text: string, on: bool, enabled: bool,
+    secret: bool, hint: string, message: string, entries: [string], chosen: [bool],
+}
+export struct ExtItem { pkg: string, name: string, info: string, letter: string, installed: bool, update: bool, busy: bool, nsfw: bool }
+export struct RepoItem { url: string, name: string, info: string }
+export struct ChapterItem { id: int, name: string, info: string, read: bool, progress: string }
+export struct SeriesInfo {
+    title: string, author: string, status: string, source: string, description: string, letter: string,
+    tags: [string], cover: image, ready: bool, backdrop: image, has-backdrop: bool,
+    favorite: bool, action: string, unread: string,
+}
+export struct ReaderItem { page: int, x: length, y: length, w: length, h: length, img: image, ready: bool, error: string, end: bool }
+
+export global Backend {
+    // Where we are
+    in-out property <int> tab;
+    in-out property <bool> catalog-open;
+    in-out property <bool> series-open;
+    in-out property <bool> reader-open;
+    in-out property <string> toast;
+    callback go-tab(int);
+    callback back();
+    callback toggle-fullscreen();
+    callback fullscreen-off();
+
+    /// Manga or anime: Home, Explore and Library show one at a time.
+    in property <bool> anime;
+    callback pick-kind(int);
+
+    // Home
+    in property <[ReadingCard]> reading;
+    in property <[Card]> newest;
+    callback resume(int, int);
+
+    // Tiles: one size everywhere, in whole pixels of the screen, so covers are made for exactly that.
+    in-out property <int> columns: 5;
+    in-out property <length> cell: 184px;
+    callback tiles(int, int);
+
+    // Library
+    in property <[GridRow]> library;
+    in property <int> library-size;
+    in property <int> library-shown;
+    callback library-search(string);
+    callback open-manga(int);
+
+    // Explore
+    in-out property <int> explore-tab;
+    in property <[SourceItem]> sources;
+    callback open-source(string);
+    in property <[ExtItem]> extensions;
+    in property <int> repo-count;
+    in property <bool> ext-loading;
+    in property <string> ext-error;
+    /// Whether an error is a site asking to check that a person is there.
+    pure callback is-check(string) -> bool;
+    callback open-check(string);
+    in property <[string]> languages;
+    in property <int> language;
+    callback ext-refresh();
+    callback ext-search(string);
+    callback ext-language(int);
+    callback install(string);
+    callback uninstall(string);
+
+    // Repositories
+    in-out property <int> repo-sheet; // 0 closed, 1 link, 2 confirm
+    in property <bool> repo-busy;
+    in property <string> repo-error;
+    in property <string> repo-name;
+    in property <string> repo-key;
+    in property <[RepoItem]> repos;
+    callback repo-read(string);
+    callback repo-add();
+    callback repo-remove(string);
+
+    // Settings of a source
+    in-out property <bool> settings-sheet;
+    in property <string> settings-title;
+    in property <[SettingItem]> settings;
+    in-out property <int> settings-open: -1; // the setting being changed
+    in property <bool> settings-busy;
+    in property <string> settings-error;
+    in property <string> settings-note;
+    callback open-settings(string);
+    callback close-settings();
+    callback setting-switch(int, bool);
+    callback setting-pick(int, int);
+    callback setting-text(int, string);
+    callback setting-press(int);
+
+    // Catalogue of a source
+    in property <string> catalog-source; // empty when it has no settings
+    in property <string> catalog-title;
+    in property <int> catalog-mode; // 0 popular, 1 latest, 2 results
+    in property <bool> catalog-latest;
+    in property <[GridRow]> catalog;
+    in property <bool> catalog-more;
+    in property <bool> catalog-busy;
+    in property <bool> catalog-empty;
+    in property <string> catalog-error;
+    in-out property <string> catalog-query;
+    in-out property <length> catalog-scroll;
+    callback catalog-pick(int);
+    callback catalog-search(string);
+    callback catalog-next();
+    callback catalog-open-item(int);
+
+    // Series
+    in property <SeriesInfo> series;
+    in property <[ChapterItem]> chapters;
+    in property <int> chapter-count;
+    in property <bool> series-busy;
+    in property <string> series-error;
+    in-out property <length> chapters-scroll;
+    callback series-refresh();
+    callback series-favorite();
+    callback series-continue();
+    callback open-chapter(int);
+    callback mark-read(int, bool);
+    callback mark-below(int);
+
+    // Reader
+    in property <string> reader-title;
+    in property <string> reader-chapter;
+    in property <[ReaderItem]> reader-items;
+    in property <float> reader-x;
+    in property <float> reader-y;
+    in property <int> reader-page;
+    in property <int> reader-pages;
+    in property <int> reader-mode; // 0 right to left, 1 left to right, 2 long strip
+    in property <string> reader-zoom;
+    in property <bool> reader-busy;
+    in property <string> reader-error;
+    in property <string> reader-next;
+    in property <bool> reader-has-next;
+    in property <bool> reader-has-previous;
+    in property <bool> reader-bars;
+    in-out property <bool> reader-held; // the mouse is on a bar
+    in property <bool> fullscreen;
+    callback reader-size(float, float);
+    callback reader-scroll(float, float, bool);
+    callback reader-press(float, float);
+    callback reader-move(float, float, bool);
+    callback reader-release(float, float);
+    callback reader-key(string) -> bool;
+    callback reader-seek(int);
+    callback reader-pick-mode(int);
+    callback reader-zoom-by(int);
+    callback reader-retry(int);
+    callback reader-chapter-step(int);
+
+    // Settings
+    in-out property <int> default-mode;
+    in property <string> cache-size;
+    in property <string> version;
+    callback pick-theme(int);
+    callback pick-default-mode(int);
+    callback clear-cache();
+}
+
+export struct PlayerRow { text: string, note: string, on: bool, heading: bool }
+
+export global Player {
+    in property <bool> open;
+    in property <bool> video; // its pictures are on screen, over ours
+    in property <string> title;
+    in property <string> episode;
+    in property <bool> busy;
+    in property <string> error;
+    in property <string> note; // said for a moment
+    in property <bool> paused;
+    in property <string> position;
+    in property <string> length;
+    in property <float> part;
+    in property <float> cached;
+    in property <float> volume;
+    in property <bool> muted;
+    in property <bool> has-next;
+    in property <bool> has-previous;
+    in property <string> skip-label;
+    in property <bool> bars;
+    in-out property <bool> held; // the mouse is on a control
+    in property <string> menu; // server, tracks, more; empty when closed
+    in property <[PlayerRow]> rows;
+    callback moved();
+    callback resized();
+    callback pressing(bool);
+    callback toggle();
+    callback seek(float);
+    callback jump(int);
+    callback step(int);
+    callback set-volume(float);
+    callback mute();
+    callback open-menu(string);
+    callback pick(int);
+    callback skip();
+    callback retry();
+    callback key(string) -> bool;
+
+    // Settings
+    in property <int> upscaling; // 0 automatic, 1 graphics card, 2 Anime4K, 3 off
+    in property <string> card-state;
+    in property <bool> card-checking;
+    in property <bool> card-known;
+    in property <bool> card-nvidia;
+    callback pick-upscaling(int);
+    callback check-card();
+}

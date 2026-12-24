@@ -1,0 +1,114 @@
+//! Where things live. Everything the app writes is under one data folder.
+
+use std::path::{Path, PathBuf};
+
+pub struct Paths {
+    pub data: PathBuf,
+    /// Java runtime and jars of the extension host.
+    pub java: PathBuf,
+    pub host_lib: PathBuf,
+    /// The video engine and its shaders.
+    pub video: PathBuf,
+}
+
+impl Paths {
+    pub fn find() -> Result<Paths, String> {
+        let data = match std::env::var_os("SUMIKA_DATA") {
+            Some(d) => PathBuf::from(d),
+            None => PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA is not set")?).join("Sumika"),
+        };
+        for d in ["extensions", "covers", "pages", "index", "host"] {
+            std::fs::create_dir_all(data.join(d)).map_err(|e| format!("{}: {e}", data.display()))?;
+        }
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let here = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
+        // Beside the EXE in the packaged app; from the environment while developing.
+        let java = match std::env::var_os("SUMIKA_JAVA") {
+            Some(j) => PathBuf::from(j),
+            None => here.join("runtime").join("bin").join("java.exe"),
+        };
+        let host_lib = match std::env::var_os("SUMIKA_HOST_LIB") {
+            Some(j) => PathBuf::from(j),
+            None => here.join("host"),
+        };
+        let video = match std::env::var_os("SUMIKA_VIDEO") {
+            Some(v) => PathBuf::from(v),
+            None => here.join("video"),
+        };
+        Ok(Paths { data, java, host_lib, video })
+    }
+
+    pub fn dir(&self, name: &str) -> PathBuf {
+        self.data.join(name)
+    }
+
+    /// Covers are kept by the address they came from.
+    pub fn cover(&self, url: &str) -> PathBuf {
+        self.data.join("covers").join(short_hash(url))
+    }
+
+    /// Folder with the pages of one chapter.
+    pub fn chapter(&self, source: &str, url: &str) -> PathBuf {
+        self.data.join("pages").join(short_hash(&format!("{source}|{url}")))
+    }
+}
+
+pub fn short_hash(s: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(s.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn dir_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+/// Deletes the oldest entries of `dir` until the rest fits in `max` bytes.
+pub fn prune(dir: &Path, max: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut all: Vec<(std::time::SystemTime, u64, PathBuf, bool)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let size = if m.is_dir() { dir_size(&e.path()) } else { m.len() };
+            Some((m.modified().ok()?, size, e.path(), m.is_dir()))
+        })
+        .collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut total = 0;
+    for (_, size, path, is_dir) in all {
+        total += size;
+        if total > max {
+            let _ = if is_dir { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prune_keeps_the_newest() {
+        let d = std::env::temp_dir().join(format!("sumika-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for i in 0..4u64 {
+            let p = d.join(i.to_string());
+            std::fs::write(&p, vec![0u8; 100]).unwrap();
+            let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        }
+        prune(&d, 250);
+        let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(left, ["2", "3"]);
+    }
+}
