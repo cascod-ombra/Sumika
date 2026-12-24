@@ -403,8 +403,8 @@ impl App {
         });
         b.on_mark_below(|c| {
             with(move |a| {
-                let _ = a.db.set_read_below(c as i64);
-                a.track_series(true);
+                let new = a.db.set_read_below(c as i64).unwrap_or(0);
+                a.track_series(new > 0);
                 a.show_series();
                 a.load_library();
             })

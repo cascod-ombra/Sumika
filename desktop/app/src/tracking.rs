@@ -102,6 +102,8 @@ struct Side {
     until: Option<Instant>,
     offline: bool,
     tries: u32,
+    /// The series it was not reached for: the others go first the next time.
+    last: i64,
     /// Series that failed alone.
     later: HashMap<i64, (u32, Instant)>,
     /// To look at the account, when it is time.
@@ -357,7 +359,8 @@ impl App {
         let c = self.db.raw();
         let (now_at, api) = (Instant::now(), self.api(s));
         let side = &mut self.track.sides[s as usize];
-        let waiting = store::links(c, &account, true).unwrap_or_default();
+        let mut waiting = store::links(c, &account, true).unwrap_or_default();
+        waiting.sort_by_key(|l| l.manga == side.last);
         if let Some(until) = side.until.filter(|u| *u > now_at) {
             return (!waiting.is_empty()).then_some(until);
         }
@@ -394,9 +397,10 @@ impl App {
         side.busy = false;
         let mut error = String::new();
         let mut saved = Ok(());
+        let again = matches!(r, Err(Oops::Slow(_) | Oops::Offline | Oops::Broken));
         match r {
             Ok((new, before)) => {
-                (side.tries, side.offline) = (0, false);
+                (side.tries, side.offline, side.last) = (0, false, 0);
                 side.later.remove(&l.manga);
                 saved = store::synced(c, &new, before, sent);
             }
@@ -409,6 +413,7 @@ impl App {
             Err(Oops::Offline) => {
                 (side.until, side.offline) = (Some(Instant::now() + pause(side.tries)), true);
                 side.tries += 1;
+                side.last = l.manga;
                 error = format!("{} could not be reached. What is waiting will be sent later.", s.label());
             }
             Err(Oops::Broken) => {
@@ -421,6 +426,10 @@ impl App {
                 error = format!("“{}” is no longer on {}.", l.title, s.label());
             }
         }
+        if again && self.account(s).is_some_and(|a| store::links(c, &a, true).is_ok_and(|l| l.is_empty())) {
+            // Unlinked while the service was answering: nothing is left to send.
+            error.clear();
+        }
         let saved = saved.and_then(|_| store::set_error(c, s, l.owner, &error));
         if error == ENDED {
             self.toast(&format!("Sign in to {} again under Settings > Tracking.", s.label()));
@@ -431,30 +440,32 @@ impl App {
         self.show_accounts();
     }
 
-    fn track_looked(&mut self, s: Service, r: Result<Looked, Oops>) {
+    fn track_looked(&mut self, s: Service, (l, r): (Looked, Result<(), Oops>)) {
         let side = &mut self.track.sides[s as usize];
         (side.busy, side.pulling, side.failed) = (false, false, r.is_err());
-        match r {
-            Ok(l) => {
-                let c = self.db.raw();
-                let mut marked = 0;
-                // Turned off, or another account, while the site was answering.
-                if store::account(c, s).is_some_and(|a| a.pull && a.owner == l.owner) {
-                    for (link, there, whole) in &l.links {
-                        match there {
-                            Some(t) => marked += store::bring(c, link, t.progress, &t.status).unwrap_or(0),
-                            None if *whole => drop(store::absent(c, link)),
-                            None => {}
-                        }
-                    }
-                    let _ = store::set_pulled_at(c, s, l.owner, l.at);
-                }
-                side.marked = marked;
-                if marked > 0 {
-                    self.show_series();
-                    self.load_library();
+        let c = self.db.raw();
+        let mut marked = 0;
+        // Turned off, or another account, while the site was answering.
+        if store::account(c, s).is_some_and(|a| a.pull && a.owner == l.owner) {
+            for (link, there, whole) in &l.links {
+                match there {
+                    Some(t) => marked += store::bring(c, link, t.progress, &t.status).unwrap_or(0),
+                    None if *whole => drop(store::absent(c, link)),
+                    None => {}
                 }
             }
+            if r.is_ok() {
+                let _ = store::set_pulled_at(c, s, l.owner, l.at);
+            }
+        }
+        side.marked = marked;
+        if marked > 0 {
+            self.show_series();
+            self.load_library();
+        }
+        let side = &mut self.track.sides[s as usize];
+        match r {
+            Ok(()) => {}
             Err(Oops::Slow(n)) => side.until = Some(Instant::now() + Duration::from_secs(n)),
             Err(Oops::Login) => self.toast(&format!("Sign in to {} again under Settings > Tracking.", s.label())),
             Err(_) => {}
@@ -571,6 +582,10 @@ impl App {
         self.track.turn += 1;
         let turn = self.track.turn;
         self.set_results(Vec::new());
+        if let Some(s) = self.track.sheet.as_mut().filter(|_| !q.is_empty()) {
+            // The field keeps what was written: the other service looks for that too.
+            s.title = q.clone();
+        }
         if q.is_empty() {
             return self.tell("Write a title to search.", false);
         }
@@ -623,8 +638,14 @@ impl App {
 
     fn track_unlink(&mut self) {
         let Some(l) = self.track.sheet.as_ref().and_then(|s| s.link.clone()) else { return };
-        let r = store::remove(self.db.raw(), &l);
+        let c = self.db.raw();
+        let r = store::remove(c, &l).and_then(|_| match self.account(l.service) {
+            // It may have been the one that could not be sent.
+            Some(a) if store::links(c, &a, true)?.is_empty() => store::set_error(c, l.service, a.owner, ""),
+            _ => Ok(()),
+        });
         self.check(r);
+        self.track_work();
         self.show_accounts();
         let tab = self.track.sheet.as_ref().map_or(0, |s| s.tab);
         self.track_tab(tab);
@@ -655,7 +676,8 @@ struct Looked {
     links: Vec<(Link, Option<There>, bool)>,
 }
 
-fn look(api: &Api, a: &Account, links: Vec<Link>) -> Result<Looked, Oops> {
+/// Also what was found before something went wrong.
+fn look(api: &Api, a: &Account, links: Vec<Link>) -> (Looked, Result<(), Oops>) {
     let mut all = Looked { owner: a.owner, at: now(), links: Vec::new() };
     let (anime, manga): (Vec<Link>, Vec<Link>) = links.into_iter().partition(|l| l.anime);
     for same in [manga, anime] {
@@ -663,11 +685,14 @@ fn look(api: &Api, a: &Account, links: Vec<Link>) -> Result<Looked, Oops> {
         // A series linked after the last look may have been finished long ago: then the whole list counts.
         let since = if a.pulled_at == 0 || same.iter().any(|l| l.pulled < 0) { 0 } else { a.pulled_at - PULL_MARGIN };
         let ids: Vec<i64> = same.iter().map(|l| l.remote).collect();
-        let there = api.progress(first.anime, a.owner, &ids, since)?;
+        let there = match api.progress(first.anime, a.owner, &ids, since) {
+            Ok(t) => t,
+            Err(e) => return (all, Err(e)),
+        };
         all.links.extend(same.into_iter().map(|l| {
             let t = there.get(&l.remote).cloned();
             (l, t, since == 0)
         }));
     }
-    Ok(all)
+    (all, Ok(()))
 }

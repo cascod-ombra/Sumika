@@ -481,17 +481,15 @@ impl Db {
         self.c.execute("UPDATE chapter SET read=?2, page=0 WHERE id=?1", params![chapter, read]).map(|_| ())
     }
 
-    /// Marks this chapter and all the older ones.
-    pub fn set_read_below(&self, chapter: i64) -> R<()> {
-        self.c
-            .execute(
-                &format!(
-                    "UPDATE chapter AS c SET read=1, page=0 WHERE read=0 AND {LISTED} AND manga=(SELECT manga FROM chapter WHERE id=?1)
-                     AND pos>=(SELECT pos FROM chapter WHERE id=?1)"
-                ),
-                [chapter],
-            )
-            .map(|_| ())
+    /// Marks this chapter and all the older ones. How many were not read yet.
+    pub fn set_read_below(&self, chapter: i64) -> R<usize> {
+        self.c.execute(
+            &format!(
+                "UPDATE chapter AS c SET read=1, page=0 WHERE read=0 AND {LISTED} AND manga=(SELECT manga FROM chapter WHERE id=?1)
+                 AND pos>=(SELECT pos FROM chapter WHERE id=?1)"
+            ),
+            [chapter],
+        )
     }
 
     // Downloads
@@ -664,7 +662,8 @@ mod tests {
         let m = d.open_manga("1", false, &json!({"url": "/a", "title": "A"})).unwrap().id;
         d.update_manga(m, &json!({}), &list(&["3", "2", "1"], "/")).unwrap();
         let two = d.chapters(m).unwrap()[1].id;
-        d.set_read_below(two).unwrap(); // marked by hand, never opened
+        assert!(d.set_read_below(two).unwrap() > 0); // marked by hand, never opened
+        assert_eq!(d.set_read_below(two).unwrap(), 0); // already so: nothing to tell the accounts
         d.update_manga(m, &json!({}), &list(&["3"], "/")).unwrap();
         assert_eq!(names(&d, m), ["3"]);
         d.update_manga(m, &json!({}), &list(&["3", "2", "1"], "/")).unwrap();

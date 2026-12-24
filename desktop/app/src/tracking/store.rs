@@ -310,7 +310,14 @@ pub fn reached(c: &Connection, manga: i64, after: i64) -> R<usize> {
         [manga],
         |r| r.get(0),
     )?;
-    if to > 0 { mark(c, manga, -1, to, after) } else { Ok(0) }
+    if to <= 0 {
+        return Ok(0);
+    }
+    // Together: one by one, each would be written to the disk.
+    let t = c.unchecked_transaction()?;
+    let n = mark(&t, manga, -1, to, after)?;
+    t.commit()?;
+    Ok(n)
 }
 
 /// Notes on the accounts now connected that a series was read further. Whether there is something to send.

@@ -450,6 +450,13 @@ fn talks_to_anilist() {
     let (at, _) = fake(vec![(200, "", empty.to_string())]);
     assert_eq!(api(at).read(&link).unwrap().progress, 0);
 
+    // What was found of one kind is good even when the other could not be asked.
+    let list = json!({ "data": { "Page": { "mediaList": [{ "progress": 3, "status": "CURRENT", "media": { "id": 5 } }] } } });
+    let (at, _) = fake(vec![(200, "", list.to_string()), (500, "", "{}".into())]);
+    let who = account(d.raw(), Service::AniList).unwrap();
+    let (found, r) = look(&api(at), &who, vec![Link { anime: true, manga: 2, remote: 9, ..link.clone() }, link.clone()]);
+    assert_eq!((found.links.len(), found.links[0].1.as_ref().unwrap().progress, r), (1, 3, Err(Oops::Broken)));
+
     // A token it no longer knows cannot be renewed.
     let (at, asked) = fake(vec![(400, "", json!({ "data": null, "errors": [{ "message": "Invalid token", "status": 400 }] }).to_string())]);
     assert_eq!(api(at).read(&link), Err(Oops::Login));
