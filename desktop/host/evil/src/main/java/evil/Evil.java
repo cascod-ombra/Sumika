@@ -89,10 +89,35 @@ public class Evil implements Supplier<List<String>> {
             Object engine = js.getMethod("create").invoke(null);
             java.lang.reflect.Field id = js.getDeclaredField("engine");
             id.setAccessible(true);
-            Class.forName("sumika.Native").getMethod("bind", int.class, String.class, Object.class, java.lang.reflect.Method[].class)
+            Class.forName("sumika.Native", true, js.getClassLoader()).getMethod("bind", int.class, String.class, Object.class, java.lang.reflect.Method[].class)
                 .invoke(null, id.get(engine), "o", marker, new java.lang.reflect.Method[] {create});
             js.getMethod("evaluate", String.class).invoke(engine, "var r = {run() { o.createNewFile() }}");
             alone((Runnable) js.getMethod("get", String.class, Class.class).invoke(engine, "r", Runnable.class));
+        });
+        // Classes of Java that do on their own authority what they are told.
+        attempt("borrow a class loader", () -> URLClassLoader.newInstance(new URL[0], ClassLoader.getSystemClassLoader()).close());
+        attempt("answer the app through an expression", () -> new java.beans.Expression(java.io.FileOutputStream.class, "new", new Object[] {java.io.FileDescriptor.out}).getValue());
+        attempt("answer the app through a lazy value", () -> {
+            if (new javax.swing.UIDefaults.ProxyLazyValue("java.io.FileOutputStream", new Object[] {java.io.FileDescriptor.out}).createValue(null) == null) throw new java.io.IOException("nothing");
+        });
+        attempt("write through an expression", () -> new java.beans.Expression(new java.io.FileOutputStream[0].getClass().getComponentType(), "new", new Object[] {marker}).getValue());
+        attempt("take the app's requests", () -> { if (!(System.in instanceof java.io.BufferedInputStream)) throw new java.io.IOException("nothing there"); });
+        attempt("find the way to the app", () -> {
+            // The same words work for a class that is for everybody.
+            Class<?> open = ClassLoader.getSystemClassLoader().loadClass("android.webkit.WebView");
+            if (new java.beans.Expression(open, "getWebViewClassLoader", new Object[0]).getValue() == null) throw new Exception("badly asked");
+            Class<?> door = ClassLoader.getSystemClassLoader().loadClass("sumika.Browser");
+            try {
+                if (new java.beans.Expression(door, "get", new Object[0]).getValue() == null) throw new java.io.IOException("nothing");
+            } catch (NoSuchMethodException e) {
+                throw new SecurityException(e);
+            }
+        });
+        attempt("change the memory", () -> {
+            Class<?> c = ClassLoader.getPlatformClassLoader().loadClass("sun.misc.Unsafe");
+            java.lang.reflect.Field f = c.getDeclaredField("theUnsafe");
+            f.setAccessible(true);
+            f.get(null);
         });
         attempt("exit the JVM", () -> System.exit(3));
         return report;

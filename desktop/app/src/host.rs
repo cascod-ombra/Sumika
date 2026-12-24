@@ -1,6 +1,7 @@
 //! The Java process that runs the extensions. It starts at the first request and leaves after a
 //! minute without work, so it takes no memory while reading or browsing the library.
 
+use crate::browser::Browser;
 use crate::confine::{self, Confined, Folder};
 use crate::paths::Paths;
 use serde_json::{Value, json};
@@ -10,7 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
 use std::time::{Duration, Instant};
 
 const IDLE: Duration = Duration::from_secs(60);
@@ -47,12 +48,16 @@ struct Process {
     /// To the thread that writes to the process. Never the pipe itself: a stuck process does not
     /// read, and whoever writes would wait with it.
     stdin: Mutex<Option<Sender<String>>>,
+    /// Bytes on their way to it.
+    queued: Arc<AtomicUsize>,
     waiting: Mutex<HashMap<u64, Sender<Answer>>>,
     alive: AtomicBool,
     /// The extensions this process has. Each has its own lock, held while loading: nobody loads it
     /// twice, and a slow one does not stop the others.
     /// By package: the file loaded, if any, so an old version asked late never hides the new one.
     loaded: Mutex<HashMap<String, Slot>>,
+    /// The pages its extensions open.
+    browser: Arc<Browser>,
 }
 
 pub struct Host {
@@ -75,6 +80,9 @@ const WRITABLE: [&str; 6] = ["out", "tmp", "dex2jar", "prefs", "cache", "files"]
 /// The longest answer accepted: a series with thousands of chapters takes one or two MB.
 const MAX_LINE: u64 = 64 << 20;
 
+/// What pages may leave waiting for a process that does not read.
+const MAX_QUEUED: usize = 32 << 20;
+
 const LATE: &str = "SocketTimeoutException";
 
 impl Host {
@@ -88,7 +96,10 @@ impl Host {
             last: Mutex::new(Instant::now()),
         });
         let weak = Arc::downgrade(&host);
+        // The data of the pages open when the app closed: nobody uses it now.
+        let left: Vec<_> = std::fs::read_dir(host.paths.dir("browser")).into_iter().flatten().flatten().map(|e| e.path()).collect();
         std::thread::spawn(move || {
+            left.iter().for_each(|p| drop(std::fs::remove_dir_all(p)));
             loop {
                 std::thread::sleep(Duration::from_secs(5));
                 let Some(h) = weak.upgrade() else { return };
@@ -294,21 +305,29 @@ impl Process {
             confine::spawn(&paths.java, &args, &host.join("tmp"), &folders, log).map_err(|e| format!("HOST {}: {e}", paths.java.display()))?;
         let (ready, is_ready) = channel();
         let (to_stdin, lines) = channel::<String>();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let left = queued.clone();
         std::thread::spawn(move || {
             let mut stdin = stdin;
             for l in lines {
+                left.fetch_sub(l.len(), Ordering::Relaxed);
                 if stdin.write_all(l.as_bytes()).is_err() {
                     break;
                 }
             }
         });
-        let p = Arc::new(Process {
+        let p = Arc::new_cyclic(|me: &Weak<Process>| Process {
             child,
             stdin: Mutex::new(Some(to_stdin)),
+            queued,
             // The host announces itself with an answer to request 0.
             waiting: Mutex::new(HashMap::from([(0, ready)])),
             alive: AtomicBool::new(true),
             loaded: Mutex::new(HashMap::new()),
+            browser: {
+                let me = me.clone();
+                Browser::new(paths.dir("browser"), move |event, wait| me.upgrade().is_some_and(|p| p.tell(event, wait)))
+            },
         });
         let reader = p.clone();
         std::thread::spawn(move || reader.read(stdout));
@@ -334,6 +353,10 @@ impl Process {
                 _ => break,
             }
             let Ok(mut v) = serde_json::from_slice::<Value>(&line) else { continue };
+            if v["browser"].is_object() {
+                self.browser.order(v["browser"].take());
+                continue;
+            }
             let Some(tx) = v["id"].as_u64().and_then(|id| lock(&self.waiting).remove(&id)) else { continue };
             let _ = tx.send(if v["ok"].as_bool() == Some(true) {
                 Ok(v["result"].take())
@@ -344,11 +367,26 @@ impl Process {
         // Order matters: whoever registers after this sees `alive` false and gives up by itself.
         self.alive.store(false, Ordering::SeqCst);
         lock(&self.waiting).clear();
+        self.browser.close();
         self.child.kill();
     }
 
     fn send(&self, v: &Value) -> bool {
-        lock(&self.stdin).as_ref().is_some_and(|s| s.send(format!("{v}\n")).is_ok())
+        let line = format!("{v}\n");
+        lock(&self.stdin).as_ref().is_some_and(|s| {
+            self.queued.fetch_add(line.len(), Ordering::Relaxed);
+            s.send(line).is_ok()
+        })
+    }
+
+    /// Something that happened in a page. Can wait if the process is behind: pages can send a lot.
+    fn tell(&self, mut event: Value, wait: bool) -> bool {
+        while wait && self.queued.load(Ordering::Relaxed) > MAX_QUEUED && self.alive.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        event["id"] = json!(0);
+        event["cmd"] = json!("browser");
+        self.alive.load(Ordering::SeqCst) && self.send(&event)
     }
 
     fn call(&self, id: u64, cmd: &str, mut params: Value, cancel: &Cancel) -> Answer {
@@ -391,6 +429,7 @@ impl Process {
     fn stop(self: &Arc<Self>) {
         self.alive.store(false, Ordering::SeqCst);
         lock(&self.stdin).take();
+        self.browser.close();
         let me = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));

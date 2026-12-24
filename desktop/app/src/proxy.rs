@@ -1,0 +1,282 @@
+//! The only way out for the pages extensions open (`browser.rs`): a small proxy inside the browser's process.
+//! A page can hide where it goes behind a redirect, a script or a name that leads home, so nothing is judged by
+//! its address: the proxy looks up every name itself and connects only to the internet, never to this computer
+//! or to the devices on its network.
+
+use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
+
+/// A name that does not exist: only a browser that really uses this proxy can open it.
+pub const PROOF: &str = "sumika.invalid";
+const CONNECT: Duration = Duration::from_secs(8);
+const MAX_HEAD: usize = 256 << 10;
+const MAX_CONNECTIONS: usize = 128;
+/// Everything the pages of one process may move, both ways.
+const MAX_TRAFFIC: u64 = 1 << 30;
+
+#[derive(Default)]
+struct Inner {
+    proved: AtomicBool,
+    open: AtomicUsize,
+    moved: AtomicU64,
+}
+
+pub struct Proxy {
+    pub port: u16,
+    inner: Arc<Inner>,
+}
+
+impl Proxy {
+    pub fn start() -> Result<Proxy> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let inner = Arc::new(Inner::default());
+        let mine = inner.clone();
+        thread(move || {
+            for client in listener.incoming().flatten() {
+                let p = mine.clone();
+                if p.open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    p.open.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
+                let started = thread(move || {
+                    // Refused or failed: closed without a word, which the browser reports as an error.
+                    let _ = p.serve(client);
+                    p.open.fetch_sub(1, Ordering::SeqCst);
+                });
+                if !started {
+                    mine.open.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+        });
+        Ok(Proxy { port, inner })
+    }
+
+    /// Whether the browser has asked for `PROOF`: until then nothing says that it goes through here.
+    pub fn proved(&self) -> bool {
+        self.inner.proved.load(Ordering::SeqCst)
+    }
+}
+
+fn thread(f: impl FnOnce() + Send + 'static) -> bool {
+    std::thread::Builder::new().stack_size(128 << 10).spawn(f).is_ok()
+}
+
+impl Inner {
+    fn serve(self: &Arc<Self>, mut client: TcpStream) -> Result<()> {
+        client.set_read_timeout(Some(Duration::from_secs(60)))?;
+        let (head, rest) = read_head(&mut client)?;
+        let request = Request::parse(&head).ok_or(ErrorKind::InvalidData)?;
+        if request.host == PROOF {
+            self.proved.store(true, Ordering::SeqCst);
+            return client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+        let mut server = connect(&request.host, request.port)?;
+        client.set_read_timeout(None)?;
+        match &request.head {
+            None => client.write_all(b"HTTP/1.1 200 OK\r\n\r\n")?,
+            Some(head) => server.write_all(head.as_bytes())?,
+        }
+        server.write_all(&rest)?;
+        let (up_from, up_to) = (client.try_clone()?, server.try_clone()?);
+        let p = self.clone();
+        thread(move || p.copy(up_from, up_to));
+        self.copy(server, client);
+        Ok(())
+    }
+
+    fn copy(&self, mut from: TcpStream, mut to: TcpStream) {
+        let mut buffer = vec![0; 32 << 10];
+        while let Ok(n) = from.read(&mut buffer) {
+            if self.moved.fetch_add(n as u64, Ordering::Relaxed) > MAX_TRAFFIC {
+                // The app tells the extensions, and starts another process when it is needed.
+                std::process::exit(1);
+            }
+            if n == 0 || to.write_all(&buffer[..n]).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(Shutdown::Both);
+        let _ = from.shutdown(Shutdown::Read);
+    }
+}
+
+/// The lines of a request, up to the empty one, and what was read after it.
+fn read_head(client: &mut TcpStream) -> Result<(String, Vec<u8>)> {
+    let mut all = Vec::new();
+    let mut buffer = [0; 8 << 10];
+    loop {
+        let n = client.read(&mut buffer)?;
+        if n == 0 || all.len() > MAX_HEAD {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let from = all.len().saturating_sub(3);
+        all.extend(&buffer[..n]);
+        if let Some(i) = all[from..].windows(4).position(|w| w == b"\r\n\r\n") {
+            let rest = all.split_off(from + i + 4);
+            return Ok((String::from_utf8(all).map_err(Error::other)?, rest));
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Request {
+    host: String,
+    port: u16,
+    /// What the site gets; none for a tunnel, where the browser speaks to it directly.
+    head: Option<String>,
+}
+
+impl Request {
+    fn parse(head: &str) -> Option<Request> {
+        let (first, headers) = head.split_once("\r\n")?;
+        let mut words = first.split(' ');
+        let (method, target) = (words.next()?, words.next()?);
+        if method == "CONNECT" {
+            let (host, port) = authority(target, 443)?;
+            return Some(Request { host, port, head: None });
+        }
+        let rest = target.strip_prefix("http://")?;
+        let end = rest.find(['/', '?']).unwrap_or(rest.len());
+        let (host, port) = authority(&rest[..end], 80)?;
+        let path = if rest[end..].starts_with('/') { rest[end..].to_string() } else { format!("/{}", &rest[end..]) };
+        // One request for each connection: the next one may be for another site.
+        let mut head = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+        for line in headers.split("\r\n").filter(|l| !l.is_empty()) {
+            let name = line.split(':').next()?.to_ascii_lowercase();
+            if !matches!(name.as_str(), "connection" | "proxy-connection" | "proxy-authorization" | "keep-alive") {
+                head.push_str(line);
+                head.push_str("\r\n");
+            }
+        }
+        Some(Request { host, port, head: Some(head + "\r\n") })
+    }
+}
+
+fn authority(s: &str, port: u16) -> Option<(String, u16)> {
+    if s.contains('@') {
+        return None;
+    }
+    let (host, port) = match s.rsplit_once(':') {
+        Some((h, p)) if !p.contains(']') => (h, p.parse().ok()?),
+        _ => (s, port),
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    (!host.is_empty()).then(|| (host.to_ascii_lowercase(), port))
+}
+
+fn connect(host: &str, port: u16) -> Result<TcpStream> {
+    let mut found: Vec<SocketAddr> = (host, port).to_socket_addrs()?.filter(|a| allowed(a)).collect();
+    // Where IPv6 is there but does not work, each try would cost seconds.
+    found.sort_by_key(|a| a.is_ipv6());
+    let mut last = Error::from(ErrorKind::PermissionDenied);
+    for a in found.iter().take(4) {
+        match TcpStream::connect_timeout(a, CONNECT) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn allowed(a: &SocketAddr) -> bool {
+    // The tests' own site, on the one port they name.
+    #[cfg(feature = "testkit")]
+    if a.ip().is_loopback() {
+        return std::env::var("SUMIKA_LOCAL").is_ok_and(|p| p == a.port().to_string());
+    }
+    public(a.ip()) && !neighbour(a)
+}
+
+/// Addresses of the internet, and not of this computer or of a home network.
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => public4(a),
+        IpAddr::V6(a) => {
+            let s = a.segments();
+            let inside = |hi: u16, lo: u16| public4(Ipv4Addr::from(u32::from(hi) << 16 | u32::from(lo)));
+            match s {
+                // IPv4 written as IPv6, in the ways there are.
+                [0, 0, 0, 0, 0, 0xffff, hi, lo] | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => inside(hi, lo),
+                [0x2002, hi, lo, ..] => inside(hi, lo),
+                [0x2001, 0 | 0xdb8, ..] => false,
+                _ => s[0] & 0xe000 == 0x2000,
+            }
+        }
+    }
+}
+
+fn public4(a: Ipv4Addr) -> bool {
+    let [x, y, z, _] = a.octets();
+    !(matches!(x, 0 | 10 | 127 | 224..)
+        || (x == 100 && y & 0xc0 == 64)
+        || (x == 169 && y == 254)
+        || (x == 172 && y & 0xf0 == 16)
+        || (x == 192 && (y == 168 || (y == 0 && z == 0)))
+        || (x == 198 && y & 0xfe == 18))
+}
+
+/// With IPv6 the devices at home have addresses of the internet too: those that begin like ours.
+fn neighbour(a: &SocketAddr) -> bool {
+    let IpAddr::V6(to) = a.ip() else { return false };
+    // Only asks Windows which address it would use: nothing is sent.
+    let ours = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).and_then(|s| s.connect(a).and_then(|_| s.local_addr()));
+    matches!(ours.map(|o| o.ip()), Ok(IpAddr::V6(o)) if o.segments()[..4] == to.segments()[..4])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_internet_is_public() {
+        for bad in [
+            "127.0.0.1", "127.9.9.9", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.0.1",
+            "198.18.0.1", "192.0.0.1", "224.0.0.1", "239.255.255.250", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "fd12::1", "ff02::1",
+            "::ffff:127.0.0.1", "::ffff:192.168.1.1", "::127.0.0.1", "64:ff9b::10.0.0.1", "2002:c0a8:0101::1", "2001:0:1::1", "2001:db8::1", "fec0::1",
+        ] {
+            assert!(!public(bad.parse().unwrap()), "{bad}");
+        }
+        for good in ["1.1.1.1", "172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.169.0.1", "2606:4700::1111", "64:ff9b::1.1.1.1", "::ffff:1.1.1.1"] {
+            assert!(public(good.parse().unwrap()), "{good}");
+        }
+    }
+
+    #[test]
+    fn requests_are_read_and_rewritten() {
+        let get = Request::parse("GET http://A.com:81/x?y=1 HTTP/1.1\r\nHost: a.com:81\r\nProxy-Connection: keep-alive\r\nX: 1\r\n\r\n").unwrap();
+        assert_eq!((get.host.as_str(), get.port), ("a.com", 81));
+        assert_eq!(get.head.unwrap(), "GET /x?y=1 HTTP/1.1\r\nConnection: close\r\nHost: a.com:81\r\nX: 1\r\n\r\n");
+        assert!(Request::parse("GET http://a.com?q HTTP/1.1\r\n\r\n").unwrap().head.unwrap().starts_with("GET /?q "));
+        assert_eq!(Request::parse("CONNECT [::1]:443 HTTP/1.1\r\n\r\n"), Some(Request { host: "::1".into(), port: 443, head: None }));
+        for bad in ["GET /x HTTP/1.1\r\n\r\n", "GET file:///c:/x HTTP/1.1\r\n\r\n", "GET http://a@b/ HTTP/1.1\r\n\r\n", "GET http:/// HTTP/1.1\r\n\r\n", "CONNECT a:99999 HTTP/1.1\r\n\r\n", "\r\n\r\n"] {
+            assert_eq!(Request::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn this_computer_and_the_network_at_home_are_refused() {
+        let home = TcpListener::bind("127.0.0.1:0").unwrap();
+        home.set_nonblocking(true).unwrap();
+        let port = home.local_addr().unwrap().port();
+        let proxy = Proxy::start().unwrap();
+        let ask = |text: String| {
+            let mut s = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+            s.write_all(text.as_bytes()).unwrap();
+            let mut answer = Vec::new();
+            let _ = s.read_to_end(&mut answer);
+            answer.len()
+        };
+        for host in ["127.0.0.1", "localhost", "[::1]", "0.0.0.0", "2130706433", "0x7f.1", "[::ffff:127.0.0.1]"] {
+            assert_eq!(ask(format!("CONNECT {host}:{port} HTTP/1.1\r\n\r\n")), 0, "{host}");
+            assert_eq!(ask(format!("GET http://{host}:{port}/ HTTP/1.1\r\n\r\n")), 0, "{host}");
+        }
+        assert!(home.accept().is_err(), "somebody arrived");
+        assert!(!proxy.proved());
+        assert!(ask(format!("GET http://{PROOF}/ HTTP/1.1\r\n\r\n")) > 0);
+        assert!(proxy.proved());
+    }
+}

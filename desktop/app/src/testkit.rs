@@ -34,6 +34,8 @@ pub fn ask() {
         let got = if s("source").is_empty() { host.try_load(&ext) } else { host.ask(&ext, &s("source"), &s("cmd"), v.clone(), &Cancel::default()) };
         println!("{}", got.unwrap_or_else(|e| serde_json::json!({ "error": e })));
     }
+    host.stop();
+    crate::browser::settle();
 }
 
 fn run(ui: &AppWindow, line: &str) -> String {

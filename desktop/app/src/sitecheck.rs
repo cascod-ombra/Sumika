@@ -135,7 +135,7 @@ pub fn main(args: &[String]) {
     }
     let result = match show(url, agent, profile) {
         Ok(r) => r,
-        Err(e) if e.code() == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) => {
+        Err(e) if no_browser(&e) => {
             Some(json!({ "error": "The check needs Microsoft Edge WebView2, which is missing. Install it from Microsoft's site, then try again." }))
         }
         Err(e) => Some(json!({ "error": format!("The check could not be opened. {}", e.message()) })),
@@ -256,8 +256,9 @@ fn failed(window: HWND, e: windows::core::Error) {
     let _ = unsafe { DestroyWindow(window) };
 }
 
-/// The loader is opened by hand: linked as usual, Sumika itself would load it at every start.
-unsafe fn create(window: HWND, url: String, agent: String, profile: &str) -> R<()> {
+/// The browser of Windows, with its data in `profile`. The loader is opened by hand: linked as usual,
+/// Sumika itself would load it at every start.
+pub unsafe fn environment(profile: &str, options: Option<ICoreWebView2EnvironmentOptions>, then: impl FnOnce(R<ICoreWebView2Environment>) + 'static) -> R<()> {
     type Create = unsafe extern "system" fn(PCWSTR, PCWSTR, *mut core::ffi::c_void, *mut core::ffi::c_void) -> HRESULT;
     let loader = std::env::current_exe()?.with_file_name("WebView2Loader.dll");
     unsafe {
@@ -266,22 +267,35 @@ unsafe fn create(window: HWND, url: String, agent: String, profile: &str) -> R<(
         let f = GetProcAddress(loader, s!("CreateCoreWebView2EnvironmentWithOptions")).ok_or_else(windows::core::Error::from_thread)?;
         let f: Create = std::mem::transmute(f);
         let done = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |r, env| {
-            let ok = r.and_then(|_| env.ok_or_else(|| E_FAIL.into())).and_then(|env| {
-                let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |r, c| {
-                    if let Err(e) = r.and_then(|_| c.ok_or_else(|| E_FAIL.into())).and_then(|c| ready(window, c, &url, &agent)) {
-                        failed(window, e);
-                    }
-                    Ok(())
-                }));
-                env.CreateCoreWebView2Controller(window, &done)
-            });
-            if let Err(e) = ok {
-                failed(window, e);
-            }
+            then(r.and_then(|_| env.ok_or_else(|| E_FAIL.into())));
             Ok(())
         }));
-        f(PCWSTR::null(), PCWSTR(HSTRING::from(profile).as_ptr()), std::ptr::null_mut(), done.as_raw()).ok()
+        let options = options.as_ref().map_or(std::ptr::null_mut(), |o| o.as_raw());
+        f(PCWSTR::null(), PCWSTR(HSTRING::from(profile).as_ptr()), options, done.as_raw()).ok()
     }
+}
+
+/// Whether an error says that Windows has no browser to offer.
+pub fn no_browser(e: &windows::core::Error) -> bool {
+    e.code() == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0)
+}
+
+unsafe fn create(window: HWND, url: String, agent: String, profile: &str) -> R<()> {
+    let then = move |env: R<ICoreWebView2Environment>| {
+        let ok = env.and_then(|env| {
+            let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |r, c| {
+                if let Err(e) = r.and_then(|_| c.ok_or_else(|| E_FAIL.into())).and_then(|c| unsafe { ready(window, c, &url, &agent) }) {
+                    failed(window, e);
+                }
+                Ok(())
+            }));
+            unsafe { env.CreateCoreWebView2Controller(window, &done) }
+        });
+        if let Err(e) = ok {
+            failed(window, e);
+        }
+    };
+    unsafe { environment(profile, None, then) }
 }
 
 unsafe fn ready(window: HWND, controller: ICoreWebView2Controller, url: &str, agent: &str) -> R<()> {

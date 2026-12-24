@@ -15,12 +15,12 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Desktop version of Sumika's NetworkHelper: same public API. Cookies live in memory; those of a
- * passed check come from the app at every start. No disk cache: extensions may not write files.
+ * passed check come from the app at every start. No disk cache.
  */
 @Suppress("UNUSED_PARAMETER")
 class NetworkHelper(private val context: Context, private val userAgent: () -> String) {
 
-    val cookieJar: CookieJar = MemoryCookieJar()
+    val cookieJar: MemoryCookieJar = MemoryCookieJar()
 
     init {
         CookieManager.attach(SharedCookies(cookieJar))
@@ -47,8 +47,11 @@ class NetworkHelper(private val context: Context, private val userAgent: () -> S
 
 /** Android's CookieManager over the same cookies the requests use. */
 private class SharedCookies(private val jar: CookieJar) : CookieManager() {
-    override fun getCookie(url: String): String? =
-        url.toHttpUrlOrNull()?.let(jar::loadForRequest)?.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.name}=${it.value}" }
+    override fun getCookie(url: String): String? {
+        // Those of the pages the extension has open too, as they are now.
+        sumika.Browser.get().syncMine()
+        return url.toHttpUrlOrNull()?.let(jar::loadForRequest)?.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.name}=${it.value}" }
+    }
 
     override fun setCookie(url: String, value: String) {
         val at = url.toHttpUrlOrNull() ?: "https://$url".toHttpUrlOrNull() ?: return
@@ -56,7 +59,7 @@ private class SharedCookies(private val jar: CookieJar) : CookieManager() {
     }
 }
 
-private class MemoryCookieJar : CookieJar {
+class MemoryCookieJar : CookieJar {
     private val store = ConcurrentHashMap<String, MutableMap<String, Cookie>>()
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -66,5 +69,12 @@ private class MemoryCookieJar : CookieJar {
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
         val now = System.currentTimeMillis()
         return store.values.flatMap { it.values }.filter { it.expiresAt > now && it.matches(url) }
+    }
+
+    /** Those of a whole site: a page can go from one of its addresses to another. */
+    fun ofSite(url: HttpUrl): List<Cookie> {
+        val now = System.currentTimeMillis()
+        val site = url.topPrivateDomain() ?: url.host
+        return store.filterKeys { it == site || it.endsWith(".$site") }.values.flatMap { it.values }.filter { it.expiresAt > now }
     }
 }

@@ -24,11 +24,36 @@ class DesktopContext(private val dataDir: File) : Context() {
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
         prefs.getOrPut(name) { FilePreferences(File(dataDir, "prefs/${safe(name)}.json")) }
 
-    override fun getCacheDir(): File = File(dataDir, "cache").apply { mkdirs() }
-    override fun getFilesDir(): File = File(dataDir, "files").apply { mkdirs() }
+    // Each extension has its own, the only places where it may write (Sandbox).
+    override fun getCacheDir(): File = own("cache")
+    override fun getFilesDir(): File = own("files")
+
+    private fun own(kind: String): File {
+        val dir = Caller.extension()?.let { ownFolder(dataDir, kind, it) } ?: File(dataDir, kind)
+        return dir.apply { mkdirs() }
+    }
+
     override fun getPackageName(): String = "io.github.cascodombra.sumika"
 
     private fun safe(name: String) = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+}
+
+/**
+ * Where an extension may write. The name cannot lead elsewhere: it is one folder, never "..". The number at the
+ * end keeps apart names that Windows takes for the same.
+ */
+fun ownFolder(dataDir: File, kind: String, pkg: String): File {
+    val number = java.security.MessageDigest.getInstance("SHA-256").digest(pkg.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+    return File(dataDir, "$kind/e-" + pkg.take(80).replace(Regex("[^A-Za-z0-9._-]"), "_") + "-" + number)
+}
+
+/** Which extension is asking, seen from the classes that are at work. */
+object Caller {
+    private val walker = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
+
+    fun extension(): String? = walker.walk { frames ->
+        frames.map { (it.declaringClass.classLoader as? ExtensionClassLoader)?.pkg }.filter { it != null }.findFirst().orElse(null)
+    }
 }
 
 class DesktopApplication(base: Context) : Application() {

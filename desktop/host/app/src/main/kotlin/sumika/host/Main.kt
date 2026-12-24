@@ -44,6 +44,9 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
+/** Only the checks of the sandbox start Java with this. */
+private val SELF_TEST = java.lang.Boolean.getBoolean("sumika.selftest")
+
 /**
  * Sumika extension host. One JSON request per line on stdin, one JSON answer per line on stdout:
  *   {"id":1,"cmd":"load","path":"..."} -> {"id":1,"ok":true,"result":{...}}
@@ -59,6 +62,23 @@ fun main(args: Array<String>) {
     val dataDir = File(opts["--data"] ?: error("--data <folder> is required")).apply { mkdirs() }
     val extDir = File(opts["--extensions"] ?: error("--extensions <folder> is required"))
 
+    fun answer(json: JsonObject) = synchronized(out) {
+        out.println(json)
+        out.flush()
+    }
+
+    Sandbox.Disk.tidy(dataDir)
+    val running = ConcurrentHashMap<Long, Request>()
+    // A page that only asks for a check will give nothing else: who waits for it is told now, not after a timeout.
+    val pages = Pages({ browserName }, ::answer) { pkg, check ->
+        running.forEach { (id, r) ->
+            if (r.pkg == pkg && running.remove(id, r)) {
+                answer(buildJsonObject { put("id", id); put("ok", false); put("error", check) })
+                r.job.cancel()
+            }
+        }
+    }
+    sumika.Browser.attach(pages)
     val context = DesktopContext(dataDir)
     SourceRuntime.init(DesktopApplication(context), versionCode = 9, versionName = "0.09-desktop") { browserName }
     javax.imageio.ImageIO.setUseCache(false)
@@ -69,14 +89,22 @@ fun main(args: Array<String>) {
     SourceRuntime.network.client.connectionPool
     javax.net.ssl.SSLContext.getDefault()
     java.net.InetAddress.getLoopbackAddress()
+    kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) {}
+    Caller.extension()
     // zstd (used by okhttp-zstd) unpacks and loads its DLL on first use.
     (Class.forName("com.squareup.zstd.Zstd").getMethod("zstdDecompressor").invoke(null) as AutoCloseable).close()
 
+    // Behind the sandbox nobody can start this class. In the test it is there, so that what comes after it is tried too.
+    if (SELF_TEST) Class.forName("sun.reflect.misc.MethodUtil")
+
+    // What the app says is for this function only: an extension that read it too would take it away.
+    val input = System.`in`
+    System.setIn(java.io.InputStream.nullInputStream())
+
     val libDir = File(Host::class.java.protectionDomain.codeSource.location.toURI()).parentFile
-    System.setSecurityManager(Sandbox(listOf(File(System.getProperty("java.home")), libDir, extDir, dataDir)))
+    System.setSecurityManager(Sandbox(listOf(File(System.getProperty("java.home")), libDir, extDir, dataDir), dataDir))
 
     val host = Host(ExtensionLoader(File(dataDir, "dex2jar").apply { mkdirs() }))
-    val running = ConcurrentHashMap<Long, Job>()
 
     // Large stacks: Java's regex engine recurses where Android's (ICU) does not, and some extensions'
     // patterns overflow the default 1 MB on long pages. Only the part really used takes memory.
@@ -84,14 +112,9 @@ fun main(args: Array<String>) {
         Thread(null, r, "request", STACK_BYTES).apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
 
-    fun answer(json: JsonObject) = synchronized(out) {
-        out.println(json)
-        out.flush()
-    }
-
     answer(buildJsonObject { put("id", 0); put("ok", true); put("result", "ready") })
 
-    val reader = System.`in`.bufferedReader(Charsets.UTF_8)
+    val reader = input.bufferedReader(Charsets.UTF_8)
     while (true) {
         val line = reader.readLine() ?: break
         if (line.isBlank()) continue
@@ -104,27 +127,39 @@ fun main(args: Array<String>) {
             runCatching { useSession(req) }.onFailure { it.printStackTrace(System.err) }
             continue
         }
+        if (cmd == "browser") {
+            // Here too: extensions wait for some of these.
+            runCatching { pages.event(req) }.onFailure { it.printStackTrace(System.err) }
+            continue
+        }
         if (cmd == "cancel") {
-            running[req["target"]?.jsonPrimitive?.long]?.cancel()
+            running[req["target"]?.jsonPrimitive?.long]?.job?.cancel()
             continue
         }
         // Registered before it waits in the queue, so a cancelled request never starts.
         val job = Job()
-        running[id] = job
+        val request = Request(job, host.owner(req))
+        running[id] = request
         pool.execute {
+            val start = System.nanoTime()
             val reply = try {
                 val result = runBlocking(job) { withTimeout(TIMEOUT_MS) { host.handle(cmd, req) } }
                 buildJsonObject { put("id", id); put("ok", true); put("result", result) }
             } catch (e: Throwable) {
-                buildJsonObject { put("id", id); put("ok", false); put("error", describe(e, job)) }
-            } finally {
-                running.remove(id)
+                buildJsonObject { put("id", id); put("ok", false); put("error", pages.trouble(request.pkg, start).takeIf { !job.isCancelled } ?: describe(e, job)) }
             }
-            answer(reply)
+            if (running.remove(id, request)) answer(reply)
+            if (System.nanoTime() - start > TIMEOUT_MS * 900_000 && !pages.mainThreadAnswers()) {
+                // An extension holds the thread every page needs: the app starts a new host at the next request.
+                System.err.println("[host] the main thread is stuck")
+                Runtime.getRuntime().halt(4)
+            }
         }
     }
     exitProcess(0)
 }
+
+private class Request(val job: Job, val pkg: String?)
 
 /** The browser name extensions use unless they have their own; after a check, that of its window. */
 @Volatile
@@ -133,11 +168,16 @@ private var browserName =
 
 private fun useSession(req: JsonObject) {
     req["agent"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { browserName = it }
-    for (c in (req["cookies"] as? JsonArray).orEmpty()) runCatching {
+    keepCookies(req["cookies"] as? JsonArray)
+}
+
+/** Cookies of a browser among those of the requests. Those that last as long as the browser are kept a day. */
+internal fun keepCookies(all: JsonArray?) {
+    for (c in all.orEmpty()) runCatching {
         fun text(k: String) = c.jsonObject[k]?.jsonPrimitive?.contentOrNull.orEmpty()
         val domain = text("domain")
-        val cookie = Cookie.Builder().name(text("name")).value(text("value")).path(text("path").ifEmpty { "/" })
-            .expiresAt((text("expires").toDouble() * 1000).toLong())
+        val expires = text("expires").toDoubleOrNull()?.takeIf { it > 0 }?.let { (it * 1000).toLong() } ?: (System.currentTimeMillis() + 86_400_000)
+        val cookie = Cookie.Builder().name(text("name")).value(text("value")).path(text("path").ifEmpty { "/" }).expiresAt(expires)
         if (domain.startsWith(".")) cookie.domain(domain.drop(1)) else cookie.hostOnlyDomain(domain)
         if (text("secure") == "true") cookie.secure()
         if (text("httpOnly") == "true") cookie.httpOnly()
@@ -193,8 +233,14 @@ class Host(private val loader: ExtensionLoader) {
         "fetch" -> fetch(r)
         "settings" -> settings.show(shop(r))
         "setting" -> settings.change(shop(r), r.int("index", -1), r.str("what"), r["value"] ?: JsonNull)
-        "selftest" -> selftest(File(r.str("jar")))
+        "selftest" -> if (SELF_TEST) selftest(File(r.str("jar"))) else error("not a test")
         else -> error("unknown command $cmd")
+    }
+
+    /** The extension a request is for. */
+    fun owner(r: JsonObject): String? {
+        val source = r.opt("source")?.toLongOrNull()
+        return loaded.values.firstOrNull { e -> e.sources.any { it.id == source } }?.manifest?.pkg ?: r.opt("pkg")
     }
 
     private fun shop(r: JsonObject): Shop = sources[r.str("source").toLong()] ?: error("NO_SOURCE ${r.str("source")}")

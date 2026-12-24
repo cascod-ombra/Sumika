@@ -12,6 +12,8 @@ public class View {
 
     private final Context context;
     private boolean enabled = true;
+    private int width;
+    private int height;
 
     public View(Context context) { this.context = context; }
 
@@ -37,10 +39,13 @@ public class View {
     public int getPaddingBottom() { return 0; }
     public int getPaddingStart() { return 0; }
     public int getPaddingEnd() { return 0; }
-    public final int getWidth() { return 0; }
-    public final int getHeight() { return 0; }
+    public final int getWidth() { return width; }
+    public final int getHeight() { return height; }
     public final void measure(int width, int height) {}
-    public void layout(int left, int top, int right, int bottom) {}
+    public void layout(int left, int top, int right, int bottom) {
+        width = right - left;
+        height = bottom - top;
+    }
     public void invalidate() {}
 
     public interface OnClickListener { void onClick(View v); }

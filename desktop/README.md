@@ -42,9 +42,24 @@ Data lives in `%APPDATA%\Sumika`.
 Extensions are code from strangers. Their process runs in a Windows AppContainer (`confine.rs`): it reads only Java,
 its own jars and the extensions, writes only in folders of `host/`, cannot start programs nor reach other programs on
 the computer, and ends with the app. Inside it, a Java SecurityManager (`Sandbox.kt`) also refuses the local network
-and keeps extensions away from the host's own work. If the container cannot be made, the process does not start.
+and keeps extensions away from the host's own work: each writes only in its folders of `host/cache` and `host/files`,
+and the process ends if they grow too much. PDF pages are read in there too, by Windows' own reader. If the container cannot be made, the process does not start.
 
     cd app && cargo test -- --ignored hostile    # a hostile program in the container: see confine.rs
+
+## The browser of the extensions
+
+Some extensions open web pages that nobody sees (Android's WebView). The extension process cannot start programs, so
+it asks the app (`browser.rs`), which starts `Sumika.exe --pages` (`pages.rs`, WebView2) at the first page and ends it
+20 seconds after the last. Two pages are open at once, for 150 seconds at most, with limits on memory, traffic and
+messages. The windows are on a desktop of their own, without sound. Each extension has an empty profile, deleted after.
+
+Pages reach only the internet, through a proxy in the same process (`proxy.rs`) that resolves names by itself and
+refuses this computer and the network at home. The build with `testkit` lets through one local port, for the tests.
+A page that asks "are you human?" is closed, and the person is asked as below.
+
+Not there: values that a Java object returns to the page, `shouldOverrideUrlLoading`, messages of the console.
+All extensions share the cookies, those of their pages too, as on Android.
 
 ## Videos
 
@@ -73,12 +88,10 @@ process, open only for that. The cookies it returns stay in the library file and
 
 - Notices of the libraries used, `WebView2Loader.dll` and what is inside `libmpv-2.dll` included, and where its source is.
 - The Android classes in `host/shim` were written for Sumika from what 300 extensions refer to. An extension that needs
-  another one fails alone, with a message. Not there yet: a browser inside the app, PDF pages,
-  seasons of anime and videos that an extension serves by itself.
+  another one fails alone, with a message. Not there yet: seasons of anime and videos that an extension serves by itself.
 - Some extensions published only as APK do not work: their converted code is refused by Java.
 
 ## Next stages
 
 1. **Downloads.**
-2. **A browser for extensions** that need one, and PDF pages.
-3. **Tracking and backups.**
+2. **Tracking and backups.**

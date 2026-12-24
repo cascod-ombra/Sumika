@@ -2,6 +2,7 @@
 #![cfg_attr(not(feature = "testkit"), windows_subsystem = "windows")]
 
 mod app;
+mod browser;
 mod confine;
 mod db;
 mod fonts;
@@ -9,9 +10,11 @@ mod grid;
 mod host;
 mod layout;
 mod mpv;
+mod pages;
 mod paths;
 mod pictures;
 mod player;
+mod proxy;
 mod reader;
 mod settings;
 mod repo;
@@ -29,6 +32,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--site-check") {
         return sitecheck::main(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "--pages") {
+        return pages::main(&args[1..]);
     }
     #[cfg(feature = "testkit")]
     if args.first().is_some_and(|a| a == "--ask") {
@@ -78,5 +84,6 @@ fn run() -> Result<(), String> {
     app::start(app::App::new(ui.clone_strong(), paths, db));
     let r = ui.run().map_err(|e| e.to_string());
     app::end();
+    browser::settle();
     r
 }

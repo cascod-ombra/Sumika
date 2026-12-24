@@ -1,13 +1,14 @@
-//! What Java lacks and extensions expect: WebP pictures and a small JavaScript engine (QuickJS).
+//! What Java lacks and extensions expect: WebP pictures, PDF pages and a small JavaScript engine (QuickJS).
 //! Loaded by the extension host, inside its container, the first time an extension asks for it.
 //!
-//! Java talks to it with two functions of `sumika.Native` and passes only arrays: values travel as
+//! Java talks to it with three functions of `sumika.Native` and passes only arrays: values travel as
 //! bytes (see `Coded`). Engines are known by number, so a made-up one is refused and not followed.
 
 mod js;
+mod pdf;
 mod webp;
 
-use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jintArray, jsize};
+use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jintArray, jobjectArray, jsize};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
 
@@ -120,6 +121,18 @@ impl Java {
         }
     }
 
+    unsafe fn ints(&self, v: &[i32]) -> jintArray {
+        unsafe {
+            let f = &**self.env;
+            let Ok(n) = jsize::try_from(v.len()) else { return null_mut() };
+            let a = (f.v1_1.NewIntArray)(self.env, n);
+            if !a.is_null() {
+                (f.v1_1.SetIntArrayRegion)(self.env, a, 0, n, v.as_ptr());
+            }
+            a
+        }
+    }
+
     /// JavaScript calls a Java object: `Native.called(engine, object, method, arguments)`.
     pub fn call(&self, engine: i32, object: i32, method: i32, args: &Coded) -> Coded {
         let failed = || Coded::Error("Java did not answer".into());
@@ -174,13 +187,28 @@ pub extern "system" fn Java_sumika_Native_js(env: *mut JNIEnv, class: jclass, wh
 pub extern "system" fn Java_sumika_Native_webp(env: *mut JNIEnv, class: jclass, file: jbyteArray) -> jintArray {
     let java = Java { env, class };
     let Ok(Some(pixels)) = catch_unwind(AssertUnwindSafe(|| webp::decode(&unsafe { java.bytes(file) }))) else { return null_mut() };
-    unsafe {
-        let f = &**env;
-        let a = (f.v1_1.NewIntArray)(env, pixels.len() as jsize);
-        if !a.is_null() {
-            (f.v1_1.SetIntArrayRegion)(env, a, 0, pixels.len() as jsize, pixels.as_ptr());
-        }
-        a
+    unsafe { java.ints(&pixels) }
+}
+
+/// `static native int[] pdf(int what, int document, int page, int width, int height, byte[] some, String[] failed)`:
+/// see `pdf::step`. Null, with the reason in `failed`, if it did not work.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_sumika_Native_pdf(
+    env: *mut JNIEnv, class: jclass, what: jint, document: jint, page: jint, width: jint, height: jint, some: jbyteArray, failed: jobjectArray,
+) -> jintArray {
+    let java = Java { env, class };
+    let done = catch_unwind(AssertUnwindSafe(|| pdf::step(what, document, page, (width, height), || unsafe { java.bytes(some) })));
+    match done.unwrap_or_else(|_| Err("The PDF reader failed.".into())) {
+        Ok(v) => unsafe { java.ints(&v) },
+        Err(e) => unsafe {
+            let f = &**env;
+            let e: Vec<u16> = e.encode_utf16().collect();
+            let text = (f.v1_1.NewString)(env, e.as_ptr(), e.len() as jsize);
+            if !text.is_null() && !failed.is_null() {
+                (f.v1_1.SetObjectArrayElement)(env, failed, 0, text);
+            }
+            null_mut()
+        },
     }
 }
 

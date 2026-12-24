@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
-/** The door to `sumika_native.dll` (WebP and JavaScript), loaded the first time something needs it.
+/** The door to `sumika_native.dll` (WebP, PDF and JavaScript), loaded the first time something needs it.
  * Scripts can call Java through here, so the sandbox takes this class for part of the extension. */
 public final class Native {
     static {
@@ -30,8 +30,25 @@ public final class Native {
 
     private static native int[] webp(byte[] file);
 
+    private static native int[] pdf(int what, int document, int page, int width, int height, byte[] some, String[] failed);
+
     /** Width, height and then the pixels, or null if the picture is broken. */
     public static int[] decodeWebp(byte[] file) { return webp(file); }
+
+    public static final int PDF_NEW = 0;
+    public static final int PDF_ADD = 1;
+    public static final int PDF_READ = 2;
+    public static final int PDF_SIZE = 3;
+    public static final int PDF_DRAW = 4;
+    public static final int PDF_CLOSE = 5;
+
+    /** A step of a PDF document, by its number: see `pdf.rs`. */
+    public static int[] pdf(int what, int document, int page, int width, int height, byte[] some) throws IOException {
+        String[] failed = {null};
+        int[] r = pdf(what, document, page, width, height, some, failed);
+        if (r == null) throw new IOException(failed[0] == null ? "The PDF file could not be read." : failed[0]);
+        return r;
+    }
 
     /** Java objects scripts can call, by engine and number. */
     private static final Map<Integer, Map<Integer, Bound>> BOUND = new HashMap<>();

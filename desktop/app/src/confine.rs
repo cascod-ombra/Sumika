@@ -11,6 +11,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use windows::Win32::Foundation::*;
@@ -20,6 +21,7 @@ use windows::Win32::Security::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::StationsAndDesktops::*;
 use windows::Win32::System::Threading::*;
 use windows::core::{PCWSTR, PWSTR, w};
 
@@ -298,6 +300,100 @@ fn start(exe: &Path, args: &[PathBuf], temp: &Path, folders: &[Folder], log: &Fi
         drop(OwnedHandle::from_raw_handle(p.hThread.0));
         Ok((Confined { process: OwnedHandle::from_raw_handle(p.hProcess.0), _job: job }, to_stdin, from_stdout))
     }
+}
+
+/// A copy of Sumika that shows nothing: it runs on a desktop of its own, which is never on screen, so whatever
+/// it opens cannot be seen or take the keyboard. It is not in the container, but what it starts ends with it.
+pub struct Hidden {
+    job: OwnedHandle,
+    desktop: HDESK,
+}
+
+// A handle to a desktop can be used and closed by any thread.
+unsafe impl Send for Hidden {}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = TerminateJobObject(HANDLE(self.job.as_raw_handle()), 1);
+            let _ = CloseDesktop(self.desktop);
+        }
+    }
+}
+
+/// Every hidden desktop has a name that begins like this: the copy refuses to work on another one.
+pub const HIDDEN: &str = "SumikaPages";
+
+/// `args` hold no quotes and do not end with a backslash. `memory` is for the program and all it starts.
+pub fn hidden(args: &[&OsStr], processes: u32, memory: usize) -> Result<(Hidden, File, File)> {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let exe = std::env::current_exe()?;
+    let mut name = wide(format!("{HIDDEN}-{}-{}", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed)));
+    unsafe {
+        let job = OwnedHandle::from_raw_handle(CreateJobObjectW(None, PCWSTR::null())?.0);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+        limits.BasicLimitInformation.ActiveProcessLimit = processes;
+        limits.JobMemoryLimit = memory;
+        SetInformationJobObject(HANDLE(job.as_raw_handle()), JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of_val(&limits) as u32)?;
+        let desktop = CreateDesktopW(PCWSTR(name.as_ptr()), None, None, DESKTOP_CONTROL_FLAGS(0), GENERIC_ALL.0, None)?;
+
+        let started = (|| {
+            let _alone = starting();
+            let (stdin, to_stdin) = pipe(true)?;
+            let (stdout, from_stdout) = pipe(false)?;
+            let handles = [&stdin, &stdout].map(|f| HANDLE(f.as_raw_handle()));
+            let jobs = [HANDLE(job.as_raw_handle())];
+            let mut attributes = Attributes::new(2)?;
+            attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles)?;
+            attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
+            let mut line = Vec::new();
+            for a in std::iter::once(exe.as_os_str()).chain(args.iter().copied()) {
+                line.extend([b'"' as u16].into_iter().chain(a.encode_wide()).chain([b'"' as u16, b' ' as u16]));
+            }
+            line.push(0);
+            let mut info = STARTUPINFOEXW { lpAttributeList: attributes.list(), ..Default::default() };
+            info.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            info.StartupInfo.lpDesktop = PWSTR(name.as_mut_ptr());
+            info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            [info.StartupInfo.hStdInput, info.StartupInfo.hStdOutput] = handles;
+            let mut p = PROCESS_INFORMATION::default();
+            CreateProcessW(
+                PCWSTR(wide(&exe).as_ptr()),
+                Some(PWSTR(line.as_mut_ptr())),
+                None,
+                None,
+                true,
+                // After what the person is doing.
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+                None,
+                None,
+                &info.StartupInfo,
+                &mut p,
+            )?;
+            drop(OwnedHandle::from_raw_handle(p.hThread.0));
+            drop(OwnedHandle::from_raw_handle(p.hProcess.0));
+            Ok((to_stdin, from_stdout))
+        })();
+        match started {
+            Ok((i, o)) => Ok((Hidden { job, desktop }, i, o)),
+            Err(e) => {
+                let _ = CloseDesktop(desktop);
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Whether this process is on a hidden desktop.
+pub fn is_hidden() -> bool {
+    let mut name = [0u16; 128];
+    let named = unsafe {
+        let Ok(d) = GetThreadDesktop(GetCurrentThreadId()) else { return false };
+        GetUserObjectInformationW(HANDLE(d.0), UOI_NAME, Some(name.as_mut_ptr().cast()), size_of_val(&name) as u32, None).is_ok()
+    };
+    named && String::from_utf16_lossy(&name).starts_with(HIDDEN)
 }
 
 fn real_path(f: &File) -> Result<PathBuf> {

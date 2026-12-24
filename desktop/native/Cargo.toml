@@ -2,7 +2,7 @@
 name = "sumika-native"
 version = "0.1.0"
 edition = "2024"
-description = "WebP pictures and JavaScript for the extension host of Sumika for Windows"
+description = "WebP pictures, PDF pages and JavaScript for the extension host of Sumika for Windows"
 license = "Apache-2.0"
 
 [lib]
@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 image-webp = "0.2.5"
 jni-sys = "0.4.1"
 rquickjs = "0.15.0"
+windows = { version = "0.62.2", features = ["Data_Pdf", "Foundation", "Graphics_Imaging", "Storage_Streams", "UI", "Win32_System_WinRT"] }
 
 [profile.release]
 lto = true
