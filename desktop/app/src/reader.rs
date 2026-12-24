@@ -111,6 +111,9 @@ pub fn around(all: &[Chapter], id: i64) -> (Option<Chapter>, Option<Chapter>) {
 impl App {
     pub fn read(&mut self, manga: i64, chapter: i64) {
         let (Ok(Some(m)), Ok(Some(c)), Ok(all)) = (self.db.manga(manga), self.db.chapter(chapter), self.db.chapters(manga)) else { return };
+        if c.manga != manga {
+            return;
+        }
         self.opening += 1;
         match self.saved(chapter) {
             Some(d) => self.find_saved(d, move |a, files| a.open_chapter(m, c, all, files)),
@@ -283,11 +286,11 @@ impl App {
         let state = (current, finished);
         if r.pages[current].size().is_some() && r.saved != Some(state) {
             r.saved = Some(state);
-            let _ = self.db.progress(r.chapter.id, current as i64, n as i64, finished);
+            let written = self.db.progress(r.manga.id, r.chapter.id, current as i64, n as i64, finished).unwrap_or(false);
             // Only what was not read yet is news for the accounts.
-            if finished && !r.chapter.read {
+            if written && finished && !r.chapter.read {
                 r.chapter.read = true;
-                let manga = r.chapter.manga;
+                let manga = r.manga.id;
                 self.track_finished(manga);
                 return self.pump();
             }
@@ -643,8 +646,8 @@ impl App {
 
     /// A chapter is left behind for another one, or for good.
     fn left(&mut self, r: Option<&Reader>) {
-        if let Some(id) = r.filter(|r| r.own.is_some() && r.saved.is_some_and(|s| s.1)).map(|r| r.chapter.id) {
-            self.after_saved(id);
+        if let Some(r) = r.filter(|r| r.own.is_some() && r.saved.is_some_and(|s| s.1)) {
+            self.after_saved(r.manga.id, r.chapter.id);
         }
     }
 

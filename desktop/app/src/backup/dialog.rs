@@ -222,10 +222,12 @@ impl App {
                 let db = a.paths.dir("library.db");
                 let anime = a.ui.global::<Backend>().get_anime();
                 a.backup_status("Restoring backup…", "", true);
+                a.hold_downloads();
                 a.cpu.run(move || {
                     if let Err(e) = merge(db, b, anime) {
                         failed(e);
                     }
+                    post(App::release_downloads);
                 });
             })
         });

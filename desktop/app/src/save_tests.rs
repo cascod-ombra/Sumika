@@ -156,6 +156,7 @@ fn job(dir: &Path, anime: bool, ask: impl Fn(&str) -> Result<Value, String> + Se
         anime,
         title: "Series".into(),
         dir: dir.to_string_lossy().into_owned(),
+        taken: Default::default(),
         info: Value::Null,
         root: dir.to_path_buf(),
         standard: false,
@@ -163,7 +164,11 @@ fn job(dir: &Path, anime: bool, ask: impl Fn(&str) -> Result<Value, String> + Se
         cancel: Cancel::default(),
         ask: Box::new(move |cmd, _| ask(cmd)),
         image: Box::new(|_, _| Err("no pages here".into())),
-        tell: Box::new(|_| {}),
+        tell: Box::new(|step| {
+            if let Step::Folder(_, known) = step {
+                known.send(()).unwrap();
+            }
+        }),
     }
 }
 
@@ -192,6 +197,59 @@ fn say(r: &Result<(Value, i64), Stop>) -> String {
         Err(Stop::Expired(e)) => format!("expired: {e}"),
         Err(Stop::Failed(e)) => format!("failed: {e}"),
     }
+}
+
+#[test]
+fn a_missing_folder_can_still_belong_to_another_download() {
+    let root = tempfile::tempdir().unwrap();
+    let mut j = job(root.path(), false, |_| unreachable!());
+    j.dir.clear();
+    let old = root.path().join("series").join("ONE");
+    j.taken.push(old.to_string_lossy().into_owned());
+    assert_eq!(folder(&j).ok(), Some(root.path().join("Series").join("One (2)")));
+    j.dir = root.path().join("Series").join("One").to_string_lossy().into_owned();
+    assert_eq!(folder(&j).ok(), Some(root.path().join("Series").join("One (3)")));
+}
+
+#[test]
+fn a_file_in_place_of_the_folder_is_not_a_missing_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let series = root.path().join("Series");
+    std::fs::create_dir(&series).unwrap();
+    let dir = series.join("One");
+    std::fs::write(&dir, "mine").unwrap();
+    assert!(matches!(remove(&dir, &Value::Null), Err(Stuck::Away(_))));
+    assert!(matches!(remove(&series.join("bad\0name"), &Value::Null), Err(Stuck::Away(_))));
+}
+
+#[test]
+fn a_shorter_list_of_servers_is_tried_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut j = job(dir.path(), true, |_| unreachable!());
+    let tried = Arc::new(Mutex::new(Vec::new()));
+    let log = tried.clone();
+    j.ask = Box::new(move |cmd, what| {
+        let mut log = log.lock().unwrap();
+        if cmd == "servers" {
+            return Ok(if log.is_empty() { json!(["A", "B", "C", "D"]) } else { json!(["A", "C", "B"]) });
+        }
+        log.push(what["server"].as_u64().unwrap());
+        if log.len() == 1 { Err("NO_SERVERS".into()) } else { Ok(json!([])) }
+    });
+    assert!(matches!(j.run(), Err(Stop::Failed(_))));
+    assert_eq!(*tried.lock().unwrap(), [0, 0, 2, 1]);
+}
+
+#[test]
+fn a_pause_during_an_empty_answer_is_a_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut j = job(dir.path(), false, |_| unreachable!());
+    let cancel = j.cancel.clone();
+    j.ask = Box::new(move |_, _| {
+        cancel.cancel();
+        Ok(json!([]))
+    });
+    assert_eq!(say(&j.run()), "cancelled");
 }
 
 #[test]
@@ -318,25 +376,27 @@ fn another_quality_is_not_a_way_to_go_on() {
 
 #[test]
 fn a_list_of_pages_that_changed_starts_over() {
-    let dir = empty_folder("order");
-    let asked = Arc::new(Mutex::new(0));
-    let (n, m) = (asked.clone(), asked.clone());
-    let mut j = job(&dir, false, move |_| {
-        *n.lock().unwrap() += 1;
-        let list = if *n.lock().unwrap() == 1 { ["/11", "/12", "/13"] } else { ["/13", "/11", "/12"] };
-        Ok(json!(list.map(|u| json!({ "url": u }))))
-    });
-    j.image = Box::new(move |what, to| {
-        if *m.lock().unwrap() == 1 && what["index"] == 1 {
-            return Err("HTTP error 403".into());
-        }
-        picture(to, what["url"].as_str().unwrap()[1..].parse().unwrap())
-    });
-    let r = j.run();
-    let Ok((info, _)) = &r else { panic!("{}", say(&r)) };
-    let widths: Vec<u32> = info["pages"].as_array().unwrap().iter().map(|p| pictures::size_of(&dir.join(p.as_str().unwrap())).unwrap().0).collect();
-    assert_eq!(widths, [13, 11, 12]);
-    std::fs::remove_dir_all(&dir).unwrap();
+    for prefix in ["/", "/img?page="] {
+        let dir = empty_folder("order");
+        let asked = Arc::new(Mutex::new(0));
+        let (n, m) = (asked.clone(), asked.clone());
+        let mut j = job(&dir, false, move |_| {
+            *n.lock().unwrap() += 1;
+            let list = if *n.lock().unwrap() == 1 { [11, 12, 13] } else { [13, 11, 12] };
+            Ok(json!(list.map(|u| json!({ "url": format!("{prefix}{u}") }))))
+        });
+        j.image = Box::new(move |what, to| {
+            if *m.lock().unwrap() == 1 && what["index"] == 1 {
+                return Err("HTTP error 403".into());
+            }
+            picture(to, what["url"].as_str().unwrap().strip_prefix(prefix).unwrap().parse().unwrap())
+        });
+        let r = j.run();
+        let Ok((info, _)) = &r else { panic!("{}", say(&r)) };
+        let widths: Vec<u32> = info["pages"].as_array().unwrap().iter().map(|p| pictures::size_of(&dir.join(p.as_str().unwrap())).unwrap().0).collect();
+        assert_eq!(widths, [13, 11, 12]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// How a job ends when it is paused half a second after it began, and whether it did so soon.
