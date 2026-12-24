@@ -284,6 +284,13 @@ impl App {
         if r.pages[current].size().is_some() && r.saved != Some(state) {
             r.saved = Some(state);
             let _ = self.db.progress(r.chapter.id, current as i64, n as i64, finished);
+            // Only what was not read yet is news for the accounts.
+            if finished && !r.chapter.read {
+                r.chapter.read = true;
+                let manga = r.chapter.manga;
+                self.track_finished(manga);
+                return self.pump();
+            }
         }
 
         // Downloads: what is on screen, then ahead, then one behind.

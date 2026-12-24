@@ -142,7 +142,19 @@ CREATE TABLE download(chapter INTEGER PRIMARY KEY REFERENCES chapter(id) ON DELE
   state INTEGER NOT NULL DEFAULT 0, dir TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
   bytes INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', info TEXT NOT NULL DEFAULT '{}');
 ";
-const VERSION: i64 = 4;
+/// Since version 5. `number` is -1 when nobody said it: then it is looked for in the name. `secret` is encrypted, and
+/// empty when the account has to sign in again. `waiting` is how far the account still has to be told, 0 for nothing.
+const TRACKING: &str = "
+ALTER TABLE chapter ADD COLUMN number REAL NOT NULL DEFAULT -1;
+CREATE TABLE tracker(service TEXT PRIMARY KEY, secret BLOB, owner INTEGER NOT NULL, name TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '', pull INTEGER NOT NULL DEFAULT 0, pulled_at INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE track(manga INTEGER NOT NULL REFERENCES manga(id) ON DELETE CASCADE, service TEXT NOT NULL, owner INTEGER NOT NULL,
+  remote INTEGER NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, progress INTEGER NOT NULL, score REAL NOT NULL, total INTEGER NOT NULL,
+  pulled INTEGER NOT NULL DEFAULT -1, waiting INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(manga, service, owner));
+-- Their chapters have no numbers yet: asked again when opened.
+UPDATE manga SET fetched=0;
+";
+const VERSION: i64 = 5;
 
 const MANGA: &str = "m.id, m.source, m.url, m.title, m.cover, m.author, m.artist, m.description, m.genres, m.status, m.memo, m.favorite, m.fetched, m.mode, m.anime";
 /// The chapters of a series `c`: those the source lists, and those saved here even if it no longer does.
@@ -197,7 +209,7 @@ impl Db {
     fn init(mut c: Connection) -> Result<Db, String> {
         let run = |c: &mut Connection| -> R<i64> {
             c.busy_timeout(std::time::Duration::from_secs(3))?;
-            c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
+            c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
             let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
             if version >= VERSION {
                 return Ok(version);
@@ -216,7 +228,10 @@ impl Db {
                      ALTER TABLE manga ADD COLUMN anime INTEGER NOT NULL DEFAULT 0;",
                 )?;
             }
-            t.execute_batch(DOWNLOADS)?;
+            if version < 4 {
+                t.execute_batch(DOWNLOADS)?;
+            }
+            t.execute_batch(TRACKING)?;
             t.pragma_update(None, "user_version", VERSION)?;
             t.commit()?;
             Ok(VERSION)
@@ -226,6 +241,11 @@ impl Db {
             return Err("this library was made by a newer version of Sumika".into());
         }
         Ok(Db { c })
+    }
+
+    /// For the tables of `tracking`, which has its own questions.
+    pub fn raw(&self) -> &Connection {
+        &self.c
     }
 
     // Settings
@@ -354,13 +374,13 @@ impl Db {
                              AND url NOT IN (SELECT url FROM seen) ORDER BY gone, pos LIMIT 1)",
                 )?;
                 let mut up = t.prepare(
-                    "INSERT INTO chapter(manga,url,name,scanlator,date,memo,pos) VALUES(?1,?2,?3,?4,?5,?6,?7)
-                     ON CONFLICT(manga,url) DO UPDATE SET name=?3, scanlator=?4, date=?5, memo=?6, pos=?7, gone=0",
+                    "INSERT INTO chapter(manga,url,name,scanlator,date,memo,pos,number) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+                     ON CONFLICT(manga,url) DO UPDATE SET name=?3, scanlator=?4, date=?5, memo=?6, pos=?7, number=?8, gone=0",
                 )?;
                 for (i, c) in fresh {
                     let (url, name, group) = (text(c, "url"), text(c, "name"), text(c, "scanlator"));
                     moved.execute(params![id, url, name, group])?;
-                    up.execute(params![id, url, name, group, c["date"].as_i64().unwrap_or(0), memo(c), i as i64])?;
+                    up.execute(params![id, url, name, group, c["date"].as_i64().unwrap_or(0), memo(c), i as i64, c["number"].as_f64().filter(|n| *n >= 0.0).unwrap_or(-1.0)])?;
                 }
             }
             // Sites sometimes answer with half a list: chapters with a history, or saved, are only hidden.
@@ -548,11 +568,11 @@ impl Db {
         self.c.execute("DELETE FROM download WHERE chapter IN (SELECT value FROM json_each(?1))", [serde_json::json!(chapters).to_string()]).map(|_| ())
     }
 
-    /// Forgets series that were only looked at: not in the library, nothing read or saved, a month old.
+    /// Forgets series that were only looked at: not in the library, not linked to an account, nothing read or saved, a month old.
     pub fn clean(&self) -> R<()> {
         self.c
             .execute(
-                "DELETE FROM manga WHERE favorite=0 AND opened<?1
+                "DELETE FROM manga WHERE favorite=0 AND opened<?1 AND NOT EXISTS(SELECT 1 FROM track t WHERE t.manga=manga.id)
                  AND NOT EXISTS(SELECT 1 FROM chapter c WHERE c.manga=manga.id AND (c.read_at>0 OR c.read=1 OR c.page>0 OR c.id IN (SELECT chapter FROM download)))",
                 [now() - 30 * 86_400_000],
             )
@@ -700,7 +720,7 @@ mod tests {
 
     #[test]
     fn libraries_of_older_versions_open_with_everything() {
-        for version in 1..=3 {
+        for version in 1..=4 {
             let c = Connection::open_in_memory().unwrap();
             let mut old = SCHEMA.to_string();
             if version < 3 {
@@ -710,22 +730,35 @@ mod tests {
                 old = old.replace(", settings INTEGER NOT NULL DEFAULT 1", "");
             }
             c.execute_batch(&old).unwrap();
+            if version == 4 {
+                c.execute_batch(DOWNLOADS).unwrap();
+            }
             c.execute_batch(&format!(
                 "PRAGMA user_version={version}; INSERT INTO extension VALUES('p','P','k','1',1,'f',0);
                  INSERT INTO source(id,pkg,name,lang,latest) VALUES('7','p','S','en',1);
-                 INSERT INTO manga(id,source,url,title,favorite) VALUES(5,'7','/a','A',1);
+                 INSERT INTO manga(id,source,url,title,favorite,fetched) VALUES(5,'7','/a','A',1,99);
                  INSERT INTO chapter(manga,url,name,pos,read,page,read_at) VALUES(5,'/1','One',0,1,3,9);
                  INSERT INTO setting VALUES('theme','2');"
             ))
             .unwrap();
+            if version == 4 {
+                c.execute_batch("INSERT INTO download(chapter,pos,state,dir) VALUES(1,1,1,'d')").unwrap();
+            }
             let mut d = Db::init(c).unwrap();
+            if version == 4 {
+                assert_eq!(d.downloads().unwrap()[0].dir, "d");
+            }
             for _ in 0..2 {
                 assert!(d.sources().unwrap()[0].settings, "{version}");
                 assert_eq!(d.library().unwrap()[0].title, "A");
+                // Its chapters are asked again, for their numbers.
+                assert_eq!(d.library().unwrap()[0].fetched, 0);
                 let c = d.chapters(5).unwrap();
                 assert_eq!((c.len(), c[0].read, c[0].page, d.get("theme").as_deref()), (1, true, 3, Some("2")));
                 d.add_downloads(&[c[0].id]).unwrap();
                 assert_eq!(d.downloads().unwrap().len(), 1);
+                assert_eq!(d.c.query_row("SELECT number FROM chapter", [], |r| r.get::<_, f64>(0)).unwrap(), -1.0);
+                assert_eq!(d.c.query_row("SELECT (SELECT count(*) FROM track)+(SELECT count(*) FROM tracker)", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
                 d = Db::init(d.c).unwrap(); // and again
             }
         }

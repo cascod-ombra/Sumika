@@ -116,9 +116,9 @@ mod tests {
             std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
         }
         prune(&d, 250);
-        let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        left.sort();
-        std::fs::remove_dir_all(&d).unwrap();
-        assert_eq!(left, ["2", "3"]);
+        let left: Vec<bool> = (0..4).map(|i| d.join(i.to_string()).exists()).collect();
+        // Not all that is there: an antivirus may keep a deleted file for a moment, under another name.
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(left, [false, false, true, true]);
     }
 }

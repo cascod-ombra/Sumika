@@ -2,7 +2,7 @@
 
 The desktop version of Sumika: a manga reader and anime player written in Rust with [Slint](https://slint.dev), using the same
 extensions as the Android app. It has repositories, extensions, catalogues, library,
-reader, player, downloads and backups. Tracking is not here yet.
+reader, player, downloads, backups and tracking with AniList and MyAnimeList.
 Restoring an Android backup leaves the reading mode unchanged when it is set to VERTICAL, which Windows does not support.
 
 ## How it is made
@@ -12,6 +12,7 @@ Restoring an Android backup leaves the reading mode unchanged when it is set to 
   - `db.rs` is the library (SQLite), `repo.rs` reads extension repositories, `pictures.rs` decodes images.
   - `player.rs` is the player, `mpv.rs` the engine under it.
   - `downloads.rs` is the queue, `save.rs` brings one chapter or episode to the disk, `hls.rs` reads the playlists of videos.
+  - `tracking.rs` and `tracking/` are the accounts: `store.rs` in the library, `api.rs` the requests, `signin.rs` the sign-in window.
   - `host.rs` talks to the process below, `confine.rs` keeps it apart, `sitecheck.rs` is the check window.
 - `host/`: a small Java process that runs the extensions, which are Android code. It starts when a source is
   needed and leaves after a minute without work. The two speak JSON, one message a line.
@@ -107,6 +108,20 @@ be those of a video, never of a playlist, and the engine may then open that file
 When a site asks, the person passes the check by hand in a small window (`sitecheck.rs`, WebView2). It is a separate
 process, open only for that. The cookies it returns stay in the library file and are given to the extension host.
 
+## Tracking
+
+What the person finishes is marked on AniList and MyAnimeList, for the series they linked from the series page. Progress
+only goes up. What cannot be sent waits in the library (`track`), for that account only, and is tried again later.
+The other way round is off until asked for in Settings. Without an account or with nothing to send there is no thread, timer or request.
+
+The person signs in on the service's own page, in a separate process with an empty browser profile, deleted after.
+It reads nothing but the address the service comes back to, which reaches the app through a pipe. An address without the
+`state` of this sign-in is ignored, and so is a window that a page opens by itself. Tokens are encrypted
+by Windows for the current user (`secret.rs`) and are not in backups, like the links. Two requests to a service are at least 2.1 seconds apart.
+
+With `testkit`, `SUMIKA_TRACK` puts another address in place of both services, for the tests; the normal build does not
+have it. Never test with a real account.
+
 ## Before a release
 
 - `notices.py`, at the end of `pack.sh`, writes `THIRD-PARTY.txt` and stops when a library has no licence or one that is
@@ -117,7 +132,3 @@ process, open only for that. The cookies it returns stay in the library file and
 - The Android classes in `host/shim` were written for Sumika from what 300 extensions refer to. An extension that needs
   another one fails alone, with a message. Not there yet: seasons of anime and videos that an extension serves by itself.
 - Some extensions published only as APK do not work: their converted code is refused by Java.
-
-## Next stages
-
-1. **Tracking.**

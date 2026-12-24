@@ -1,5 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { BackupActions } from "backup.slint";
+import { TrackUi, TrackSettings } from "tracking.slint";
 import { Theme, Icon, Mark } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
@@ -356,6 +357,7 @@ export component SeriesScreen inherits Rectangle {
             back: true;
             title: "";
             if Backend.series-busy: Mid { Busy { tint: Theme.text; } }
+            Mid { IconButton { icon: Icons.tracking; label: "Tracking"; clicked => { TrackUi.show(); } } }
             Mid { IconButton { icon: Icons.refresh; label: "Refresh"; enabled: !Backend.series-busy; clicked => { Backend.series-refresh(); } } }
         }
         HorizontalLayout {
@@ -606,6 +608,7 @@ export component SettingsScreen inherits VerticalLayout {
                         if Player.card-known: Mid { Button { small: true; text: Player.card-checking ? "Checking…" : "Check now"; enabled: !Player.card-checking; clicked => { Player.check-card(); } } }
                     }
                 }
+                Group { title: "Tracking"; TrackSettings { } }
                 Group {
                     title: "Backup";
                     Line {

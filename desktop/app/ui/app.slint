@@ -7,7 +7,8 @@ import { PlayerScreen } from "player.slint";
 import { Button } from "parts.slint";
 import { AboutSheet } from "about.slint";
 import { BackupUi, BackupSheet } from "backup.slint";
-export { Theme, Backend, Player, BackupUi }
+import { TrackUi, TrackSheet, LeaveSheet } from "tracking.slint";
+export { Theme, Backend, Player, BackupUi, TrackUi }
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -57,6 +58,8 @@ export component AppWindow inherits Window {
     changed setting => { keys.focus(); }
     property <int> repo-step: Backend.repo-sheet;
     changed repo-step => { if self.repo-step != 1 { keys.focus(); } }
+    property <bool> finding: TrackUi.open && !TrackUi.linked && TrackUi.tabs.length > 0;
+    changed finding => { if !self.finding { keys.focus(); } }
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -68,6 +71,8 @@ export component AppWindow inherits Window {
             if e.text == Key.Escape {
                 if Backend.question != "" { Backend.question = ""; }
                 else if Backend.about { Backend.about = false; }
+                else if TrackUi.leaving >= 0 { TrackUi.leaving = -1; }
+                else if TrackUi.open { TrackUi.close(); }
                 else if Backend.settings-sheet { Backend.close-settings(); }
                 else if Backend.repo-sheet > 0 { Backend.repo-sheet = 0; }
                 else if Player.menu != "" { Player.open-menu(""); }
@@ -95,7 +100,7 @@ export component AppWindow inherits Window {
                 if e.text == " " { return Backend.reader-key(e.modifiers.shift ? "pageup" : "pagedown") ? accept : reject; }
                 return Backend.reader-key(e.text) ? accept : reject;
             }
-            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 && Backend.question == "" && !Backend.about { Backend.back(); return accept; }
+            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { Backend.back(); return accept; }
             reject
         }
         if !Backend.reader-open && !Player.open: HorizontalLayout {
@@ -145,6 +150,8 @@ export component AppWindow inherits Window {
         if Backend.repo-sheet > 0: RepoSheet { width: 100%; height: 100%; }
         if Backend.settings-sheet: SourceSheet { width: 100%; height: 100%; }
         if Backend.about: AboutSheet { width: 100%; height: 100%; }
+        if TrackUi.open: TrackSheet { width: 100%; height: 100%; }
+        if TrackUi.leaving >= 0: LeaveSheet { width: 100%; height: 100%; }
         if BackupUi.title != "": BackupSheet { width: 100%; height: 100%; }
         if Backend.question != "": QuestionSheet { width: 100%; height: 100%; }
         if Backend.toast != "": Rectangle {

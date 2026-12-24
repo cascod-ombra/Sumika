@@ -158,6 +158,30 @@ fn run(ui: &AppWindow, line: &str) -> String {
         "disk" => crate::save::pretend::FREE.store(rest.parse().unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed),
         "slow-disk" => crate::save::pretend::SLOW.store(rest.parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
         "offline" => crate::save::pretend::OFFLINE.store(rest == "1", std::sync::atomic::Ordering::Relaxed),
+        "mark" => ui.global::<Backend>().invoke_mark_read(at(0).x as i32, at(0).y != 0.0),
+        "below" => ui.global::<Backend>().invoke_mark_below(rest.parse().unwrap_or(0)),
+        "track-connect" => ui.global::<crate::TrackUi>().invoke_connect(rest.parse().unwrap_or(0)),
+        "track-cancel" => ui.global::<crate::TrackUi>().invoke_cancel(),
+        "track-disconnect" => ui.global::<crate::TrackUi>().invoke_disconnect(rest.parse().unwrap_or(0)),
+        "track-pull" => ui.global::<crate::TrackUi>().invoke_pull(at(0).x as i32, at(0).y != 0.0),
+        "track-show" => ui.global::<crate::TrackUi>().invoke_show(),
+        "track-tab" => ui.global::<crate::TrackUi>().invoke_pick_tab(rest.parse().unwrap_or(0)),
+        "track-find" => ui.global::<crate::TrackUi>().invoke_search(rest.into()),
+        "track-link" => ui.global::<crate::TrackUi>().invoke_link(rest.parse().unwrap_or(0)),
+        "track-unlink" => ui.global::<crate::TrackUi>().invoke_unlink(),
+        "track" => {
+            let t = ui.global::<crate::TrackUi>();
+            let screen = serde_json::json!({
+                "accounts": t.get_accounts().iter().map(|a| serde_json::json!([a.state.as_str(), a.error.as_str(), a.connected, a.ready, a.busy, a.pull, a.note.as_str()])).collect::<Vec<_>>(),
+                "failed": t.get_failed().as_str(), "leaving": t.get_leaving(), "open": t.get_open(), "tab": t.get_tab(), "tabs": t.get_tabs().row_count(),
+                "linked": t.get_linked(), "title": t.get_title().as_str(), "status": t.get_status().as_str(), "progress": t.get_progress().as_str(),
+                "score": t.get_score().as_str(), "waiting": t.get_waiting().as_str(), "message": t.get_message().as_str(), "busy": t.get_busy(),
+                "results": t.get_results().iter().map(|r| serde_json::json!([r.title.as_str(), r.info.as_str()])).collect::<Vec<_>>(),
+            });
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::app::with(move |a| drop(tx.send(a.track_state())));
+            return serde_json::json!({ "ui": screen, "in": rx.recv().unwrap_or_default() }).to_string();
+        }
         "yes" => ui.global::<Backend>().invoke_question_yes(),
         "tab" => ui.global::<Backend>().invoke_go_tab(rest.parse().unwrap_or(0)),
         "open" => ui.global::<Backend>().invoke_open_manga(rest.parse().unwrap_or(0)),

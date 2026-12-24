@@ -720,7 +720,12 @@ impl App {
         }
         p.saved = (at, seen);
         let r = self.db.progress(p.chapter.id, at, p.duration as i64, seen);
+        let news = (seen && !p.chapter.read).then_some(p.chapter.manga);
+        p.chapter.read |= seen;
         self.check(r);
+        if let Some(manga) = news {
+            self.track_finished(manga);
+        }
     }
 
     // Controls

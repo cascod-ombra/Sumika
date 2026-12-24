@@ -32,7 +32,7 @@ static ASKED: Mutex<Option<HashMap<String, Check>>> = Mutex::new(None);
 const ASK: &str = " wants to check that you are human.";
 
 /// The host of an address extensions may send the person to: a site, not a device at home.
-fn site(url: &str) -> Option<&str> {
+pub fn site(url: &str) -> Option<&str> {
     let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
     let authority = rest.split(['/', '?', '#', '\\']).next()?;
     let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
@@ -192,7 +192,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wp: WPARAM, lp:
     }
 }
 
-unsafe fn fit(window: HWND, c: &ICoreWebView2Controller) -> R<()> {
+pub unsafe fn fit(window: HWND, c: &ICoreWebView2Controller) -> R<()> {
     let mut r = RECT::default();
     unsafe {
         GetClientRect(window, &mut r)?;

@@ -308,3 +308,27 @@ fn protobuf_history_fields_defaults_and_bad_wire_types() {
         assert!(read(bytes, LIMIT).is_err());
     }
 }
+
+#[test]
+fn accounts_and_links_stay_out() {
+    use crate::tracking::store as track;
+    let (_dir, mut c) = db();
+    store::restore(&mut c, &fixture(), |_| {}).unwrap();
+    let id: i64 = c.query_row("SELECT id FROM manga WHERE title='A'", [], |r| r.get(0)).unwrap();
+    let session = track::Session { token: "TOKEN-x".into(), refresh: "TOKEN-y".into(), until: 0 };
+    track::connect(&c, track::Service::Mal, 77_001, "OwnerName", &session.seal().unwrap()).unwrap();
+    let link = track::Link {
+        manga: id, anime: false, service: track::Service::Mal, owner: 77_001, remote: 88_002, title: "LinkTitle".into(),
+        status: "reading".into(), progress: 1, score: 0.0, total: 0, pulled: -1, waiting: 0,
+    };
+    track::add(&c, &link).unwrap();
+    let text = serde_json::to_string(&store::snapshot(&mut c, false, |_| {}).unwrap()).unwrap();
+    assert!(text.contains("/series"));
+    for secret in ["TOKEN", "OwnerName", "77001", "88002", "LinkTitle", "tracker", "MAL"] {
+        assert!(!text.contains(secret), "{secret}");
+    }
+    // Restoring one leaves the account and the link alone.
+    store::restore(&mut c, &fixture(), |_| {}).unwrap();
+    let a = track::account(&c, track::Service::Mal).unwrap();
+    assert_eq!(track::link_of(&c, id, &a).unwrap().remote, 88_002);
+}

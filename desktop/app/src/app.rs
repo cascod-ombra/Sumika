@@ -12,6 +12,7 @@ use crate::pictures::{self, Pool};
 use crate::reader::Reader;
 use crate::repo::{self, Available};
 use crate::settings;
+use crate::tracking::store::{last_chapter, reached};
 use crate::mpv;
 use crate::player::Player;
 use crate::{AppWindow, Backend, Card, ChapterItem, ExtItem, Player as PlayerUi, ReadingCard, RepoItem, SeriesInfo, SettingItem, SourceItem, Theme};
@@ -64,6 +65,7 @@ pub fn end() {
     if let Some(mut app) = APP.with(|cell| cell.borrow_mut().take()) {
         app.save_window();
         app.end_downloads();
+        app.end_tracking();
         app.close_player();
         app.close_reader();
         app.check.close();
@@ -118,6 +120,7 @@ pub struct App {
     pub player: Option<Player>,
     pub player_turn: u64,
     pub downs: Downloads,
+    pub track: crate::tracking::Tracking,
     /// Changes with every chapter opened and every page left: an answer about an earlier one is dropped.
     pub opening: u64,
     /// Episodes opened by themselves one after the other without being watched.
@@ -192,6 +195,7 @@ impl App {
             player: None,
             player_turn: 0,
             downs: Default::default(),
+            track: Default::default(),
             opening: 0,
             unwatched: 0,
             upscaling: 0,
@@ -266,6 +270,7 @@ impl App {
         self.load_repos();
         self.load_library();
         self.begin_downloads();
+        self.begin_tracking();
 
         // Old files leave while nobody is waiting.
         let known: HashSet<String> = self.exts.values().map(|e| e.file.clone()).collect();
@@ -391,6 +396,7 @@ impl App {
         b.on_mark_read(|c, on| {
             with(move |a| {
                 let _ = a.db.set_read(c as i64, on);
+                a.track_series(on);
                 a.show_series();
                 a.load_library();
             })
@@ -398,6 +404,7 @@ impl App {
         b.on_mark_below(|c| {
             with(move |a| {
                 let _ = a.db.set_read_below(c as i64);
+                a.track_series(true);
                 a.show_series();
                 a.load_library();
             })
@@ -514,6 +521,7 @@ impl App {
         self.close_catalog();
         self.b().set_tab(i);
         self.show_downloads();
+        self.track_look();
         match i {
             1 if self.b().get_explore_tab() == 1 => self.refresh_available(),
             3 => {
@@ -557,6 +565,7 @@ impl App {
 
     fn close_series(&mut self) {
         self.opening += 1;
+        self.track_close();
         if let Some(s) = self.series.take() {
             s.cancel.cancel();
         }
@@ -747,7 +756,7 @@ impl App {
 
     // Home and library
 
-    fn load_library(&mut self) {
+    pub fn load_library(&mut self) {
         self.present_library(self.db.library().unwrap_or_default(), self.db.reading(self.anime, 8).unwrap_or_default(), self.library_newest());
     }
 
@@ -1469,7 +1478,11 @@ impl App {
     fn got_series(&mut self, id: i64, cancel: Cancel, got: Result<Value, String>) {
         let saved = got.and_then(|v| {
             let chapters = v["chapters"].as_array().cloned().unwrap_or_default();
-            self.db.update_manga(id, &v["manga"], &chapters).map_err(|e| format!("Your library could not be saved: {e}"))
+            let last = last_chapter(self.db.raw(), id);
+            self.db
+                .update_manga(id, &v["manga"], &chapters)
+                .and_then(|_| reached(self.db.raw(), id, last))
+                .map_err(|e| format!("Your library could not be saved: {e}"))
         });
         // Another series may be on screen by now.
         if cancel.is_cancelled() || self.series.as_ref().is_none_or(|s| s.manga.id != id) {
@@ -1481,7 +1494,7 @@ impl App {
         let b = self.b();
         b.set_series_busy(false);
         match saved {
-            Ok(()) => {
+            Ok(_) => {
                 self.show_series();
                 self.load_library();
             }
