@@ -38,6 +38,23 @@ pub fn size_of(path: &Path) -> Option<(u32, u32)> {
     ok.then_some((s.width as u32, s.height as u32))
 }
 
+/// Decodes a whole picture to be sure it is one, and says which kind.
+pub fn kind(path: &Path) -> Result<&'static str, String> {
+    let kind = ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.format();
+    let _turn = turn(path);
+    if size_of(path).is_none() {
+        return Err("The site did not send a picture that can be shown.".into());
+    }
+    open(path)?;
+    match kind {
+        Some(image::ImageFormat::Jpeg) => Ok("jpg"),
+        Some(image::ImageFormat::Png) => Ok("png"),
+        Some(image::ImageFormat::WebP) => Ok("webp"),
+        Some(image::ImageFormat::Gif) => Ok("gif"),
+        _ => Err("The site did not send a picture that can be shown.".into()),
+    }
+}
+
 /// Resizes the part (x, y, w, h) of `src` to `to`.
 fn resize(src: &image::RgbaImage, part: (f64, f64, f64, f64), to: (u32, u32)) -> Result<Pixels, String> {
     let err = |e: &dyn std::fmt::Display| format!("This picture cannot be shown ({e})");

@@ -2,6 +2,7 @@
 //! window's thread; slow work goes to the pools and comes back with `post`.
 
 use crate::db::{Chapter, Db, Extension, Manga, Source, now};
+use crate::downloads::Downloads;
 use crate::grid::{Cover, Covers, Entry, GridModel, card, letter, want};
 use crate::host::{Cancel, ExtFile, Host, friendly, is_cancelled};
 use crate::sitecheck;
@@ -62,7 +63,9 @@ pub fn start(app: App) {
 pub fn end() {
     if let Some(mut app) = APP.with(|cell| cell.borrow_mut().take()) {
         app.save_window();
+        app.end_downloads();
         app.close_player();
+        app.close_reader();
         app.check.close();
         app.host.stop();
     }
@@ -114,6 +117,9 @@ pub struct App {
     pub reader: Option<Reader>,
     pub player: Option<Player>,
     pub player_turn: u64,
+    pub downs: Downloads,
+    /// Changes with every chapter opened and every page left: an answer about an earlier one is dropped.
+    pub opening: u64,
     /// Episodes opened by themselves one after the other without being watched.
     pub unwatched: u32,
     pub upscaling: i32,
@@ -185,6 +191,8 @@ impl App {
             reader: None,
             player: None,
             player_turn: 0,
+            downs: Default::default(),
+            opening: 0,
             unwatched: 0,
             upscaling: 0,
             card: None,
@@ -257,6 +265,7 @@ impl App {
         self.load_extensions();
         self.load_repos();
         self.load_library();
+        self.begin_downloads();
 
         // Old files leave while nobody is waiting.
         let known: HashSet<String> = self.exts.values().map(|e| e.file.clone()).collect();
@@ -491,6 +500,7 @@ impl App {
             self.refresh_series();
         }
         self.cover_failed.clear();
+        self.retry_checked_downloads();
         self.retry_failed(message);
         if self.player.is_some() && self.ui.global::<PlayerUi>().get_error() == message {
             self.retry_video();
@@ -503,6 +513,7 @@ impl App {
         self.close_series();
         self.close_catalog();
         self.b().set_tab(i);
+        self.show_downloads();
         match i {
             1 if self.b().get_explore_tab() == 1 => self.refresh_available(),
             3 => {
@@ -545,6 +556,7 @@ impl App {
     }
 
     fn close_series(&mut self) {
+        self.opening += 1;
         if let Some(s) = self.series.take() {
             s.cancel.cancel();
         }
@@ -1344,10 +1356,15 @@ impl App {
         }
     }
 
-    fn show_series(&mut self) {
+    pub fn series_id(&self) -> Option<i64> {
+        self.series.as_ref().map(|s| s.manga.id)
+    }
+
+    pub fn show_series(&mut self) {
         let Some(id) = self.series.as_ref().map(|s| s.manga.id) else { return };
         let Ok(Some(m)) = self.db.manga(id) else { return };
         let all = self.db.chapters(id).unwrap_or_default();
+        let marks = self.download_marks(id);
         let left = all.iter().filter(|c| !c.read).count();
         let next = self.db.next_to_read(id).ok().flatten();
         let started = all.iter().any(|c| c.read || c.page > 0);
@@ -1378,11 +1395,13 @@ impl App {
             has_backdrop: same,
             backdrop: if same { old.backdrop } else { Image::default() },
             favorite: m.favorite,
+            anime: m.anime,
             action: action.into(),
             unread: if all.is_empty() { String::new() } else if left == 0 { if m.anime { "All seen" } else { "All read" }.into() } else { format!("{left} to {}", if m.anime { "watch" } else { "read" }) }.into(),
         });
         b.set_chapter_count(all.len() as i32);
-        let rows: Vec<ChapterItem> = all.iter().map(|c| chapter_row(c, m.anime)).collect();
+        b.set_series_saved(marks.values().filter(|m| m.0 == 3).count() as i32);
+        let rows: Vec<ChapterItem> = all.iter().map(|c| chapter_row(c, m.anime, marks.get(&c.id).copied().unwrap_or_default())).collect();
         let kept = self.chapters.row_count() == rows.len() && self.chapters.iter().zip(&rows).all(|(a, b)| a.id == b.id);
         if kept {
             for (i, r) in rows.into_iter().enumerate() {
@@ -1487,6 +1506,21 @@ impl App {
     }
 }
 
+#[cfg(feature = "testkit")]
+impl App {
+    /// A series made up on the spot, and opened: {"title", "anime", "chapters": [names, newest first]}.
+    pub fn seed(&mut self, v: &Value) {
+        let title = v["title"].as_str().unwrap_or("Test");
+        let anime = v["anime"] == true;
+        let m = self.db.open_manga("1", anime, &json!({ "url": format!("/{title}"), "title": title })).unwrap();
+        let list: Vec<Value> = v["chapters"].as_array().into_iter().flatten().enumerate().map(|(i, c)| json!({ "url": format!("/{title}/{i}"), "name": c })).collect();
+        self.db.update_manga(m.id, &json!({ "title": title }), &list).unwrap();
+        let _ = self.db.set_favorite(m.id, true);
+        self.load_library();
+        self.open_series(m.id);
+    }
+}
+
 fn b_open(ui: &AppWindow) {
     ui.global::<Backend>().set_series_open(true);
 }
@@ -1499,13 +1533,15 @@ fn entry(m: &Manga) -> Entry {
     Entry { id: m.id as i32, title: m.title.clone(), source: m.source.clone(), cover: m.cover.clone(), ..Default::default() }
 }
 
-fn chapter_row(c: &Chapter, anime: bool) -> ChapterItem {
+fn chapter_row(c: &Chapter, anime: bool, (down, part): (i32, f32)) -> ChapterItem {
     let info: Vec<String> = [day(c.date), c.scanlator.clone()].into_iter().filter(|s| !s.is_empty() && s != "Unknown").collect();
     ChapterItem {
         id: c.id as i32,
         name: if c.name.trim().is_empty() { if anime { "Episode" } else { "Chapter" }.into() } else { c.name.trim().into() },
         info: info.join(" · ").into(),
         read: c.read,
+        down,
+        part,
         progress: if anime && !c.read && c.page > 0 && c.pages > 0 {
             format!("{} min left", (c.pages - c.page + 59) / 60)
         } else if !c.read && c.page > 0 && c.pages > 0 { format!("Page {} of {}", c.page + 1, c.pages) } else { String::new() }.into(),

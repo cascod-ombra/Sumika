@@ -1,7 +1,7 @@
 import { Theme, Icon, Mark } from "theme.slint";
 import { Icons, Drawing } from "icons.slint";
 import { Backend, Player } from "backend.slint";
-import { HomeScreen, LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, SettingsScreen, RepoSheet, SourceSheet } from "screens.slint";
+import { HomeScreen, LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, SettingsScreen, DownloadsScreen, RepoSheet, SourceSheet, QuestionSheet } from "screens.slint";
 import { ReaderScreen } from "reader.slint";
 import { PlayerScreen } from "player.slint";
 import { Button } from "parts.slint";
@@ -66,7 +66,8 @@ export component AppWindow inherits Window {
             }
             if e.text == Key.F11 { Backend.toggle-fullscreen(); return accept; }
             if e.text == Key.Escape {
-                if Backend.about { Backend.about = false; }
+                if Backend.question != "" { Backend.question = ""; }
+                else if Backend.about { Backend.about = false; }
                 else if Backend.settings-sheet { Backend.close-settings(); }
                 else if Backend.repo-sheet > 0 { Backend.repo-sheet = 0; }
                 else if Player.menu != "" { Player.open-menu(""); }
@@ -94,7 +95,7 @@ export component AppWindow inherits Window {
                 if e.text == " " { return Backend.reader-key(e.modifiers.shift ? "pageup" : "pagedown") ? accept : reject; }
                 return Backend.reader-key(e.text) ? accept : reject;
             }
-            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 && !Backend.about { Backend.back(); return accept; }
+            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 && Backend.question == "" && !Backend.about { Backend.back(); return accept; }
             reject
         }
         if !Backend.reader-open && !Player.open: HorizontalLayout {
@@ -111,6 +112,7 @@ export component AppWindow inherits Window {
                     NavItem { index: 0; narrow: root.narrow; text: "Home"; icon: Icons.home; solid: Icons.home-solid; }
                     NavItem { index: 1; narrow: root.narrow; text: "Explore"; icon: Icons.compass; solid: Icons.compass-solid; }
                     NavItem { index: 2; narrow: root.narrow; text: "Library"; icon: Icons.library; solid: Icons.library-solid; }
+                    NavItem { index: 4; narrow: root.narrow; text: "Downloads"; icon: Icons.download; solid: Icons.download; }
                     NavItem { index: 3; narrow: root.narrow; text: "Settings"; icon: Icons.settings; solid: Icons.settings-solid; }
                 }
                 about := Rectangle {
@@ -132,6 +134,7 @@ export component AppWindow inherits Window {
                 if Backend.tab == 1 && !Backend.catalog-open && !Backend.series-open: ExploreScreen { width: 100%; height: 100%; }
                 if Backend.tab == 2 && !Backend.series-open: LibraryScreen { width: 100%; height: 100%; }
                 if Backend.tab == 3 && !Backend.series-open: SettingsScreen { width: 100%; height: 100%; }
+                if Backend.tab == 4 && !Backend.series-open: DownloadsScreen { width: 100%; height: 100%; }
                 // Kept alive under the series, so the place in the list is not lost.
                 if Backend.catalog-open: CatalogScreen { width: 100%; height: 100%; }
                 if Backend.series-open: SeriesScreen { width: 100%; height: 100%; }
@@ -143,6 +146,7 @@ export component AppWindow inherits Window {
         if Backend.settings-sheet: SourceSheet { width: 100%; height: 100%; }
         if Backend.about: AboutSheet { width: 100%; height: 100%; }
         if BackupUi.title != "": BackupSheet { width: 100%; height: 100%; }
+        if Backend.question != "": QuestionSheet { width: 100%; height: 100%; }
         if Backend.toast != "": Rectangle {
             y: parent.height - self.height - 28px;
             width: min(note.preferred-width + 44px, parent.width - 60px); height: note.preferred-height + 24px;

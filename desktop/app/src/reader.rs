@@ -3,6 +3,7 @@
 
 use crate::app::{App, post, with};
 use crate::db::{Chapter, Manga};
+use crate::downloads::Found;
 use crate::host::{Cancel, ExtFile, friendly, is_cancelled};
 use crate::layout::{Layout, Mode, Rect, single, strip};
 use crate::{Backend, ReaderItem, pictures};
@@ -39,6 +40,8 @@ struct Page {
     decoding: Option<(u32, u32)>,
 }
 
+const NOT_THERE: &str = "This page is no longer on the disk, or cannot be read. Delete the chapter and download it again.";
+
 impl Page {
     fn size(&self) -> Option<(u32, u32)> {
         if let Fetch::Here(w, h) = self.fetch { Some((w, h)) } else { None }
@@ -64,6 +67,8 @@ pub struct Reader {
     scroll: (f32, f32),
     target: (f32, f32),
     dir: PathBuf,
+    /// The pages, when the chapter is saved on this PC: nothing is asked to the source.
+    own: Option<Vec<PathBuf>>,
     cancel: Cancel,
     items: Rc<VecModel<ReaderItem>>,
     /// (page, piece) of each row of `items`, in order.
@@ -85,7 +90,7 @@ impl Drop for Reader {
 }
 
 /// Where the pages come from, without what follows "?": often a key that changes every time.
-fn addresses(list: &Value) -> Vec<String> {
+pub fn addresses(list: &Value) -> Vec<String> {
     let path = |v: &Value| v.as_str().unwrap_or_default().split('?').next().unwrap_or_default().to_string();
     list.as_array().into_iter().flatten().map(|p| path(&p["url"]) + " " + &path(&p["imageUrl"])).collect()
 }
@@ -106,19 +111,36 @@ pub fn around(all: &[Chapter], id: i64) -> (Option<Chapter>, Option<Chapter>) {
 impl App {
     pub fn read(&mut self, manga: i64, chapter: i64) {
         let (Ok(Some(m)), Ok(Some(c)), Ok(all)) = (self.db.manga(manga), self.db.chapter(chapter), self.db.chapters(manga)) else { return };
-        if m.anime {
-            return self.watch(m, c, &all);
+        self.opening += 1;
+        match self.saved(chapter) {
+            Some(d) => self.find_saved(d, move |a, files| a.open_chapter(m, c, all, files)),
+            None => self.open_chapter(m, c, all, Found::Missing),
         }
-        let b = self.ui.global::<Backend>();
-        let Some(ext) = self.ext_of(&m.source) else {
-            self.toast(&friendly("NO_SOURCE"));
+    }
+
+    fn open_chapter(&mut self, m: Manga, c: Chapter, all: Vec<Chapter>, files: Found) {
+        let own = match files {
+            Found::Video(v) => return self.watch(m, c, &all, Some(*v)),
+            _ if m.anime => return self.watch(m, c, &all, None),
+            Found::Pages(p) => Some(p),
+            Found::Missing => None,
+        };
+        let chapter = c.id;
+        let Some(ext) = self.ext_of(&m.source).or_else(|| own.is_some().then(ExtFile::default)) else {
+            // Otherwise it was already said that its files are missing.
+            if self.saved(chapter).is_none() {
+                self.toast(&friendly("NO_SOURCE"));
+            }
             return;
         };
         let (next, previous) = around(&all, chapter);
         self.session += 1;
         let mode = Mode::from_stored(m.mode.unwrap_or(self.default_mode.stored()));
         let old = self.reader.take();
+        self.left(old.as_ref().filter(|o| o.chapter.id != chapter));
+        let b = self.ui.global::<Backend>();
         let r = Reader {
+            own,
             session: self.session,
             dir: self.paths.chapter(&m.source, &c.url),
             manga: m,
@@ -168,6 +190,10 @@ impl App {
         b.set_reader_error("".into());
         b.set_reader_busy(true);
         let Some(r) = &self.reader else { return };
+        if let Some(own) = &r.own {
+            let (session, list) = (r.session, own.iter().map(|_| json!({})).collect());
+            return self.got_pages(session, Ok(Value::Array(list)));
+        }
         let (host, ext, cancel, session) = (self.host.clone(), r.ext.clone(), r.cancel.clone(), r.session);
         let source = r.manga.source.clone();
         let list = r.dir.join("pages.json");
@@ -271,7 +297,17 @@ impl App {
             if !matches!(r.pages[i].fetch, Fetch::Waiting) {
                 continue;
             }
-            let file = r.dir.join(format!("{i:04}"));
+            let file = r.file(i);
+            if r.own.is_some() {
+                // Wherever the person chose: it may be slow.
+                running += 1;
+                r.pages[i].fetch = Fetch::Running;
+                self.net.run(move || {
+                    let got = pictures::size_of(&file).ok_or_else(|| NOT_THERE.to_string());
+                    post(move |app| app.got_page(session, i, got));
+                });
+                continue;
+            }
             if let Some((w, h)) = pictures::size_of(&file) {
                 r.pages[i].fetch = Fetch::Here(w, h);
                 r.known(i);
@@ -310,7 +346,7 @@ impl App {
                     continue;
                 }
                 p.decoding = Some(to);
-                let file = r.dir.join(format!("{i:04}"));
+                let file = r.file(i);
                 self.cpu.run(move || {
                     let got = pictures::page(&file, to, PIECE);
                     post(move |app| app.got_picture(session, i, to, got));
@@ -348,7 +384,9 @@ impl App {
             Ok(_) => {}
             Err(e) => {
                 // A damaged file: out of the way, so "Try again" downloads it anew.
-                let _ = std::fs::remove_file(r.dir.join(format!("{i:04}")));
+                if r.own.is_none() {
+                    let _ = std::fs::remove_file(r.dir.join(format!("{i:04}")));
+                }
                 p.fetch = Fetch::Failed(e);
             }
         }
@@ -596,11 +634,20 @@ impl App {
         }
     }
 
+    /// A chapter is left behind for another one, or for good.
+    fn left(&mut self, r: Option<&Reader>) {
+        if let Some(id) = r.filter(|r| r.own.is_some() && r.saved.is_some_and(|s| s.1)).map(|r| r.chapter.id) {
+            self.after_saved(id);
+        }
+    }
+
     pub fn close_reader(&mut self) {
+        self.opening += 1;
         let Some(r) = self.reader.take() else { return };
         let b = self.ui.global::<Backend>();
         b.set_reader_open(false);
         b.set_reader_items(ModelRc::default());
+        self.left(Some(&r));
         drop(r);
         self.set_fullscreen(false);
         self.after_reading();
@@ -612,6 +659,13 @@ fn with_fullscreen(app: &mut App) {
 }
 
 impl Reader {
+    fn file(&self, i: usize) -> PathBuf {
+        match &self.own {
+            Some(own) => own.get(i).cloned().unwrap_or_default(),
+            None => self.dir.join(format!("{i:04}")),
+        }
+    }
+
     fn relayout(&mut self) {
         self.layout = if self.mode == Mode::Strip {
             let sizes: Vec<_> = self.pages.iter().map(Page::size).collect();
