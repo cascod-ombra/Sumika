@@ -10,7 +10,7 @@ use crate::paths::short_hash;
 use crate::pictures;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -45,7 +45,7 @@ pub enum Stop {
 }
 
 pub enum Step {
-    Folder(String),
+    Folder(String, std::sync::mpsc::Sender<()>),
     /// Done and total, in pages or in thousandths; bytes so far.
     Progress(i64, i64, i64),
 }
@@ -56,6 +56,8 @@ pub struct Job {
     pub title: String,
     /// Folder of an earlier try, or empty.
     pub dir: String,
+    /// Folders may be missing from the disk but still in the library.
+    pub taken: Vec<String>,
     /// What the library knows of it.
     pub info: Value,
     /// The folder for downloads, and whether it is the one inside the data of the app.
@@ -202,7 +204,8 @@ pub fn name_room(root: &Path) -> Option<usize> {
 }
 
 fn folder(job: &Job) -> Result<PathBuf, Stop> {
-    if !job.dir.is_empty() {
+    let taken: HashSet<_> = job.taken.iter().map(|d| d.to_lowercase()).collect();
+    if !job.dir.is_empty() && !taken.contains(&job.dir.to_lowercase()) {
         let d = PathBuf::from(&job.dir);
         if !d.is_dir() {
             if !d.ancestors().nth(2).is_some_and(Path::is_dir) {
@@ -224,9 +227,18 @@ fn folder(job: &Job) -> Result<PathBuf, Stop> {
     let name = safe_name(&job.chapter.name, max, if job.anime { "Episode" } else { "Chapter" });
     for n in 1..1000 {
         let d = series.join(if n == 1 { name.clone() } else { format!("{name} ({n})") });
+        if taken.contains(&d.to_string_lossy().to_lowercase()) {
+            continue;
+        }
         match std::fs::create_dir(&d) {
             Ok(()) => {
-                (job.tell)(Step::Folder(d.to_string_lossy().into_owned()));
+                // Leave no files behind if the app closes before the library knows their folder.
+                let (known, wait) = std::sync::mpsc::channel();
+                (job.tell)(Step::Folder(d.to_string_lossy().into_owned(), known));
+                if wait.recv().is_err() {
+                    let _ = std::fs::remove_dir(&d);
+                    return Err(Stop::Cancelled);
+                }
                 return Ok(d);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
@@ -303,9 +315,11 @@ pub enum Stuck {
 
 /// Deletes a saved chapter, waiting for whoever still has a file open. The folders go if they are empty.
 pub fn remove(dir: &Path, info: &Value) -> Result<(), Stuck> {
-    if !dir.is_dir() {
-        let there = dir.ancestors().nth(2).is_some_and(Path::is_dir);
-        return if there { Ok(()) } else { Err(Stuck::Away(format!("The folder {} cannot be reached, so nothing was deleted. If it is on another disk, connect it, then delete again.", dir.display()))) };
+    match dir.metadata() {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return Err(Stuck::Away(format!("{} is not a folder, so nothing was deleted.", dir.display()))),
+        Err(e) if e.kind() == ErrorKind::NotFound && dir.ancestors().nth(2).is_some_and(Path::is_dir) => return Ok(()),
+        Err(e) => return Err(Stuck::Away(format!("The folder {} cannot be reached ({e}). Nothing was deleted. Check the disk and folder permissions, then try again.", dir.display()))),
     }
     let (mut why, mut left) = (None, Vec::new());
     for name in Mine::of(dir, info).names.take() {
@@ -422,7 +436,9 @@ impl Job {
     }
 
     fn asked(&self, cmd: &str, what: Value) -> Result<Vec<Value>, Stop> {
-        self.patient(|| (self.ask)(cmd, what.clone()).map_err(Oops::new)).map(|v| v.as_array().cloned().unwrap_or_default())
+        let v = self.patient(|| (self.ask)(cmd, what.clone()).map_err(Oops::new))?;
+        self.alive()?;
+        Ok(v.as_array().cloned().unwrap_or_default())
     }
 
     fn who(&self) -> Value {
@@ -439,7 +455,16 @@ impl Job {
         }
         let io = |e: Error| disk(&e, dir);
         // Pages are kept by number: if the site changed them, those already here are of no use.
-        let print = |list: &[Value]| short_hash(&crate::reader::addresses(&json!(list)).join("\n"));
+        let print = |list: &[Value]| {
+            let paths = crate::reader::addresses(&json!(list));
+            // A page or two may come twice. When most do, only the query tells the pages apart.
+            if paths.iter().collect::<HashSet<_>>().len() * 2 > paths.len() {
+                short_hash(&paths.join("\n"))
+            } else {
+                let full: Vec<_> = list.iter().map(|p| (&p["url"], &p["imageUrl"])).collect();
+                short_hash(&json!(full).to_string())
+            }
+        };
         let (note, now) = (dir.join(PRINT), print(&list));
         let same = std::fs::read_to_string(&note).is_ok_and(|p| p == now);
         let mut here: HashMap<usize, String> = HashMap::new();
@@ -523,14 +548,24 @@ impl Job {
         }
         // The one a first try was on goes first: its bytes are here.
         let old = Journal::read(&mine.dir.join("video.journal")).map(|j| j.head).unwrap_or_default();
-        let mut order: Vec<usize> = (0..servers.len()).collect();
-        order.sort_by_key(|i| old["server"] != servers[*i].as_str());
+        // By name, as the next answer may have another order; some have the same name, or none.
+        let mut order: Vec<(String, usize, usize)> = Vec::new();
+        for (at, name) in servers.iter().enumerate() {
+            order.push((name.clone(), servers[..at].iter().filter(|s| *s == name).count(), at));
+        }
+        order.sort_by_key(|o| old["server"] != o.0.as_str());
         order.truncate(SERVERS);
+        let find = |servers: &[String], (name, nth, at): &(String, usize, usize)| {
+            let known = servers.iter().any(|s| order.iter().any(|o| o.0 == *s));
+            // Names that change at every answer: by place.
+            if known { servers.iter().enumerate().filter(|s| s.1 == name).nth(*nth).map(|s| s.0) } else { Some(*at).filter(|at| *at < servers.len()) }
+        };
         let mut why = String::new();
-        for at in order {
+        for one in &order {
             let mut fresh = false;
-            loop {
-                match self.server(mine, at, &servers[at], &old) {
+            while let Some(at) = find(&servers, one) {
+                let name = servers[at].clone();
+                match self.server(mine, at, &name, &old) {
                     Ok(done) => {
                         // What other servers left half-way.
                         let _ = mine.drop_those(|n| n.ends_with(".part") || n.ends_with(".journal"));
@@ -538,11 +573,7 @@ impl Job {
                     }
                     Err(Stop::Expired(_)) if !fresh => {
                         fresh = true;
-                        let again = names(self.asked("servers", self.who())?);
-                        if again.get(at) != servers.get(at) {
-                            break;
-                        }
-                        servers = again;
+                        servers = names(self.asked("servers", self.who())?);
                     }
                     Err(Stop::Failed(e) | Stop::Expired(e)) => {
                         // What the best server said matters more than the last.
@@ -561,10 +592,10 @@ impl Job {
     fn server(&self, mine: &Mine, at: usize, server: &str, old: &Value) -> Result<(Value, i64), Stop> {
         let dir = mine.dir;
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-        let videos: Vec<Value> = match self.patient(|| (self.ask)("videos", json!({ "chapter": self.chapter.url, "server": at })).map_err(Oops::new)) {
+        let videos: Vec<Value> = match self.asked("videos", json!({ "chapter": self.chapter.url, "server": at })) {
             // The extension host was started again and forgot them.
             Err(Stop::Failed(e)) if e.contains("NO_SERVERS") => return Err(Stop::Expired("This server has no video.".into())),
-            v => v?.as_array().cloned().unwrap_or_default().into_iter().filter(|v| crate::player::on_the_web(&text(&v["url"]))).collect(),
+            v => v?.into_iter().filter(|v| crate::player::on_the_web(&text(&v["url"]))).collect(),
         };
         if videos.is_empty() {
             return Err(Stop::Failed("This server has no video.".into()));

@@ -356,9 +356,9 @@ impl App {
     /// short for the next one.
     fn left_video(&mut self, next: Option<i64>) {
         let on = |p: &Player| p.duration > 0.0 && p.position >= p.duration * CREDITS && next.is_some() && next == p.next.as_ref().map(|c| c.id);
-        let seen = self.player.take().filter(|p| p.own.is_some() && (p.ended || on(p)) && next != Some(p.chapter.id)).map(|p| p.chapter.id);
-        if let Some(id) = seen {
-            self.after_saved(id);
+        let seen = self.player.take().filter(|p| p.own.is_some() && (p.ended || on(p)) && next != Some(p.chapter.id)).map(|p| (p.manga.id, p.chapter.id));
+        if let Some((manga, id)) = seen {
+            self.after_saved(manga, id);
         }
     }
 
@@ -719,11 +719,10 @@ impl App {
             return;
         }
         p.saved = (at, seen);
-        let r = self.db.progress(p.chapter.id, at, p.duration as i64, seen);
-        let news = (seen && !p.chapter.read).then_some(p.chapter.manga);
-        p.chapter.read |= seen;
-        self.check(r);
-        if let Some(manga) = news {
+        let r = self.db.progress(p.manga.id, p.chapter.id, at, p.duration as i64, seen);
+        let news = (seen && !p.chapter.read).then_some(p.manga.id);
+        p.chapter.read |= seen && matches!(r, Ok(true));
+        if self.check(r) == Some(true) && let Some(manga) = news {
             self.track_finished(manga);
         }
     }

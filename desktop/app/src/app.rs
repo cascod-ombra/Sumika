@@ -303,7 +303,7 @@ impl App {
         b.on_toggle_fullscreen(|| with(|a| a.toggle_fullscreen()));
         b.on_fullscreen_off(|| with(|a| a.set_fullscreen(false)));
         b.on_resume(|m, c| with(move |a| {
-            if a.db.manga(m as i64).ok().flatten().is_some_and(|s| a.ext_of(&s.source).is_none()) {
+            if a.db.manga(m as i64).ok().flatten().is_some_and(|s| a.ext_of(&s.source).is_none()) && a.saved(c as i64).is_none() {
                 a.open_series(m as i64);
             } else {
                 a.read(m as i64, c as i64);
@@ -395,16 +395,18 @@ impl App {
         });
         b.on_mark_read(|c, on| {
             with(move |a| {
-                let _ = a.db.set_read(c as i64, on);
-                a.track_series(on);
+                if a.series_id().is_some_and(|m| a.db.set_read(m, c as i64, on).unwrap_or(false)) {
+                    a.track_series(on);
+                }
                 a.show_series();
                 a.load_library();
             })
         });
         b.on_mark_below(|c| {
             with(move |a| {
-                let new = a.db.set_read_below(c as i64).unwrap_or(0);
-                a.track_series(new > 0);
+                if a.series_id().is_some_and(|m| a.db.set_read_below(m, c as i64).unwrap_or(false)) {
+                    a.track_series(true);
+                }
                 a.show_series();
                 a.load_library();
             })
@@ -543,6 +545,7 @@ impl App {
         if anime == self.anime {
             return;
         }
+        self.opening += 1;
         self.anime = anime;
         let _ = self.db.set("kind", if anime { "anime" } else { "manga" });
         self.b().set_anime(anime);

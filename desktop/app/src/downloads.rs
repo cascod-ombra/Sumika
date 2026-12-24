@@ -30,8 +30,6 @@ const FAILED: i32 = 4;
 struct Running {
     cancel: Cancel,
     source: String,
-    /// Its folder, if it was made now.
-    dir: String,
     manga: i64,
     anime: bool,
     done: i64,
@@ -42,6 +40,8 @@ struct Running {
 #[derive(Default)]
 pub struct Downloads {
     running: HashMap<i64, Running>,
+    /// While restore holds the library, the rows stay waiting or leaving for the next start.
+    pending: Option<Vec<Box<dyn FnOnce(&mut App)>>>,
     paused: bool,
     /// Why the queue stopped by itself.
     trouble: String,
@@ -250,22 +250,47 @@ impl App {
 
     // The queue
 
+    pub fn hold_downloads(&mut self) {
+        self.downs.pending = Some(Vec::new());
+    }
+
+    fn write_download(&mut self, write: impl FnOnce(&mut App) + 'static) {
+        match &mut self.downs.pending {
+            Some(pending) => pending.push(Box::new(write)),
+            None => write(self),
+        }
+    }
+
+    pub fn release_downloads(&mut self) {
+        // Start nothing until all the results are in, including any reason to pause.
+        if let Some(pending) = &mut self.downs.pending {
+            for write in std::mem::take(pending) {
+                write(self);
+            }
+            self.downs.pending = None;
+            self.pump_downloads();
+        }
+    }
+
     /// Starts what can be started. With nothing to do it leaves nothing behind.
     pub fn pump_downloads(&mut self) {
+        if self.downs.pending.is_some() {
+            return;
+        }
         let together = self.number("downloads-together", 2).clamp(1, 3) as usize;
         if self.downs.paused || self.downs.running.len() >= together {
             return self.show_downloads();
         }
-        let waiting = self.db.downloads().unwrap_or_default().into_iter().filter(|d| d.kept == Kept::Waiting);
-        for mut d in waiting {
+        for (id, source) in self.db.waiting_downloads().unwrap_or_default() {
             if self.downs.running.len() >= together {
                 break;
             }
-            let same = self.downs.running.values().filter(|r| r.source == d.source).count();
-            if same >= SAME_SOURCE || self.downs.running.contains_key(&d.chapter) || self.downs.leaving.contains(&d.chapter) {
+            let same = self.downs.running.values().filter(|r| r.source == source).count();
+            if same >= SAME_SOURCE || self.downs.running.contains_key(&id) || self.downs.leaving.contains(&id) {
                 continue;
             }
-            let Ok(Some(c)) = self.db.chapter(d.chapter) else { continue };
+            let Ok(Some(mut d)) = self.db.download(id) else { continue };
+            let Ok(Some(c)) = self.db.chapter(id) else { continue };
             match self.ext_of(&d.source).or_else(pretend) {
                 Some(ext) => self.start_download(d, c, ext),
                 None => {
@@ -284,7 +309,8 @@ impl App {
     fn start_download(&mut self, d: Download, c: Chapter, ext: ExtFile) {
         let (cancel, id) = (Cancel::default(), d.chapter);
         let (root, standard) = self.downloads_folder();
-        self.downs.running.insert(id, Running { cancel: cancel.clone(), source: d.source.clone(), dir: String::new(), manga: d.manga, anime: d.anime, done: 0, total: 0, bytes: 0 });
+        let Some(taken) = self.check(self.db.download_dirs(Some(id))) else { return };
+        self.downs.running.insert(id, Running { cancel: cancel.clone(), source: d.source.clone(), manga: d.manga, anime: d.anime, done: 0, total: 0, bytes: 0 });
         let asker = (self.host.clone(), ext, d.source, cancel.clone());
         let painter = asker.clone();
         let job = Job {
@@ -292,6 +318,7 @@ impl App {
             anime: d.anime,
             title: d.title,
             dir: d.dir,
+            taken,
             info: d.info,
             root,
             standard,
@@ -325,17 +352,14 @@ impl App {
 
     fn download_step(&mut self, id: i64, s: Step) {
         match s {
-            Step::Folder(dir) => {
-                // Written again with the result: what is saved must always know where.
-                if let Some(r) = self.downs.running.get_mut(&id) {
-                    r.dir = dir.clone();
-                }
-                if let Ok(Some(mut d)) = self.db.download(id) {
+            Step::Folder(dir, known) => self.write_download(move |a| {
+                if let Ok(Some(mut d)) = a.db.download(id) {
                     d.dir = dir;
-                    let r = self.db.save_download(&d);
-                    self.check(r);
+                    if a.check(a.db.save_download(&d)).is_some() {
+                        let _ = known.send(());
+                    }
                 }
-            }
+            }),
             Step::Progress(done, total, bytes) => {
                 let Some(r) = self.downs.running.get_mut(&id) else { return };
                 (r.done, r.total, r.bytes) = (done, total, bytes);
@@ -355,13 +379,14 @@ impl App {
     }
 
     fn download_done(&mut self, id: i64, r: Result<(Value, i64), Stop>) {
+        self.write_download(move |a| a.finish_download(id, r));
+    }
+
+    fn finish_download(&mut self, id: i64, r: Result<(Value, i64), Stop>) {
         let ran = self.downs.running.remove(&id);
         let Ok(Some(mut d)) = self.db.download(id) else { return self.pump_downloads() };
         if let Some(r) = ran {
             (d.done, d.total, d.bytes) = (r.done, r.total, r.bytes);
-            if !r.dir.is_empty() {
-                d.dir = r.dir;
-            }
         }
         if self.downs.leaving.contains(&id) {
             self.erase(d);
@@ -475,7 +500,7 @@ impl App {
 
     /// After a site's check: what it stopped goes on.
     pub fn retry_checked_downloads(&mut self) {
-        self.retry_downloads(|d| sitecheck::is_check(&d.error));
+        self.write_download(|a| a.retry_downloads(|d| sitecheck::is_check(&d.error)));
     }
 
     // Deleting
@@ -502,6 +527,17 @@ impl App {
     pub fn remove_downloads(&mut self, list: Vec<i64>) {
         let mut all = self.db.downloads_in(&list).unwrap_or_default();
         all.retain(|d| !self.downs.leaving.contains(&d.chapter));
+        if all.iter().any(|d| !d.dir.is_empty()) {
+            // Older versions could give two rows the same folder. Leave its files alone.
+            let Some(dirs) = self.check(self.db.download_dirs(None)) else { return };
+            let mut seen = HashSet::new();
+            let shared: HashSet<_> = dirs.iter().map(|d| d.to_lowercase()).filter(|d| !seen.insert(d.clone())).collect();
+            for d in &mut all {
+                if shared.contains(&d.dir.to_lowercase()) {
+                    d.dir.clear();
+                }
+            }
+        }
         let (files, none): (Vec<_>, Vec<_>) = all.into_iter().partition(|d| !d.dir.is_empty() || self.downs.running.contains_key(&d.chapter));
         // First in the library: if the app ends before the files are gone, the next start goes on.
         let mut going = files.clone();
@@ -523,7 +559,7 @@ impl App {
     fn erase(&self, d: Download) {
         self.cpu.run(move || {
             let r = if d.dir.is_empty() { Ok(()) } else { save::remove(Path::new(&d.dir), &d.info) };
-            post(move |a| a.erased(d, r));
+            post(move |a| a.write_download(move |a| a.erased(d, r)));
         });
     }
 
@@ -553,8 +589,8 @@ impl App {
     }
 
     /// Left behind after being read or seen to the end.
-    pub fn after_saved(&mut self, chapter: i64) {
-        if self.number("downloads-delete-read", 0) == 1 && self.db.download(chapter).ok().flatten().is_some_and(|d| d.kept == Kept::Done) {
+    pub fn after_saved(&mut self, manga: i64, chapter: i64) {
+        if self.number("downloads-delete-read", 0) == 1 && self.db.download(chapter).ok().flatten().is_some_and(|d| d.manga == manga && d.kept == Kept::Done) {
             self.remove_downloads(vec![chapter]);
         }
     }
@@ -806,6 +842,96 @@ mod tests {
 
     fn chapter(id: i64, name: &str, group: &str, read: bool) -> Chapter {
         Chapter { id, name: name.into(), scanlator: group.into(), read, ..Default::default() }
+    }
+
+    fn headless() {
+        use slint::platform::{Platform, WindowAdapter, software_renderer::MinimalSoftwareWindow};
+        struct Headless;
+        impl Platform for Headless {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(Default::default()))
+            }
+        }
+        slint::platform::set_platform(Box::new(Headless)).unwrap();
+    }
+
+    fn queued(root: &tempfile::TempDir) -> App {
+        use crate::{AppWindow, db::Db, paths::Paths};
+        let paths = Paths { data: root.path().into(), java: Default::default(), host_lib: Default::default(), video: Default::default(), notices: Default::default() };
+        let file = paths.dir("library.db");
+        let mut db = Db::open(&file).unwrap();
+        db.raw().busy_timeout(std::time::Duration::ZERO).unwrap();
+        let m = db.open_manga("s", false, &json!({"url": "/m"})).unwrap().id;
+        db.update_manga(m, &json!({}), &[json!({"url": "/1"}), json!({"url": "/2"})]).unwrap();
+        db.add_downloads(&[1, 2]).unwrap();
+        App::new(AppWindow::new().unwrap(), paths.into(), db)
+    }
+
+    #[test]
+    fn deleting_one_of_two_rows_sharing_a_folder_leaves_the_files() {
+        headless();
+        let root = tempfile::tempdir().unwrap();
+        let mut a = queued(&root);
+        let file = root.path().join("0001.png");
+        std::fs::write(&file, "mine").unwrap();
+        for mut d in a.db.downloads().unwrap() {
+            d.dir = root.path().to_string_lossy().into_owned();
+            if d.chapter == 2 {
+                d.dir = d.dir.to_uppercase();
+            }
+            d.kept = Kept::Done;
+            d.info = json!({"pages": ["0001.png"]});
+            a.db.save_download(&d).unwrap();
+        }
+        a.remove_downloads(vec![1]);
+        assert!(a.db.download(1).unwrap().is_none());
+        assert_eq!(a.db.download(2).unwrap().unwrap().kept, Kept::Done);
+        assert!(file.is_file());
+    }
+
+    #[test]
+    fn download_writes_wait_for_restore() {
+        headless();
+        for end in ["COMMIT", "ROLLBACK", "close"] {
+            let root = tempfile::tempdir().unwrap();
+            let mut a = queued(&root);
+            let file = a.paths.dir("library.db");
+            let mut two = a.db.download(2).unwrap().unwrap();
+            two.dir = root.path().join("Two").to_string_lossy().into_owned();
+            a.db.save_download(&two).unwrap();
+            let other = rusqlite::Connection::open(&file).unwrap();
+            a.hold_downloads();
+            other.execute_batch("BEGIN IMMEDIATE").unwrap();
+            let dir = root.path().join("One").to_string_lossy().into_owned();
+            let (known, wait) = std::sync::mpsc::channel();
+            a.download_step(1, Step::Folder(dir.clone(), known));
+            assert!(matches!(wait.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+            let result = if end == "ROLLBACK" { Err(Stop::Failed("No pages".into())) } else { Ok((json!({"pages": ["0001.png"]}), 100)) };
+            a.download_done(2, result);
+            a.pump_downloads();
+            assert!(!a.downs.paused);
+            assert!(a.db.download(1).unwrap().unwrap().dir.is_empty());
+            assert_eq!(a.db.waiting_downloads().unwrap().len(), 2);
+            if end == "close" {
+                drop(a);
+                drop(other);
+                assert!(wait.recv().is_err());
+                let db = crate::db::Db::open(&file).unwrap();
+                assert_eq!(db.waiting_downloads().unwrap().len(), 2);
+                continue;
+            }
+            other.execute_batch(end).unwrap();
+            a.downs.paused = true;
+            a.release_downloads();
+            wait.try_recv().unwrap();
+            assert_eq!(a.db.download(1).unwrap().unwrap().dir, dir);
+            let saved = a.db.download(2).unwrap().unwrap();
+            if end == "ROLLBACK" {
+                assert_eq!((saved.kept, saved.error.as_str()), (Kept::Failed, "No pages"));
+            } else {
+                assert_eq!((saved.kept, saved.bytes, saved.dir), (Kept::Done, 100, two.dir));
+            }
+        }
     }
 
     #[test]

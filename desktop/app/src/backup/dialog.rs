@@ -222,10 +222,14 @@ impl App {
                 let db = a.paths.dir("library.db");
                 let anime = a.ui.global::<Backend>().get_anime();
                 a.backup_status("Restoring backup…", "", true);
+                a.hold_downloads();
                 a.cpu.run(move || {
-                    if let Err(e) = merge(db, b, anime) {
+                    // Whatever happens in there, what waits must go on.
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| merge(db, b, anime)));
+                    if let Err(e) = r.unwrap_or(Err("Could not restore this backup. Nothing was changed.")) {
                         failed(e);
                     }
+                    post(App::release_downloads);
                 });
             })
         });
