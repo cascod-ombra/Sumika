@@ -20,6 +20,10 @@ export struct SeriesInfo {
     tags: [string], cover: image, ready: bool, backdrop: image, has-backdrop: bool,
     favorite: bool, action: string, unread: string, anime: bool,
 }
+export struct ReaderOptions {
+    layout: int, cover: bool, swap: bool, fit: int, crop: bool, background: int,
+    dim: int, grey: bool, invert: bool, gap: int, margin: int, speed: int, seconds: int,
+}
 export struct ReaderItem { page: int, x: length, y: length, w: length, h: length, img: image, ready: bool, error: string, end: bool }
 
 export global Backend {
@@ -173,6 +177,16 @@ export global Backend {
     callback question-yes();
 
     // Reader
+    in property <ReaderOptions> reader-options;
+    callback reader-option(string, int);
+    in property <int> reader-first;
+    in property <bool> reader-auto;
+    callback reader-advance(bool);
+    in property <[string]> reader-chapters;
+    in property <int> reader-index;
+    in-out property <int> reader-panel;
+    callback reader-jump(int);
+    callback reader-export(int, bool);
     in property <string> reader-title;
     in property <string> reader-chapter;
     in property <[ReaderItem]> reader-items;
@@ -180,7 +194,7 @@ export global Backend {
     in property <float> reader-y;
     in property <int> reader-page;
     in property <int> reader-pages;
-    in property <int> reader-mode; // 0 right to left, 1 left to right, 2 long strip
+    in property <int> reader-mode; // 0 right to left, 1 left to right, 2 vertical, 3 long strip
     in property <string> reader-zoom;
     in property <bool> reader-busy;
     in property <string> reader-error;

@@ -413,6 +413,7 @@ impl App {
                 a.load_library();
             })
         });
+        self.connect_reader_options();
         b.on_reader_size(|w, h| with(move |a| a.reader_size(w, h)));
         b.on_reader_scroll(|x, y, c| with(move |a| a.reader_wheel(x, y, c)));
         b.on_reader_press(|x, y| with(move |a| a.reader_press(x, y)));
@@ -450,8 +451,8 @@ impl App {
         });
         b.on_pick_default_mode(|i| {
             with(move |a| {
-                a.default_mode = [Mode::RightToLeft, Mode::LeftToRight, Mode::Strip][i.clamp(0, 2) as usize];
-                a.b().set_default_mode(i);
+                a.default_mode = Mode::from_stored(i.into());
+                a.b().set_default_mode(a.default_mode.index());
                 let _ = a.db.set("mode", &a.default_mode.stored().to_string());
             })
         });

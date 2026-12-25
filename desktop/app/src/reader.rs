@@ -1,14 +1,19 @@
 //! The reader: which pages to download, decode and keep, and what the mouse and keys do.
 //! It lives on the window's thread; downloads and pictures are made by the pools.
 
+mod export;
+mod options;
+mod render;
+
 use crate::app::{App, post, with};
 use crate::db::{Chapter, Manga};
 use crate::downloads::Found;
 use crate::host::{Cancel, ExtFile, friendly, is_cancelled};
-use crate::layout::{Layout, Mode, Rect, single, strip};
-use crate::{Backend, ReaderItem, pictures};
+use crate::layout::{Layout, Mode, Rect, paged, spread, strip};
+use crate::{Backend, ReaderItem, ReaderOptions, pictures};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -19,6 +24,8 @@ const TOGETHER: usize = 3;
 /// Height, in physical pixels, of the pieces a long page is cut into.
 const PIECE: u32 = 2048;
 const BARS: Duration = Duration::from_millis(2500);
+/// The least time between two page turns by the wheel or a held arrow.
+const TURN: Duration = Duration::from_millis(160);
 
 #[derive(Default)]
 enum Fetch {
@@ -29,6 +36,20 @@ enum Fetch {
     Failed(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Picture {
+    to: (u32, u32),
+    crop: bool,
+    grey: bool,
+    invert: bool,
+}
+
+struct Decoded {
+    picture: Picture,
+    area: render::Area,
+    pieces: Vec<pictures::Pixels>,
+}
+
 #[derive(Default)]
 struct Page {
     url: String,
@@ -36,8 +57,9 @@ struct Page {
     fetch: Fetch,
     /// Decoded pieces and the size they were made for.
     pics: Vec<Image>,
-    made_for: (u32, u32),
-    decoding: Option<(u32, u32)>,
+    made_for: Picture,
+    decoding: bool,
+    area: Option<render::Area>,
 }
 
 const NOT_THERE: &str = "This page is no longer on the disk, or cannot be read. Delete the chapter and download it again.";
@@ -57,12 +79,19 @@ pub struct Reader {
     next: Option<Chapter>,
     previous: Option<Chapter>,
     pub mode: Mode,
+    options: ReaderOptions,
+    chapters: Vec<i64>,
+    spread: Range<usize>,
+    /// Whether the sizes of the pages on disk were asked for, to put them two by two.
+    scanned: bool,
+    auto: Timer,
+    auto_tick: Instant,
     zoom: f32,
     view: (f32, f32),
     scale: f32,
     pages: Vec<Page>,
     layout: Layout,
-    /// Page shown in the page-by-page modes; `pages.len()` is the end card.
+    /// Page to keep in view when pairs change; `pages.len()` is the end card.
     current: usize,
     scroll: (f32, f32),
     target: (f32, f32),
@@ -142,7 +171,22 @@ impl App {
         let old = self.reader.take();
         self.left(old.as_ref().filter(|o| o.chapter.id != chapter));
         let b = self.ui.global::<Backend>();
+        let names = all
+            .iter()
+            .map(|c| if c.scanlator.is_empty() { c.name.clone() } else { format!("{} · {}", c.name, c.scanlator) }.into())
+            .collect::<Vec<slint::SharedString>>();
+        b.set_reader_chapters(ModelRc::new(VecModel::from(names)));
+        b.set_reader_index(all.iter().position(|c| c.id == chapter).unwrap_or_default() as i32);
+        b.set_reader_panel(0);
+        b.set_reader_auto(false);
+        b.set_reader_first(0);
         let r = Reader {
+            chapters: all.iter().map(|c| c.id).collect(),
+            options: b.get_reader_options(),
+            spread: 0..0,
+            scanned: false,
+            auto: Timer::default(),
+            auto_tick: Instant::now(),
             own,
             session: self.session,
             dir: self.paths.chapter(&m.source, &c.url),
@@ -238,28 +282,83 @@ impl App {
             b.set_reader_error("This chapter has no pages.".into());
             return;
         }
+        let start = if r.chapter.read { 0 } else { (r.chapter.page.max(0) as usize).min(list.len() - 1) };
+        if r.mode.pairs(r.options.layout, r.view) {
+            // A wide page anywhere before can change which two go together: look before showing them.
+            r.scanned = true;
+            let (files, cancel) = ((0..list.len()).map(|i| r.file(i)).collect::<Vec<_>>(), r.cancel.clone());
+            b.set_reader_busy(true);
+            self.net.run(move || {
+                let sizes = headers(&files, &cancel);
+                post(move |app| app.start_pages(session, list, start, sizes));
+            });
+        } else {
+            r.scanned = false;
+            self.start_pages(session, list, start, Vec::new());
+        }
+    }
+
+    fn start_pages(&mut self, session: u64, list: Vec<Value>, start: usize, sizes: Vec<(usize, u32, u32)>) {
+        let Some(r) = self.reader.as_mut().filter(|r| r.session == session) else { return };
+        let b = self.ui.global::<Backend>();
+        b.set_reader_busy(false);
         let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
         r.pages = list.iter().map(|p| Page { url: s(&p["url"]), image_url: s(&p["imageUrl"]), ..Default::default() }).collect();
+        for (i, w, h) in sizes {
+            r.pages[i].fetch = Fetch::Here(w, h);
+        }
         b.set_reader_pages(r.pages.len() as i32);
-        let start = if r.chapter.read { 0 } else { (r.chapter.page.max(0) as usize).min(r.pages.len() - 1) };
         r.current = start;
+        r.spread = r.spread_at(start);
         r.relayout();
         self.seek(start);
     }
 
+    /// The sizes read while the chapter was already open.
+    fn got_sizes(&mut self, session: u64, sizes: Vec<(usize, u32, u32)>) {
+        let Some(r) = self.reader.as_mut().filter(|r| r.session == session) else { return };
+        for (i, w, h) in sizes {
+            if let Some(p) = r.pages.get_mut(i)
+                && matches!(p.fetch, Fetch::Waiting)
+            {
+                p.fetch = Fetch::Here(w, h);
+                r.known(i);
+            }
+        }
+        // All that is on disk is known now: the pair on screen is chosen again, once.
+        let pair = r.spread_at(r.current);
+        if r.mode != Mode::Strip && pair != r.spread {
+            r.spread = pair;
+            r.relayout();
+            r.scroll = (r.start_x(), 0.0);
+            r.clamp();
+            r.target = r.scroll;
+        }
+        self.pump();
+    }
+
     /// Goes to a page at once.
     pub fn seek(&mut self, page: usize) {
-        let Some(r) = &mut self.reader else { return };
+        let Some(r) = &self.reader else { return };
         if r.pages.is_empty() {
             return;
         }
+        let page = page.min(r.pages.len());
+        let pair = r.spread_at(page);
+        self.go(page, pair);
+    }
+
+    /// Shows `page`, with `pair` on screen in the modes that turn pages.
+    fn go(&mut self, page: usize, pair: Range<usize>) {
+        let Some(r) = &mut self.reader else { return };
         r.glide.stop();
-        r.current = page.min(r.pages.len());
+        r.current = page;
+        r.spread = pair;
         if r.mode == Mode::Strip {
             r.scroll = (r.scroll.0, r.layout.scroll_to(r.current, r.view.1));
         } else {
             r.relayout();
-            r.scroll = (r.layout.max_scroll(r.view).0 / 2.0, 0.0);
+            r.scroll = (r.start_x(), 0.0);
         }
         r.clamp();
         r.target = r.scroll;
@@ -274,33 +373,26 @@ impl App {
         }
         let b = self.ui.global::<Backend>();
         let n = r.pages.len();
-        let (current, finished) = match r.mode {
-            Mode::Strip => r.layout.current(r.scroll.1, r.view.1),
-            _ => (r.current.min(n - 1), r.current + 1 >= n),
-        };
-        b.set_reader_x(r.scroll.0);
-        b.set_reader_y(r.scroll.1);
-        b.set_reader_page(current as i32);
-        // A last page still unknown does not count as read.
-        let finished = finished && r.pages[n - 1].size().is_some();
-        let state = (current, finished);
-        if r.pages[current].size().is_some() && r.saved != Some(state) {
-            r.saved = Some(state);
-            let written = self.db.progress(r.manga.id, r.chapter.id, current as i64, n as i64, finished).unwrap_or(false);
-            // Only what was not read yet is news for the accounts.
-            if written && finished && !r.chapter.read {
-                r.chapter.read = true;
-                let manga = r.manga.id;
-                self.track_finished(manga);
-                return self.pump();
-            }
+        // Two pages came into use while reading: the sizes on disk are read off the window's thread.
+        if !r.scanned && r.mode.pairs(r.options.layout, r.view) {
+            r.scanned = true;
+            let (session, cancel) = (r.session, r.cancel.clone());
+            let files = (0..n).map(|i| r.file(i)).collect::<Vec<_>>();
+            self.net.run(move || {
+                let sizes = headers(&files, &cancel);
+                post(move |app| app.got_sizes(session, sizes));
+            });
         }
-
+        let current = r.position().0;
         // Downloads: what is on screen, then ahead, then one behind.
         let session = r.session;
         let mut running = r.pages.iter().filter(|p| matches!(p.fetch, Fetch::Running)).count();
-        let wanted = (current..n.min(current + AHEAD + 1)).chain(current.checked_sub(1));
-        for i in wanted.collect::<Vec<_>>() {
+        let first = if r.mode == Mode::Strip { r.near(1.0).start.min(current) } else { r.spread.start.min(current) };
+        let until = if r.mode == Mode::Strip { r.near(1.0).end } else { r.spread.end };
+        // Behind: the pair before in full, or one page of a long strip.
+        let back = if r.mode == Mode::Strip { first.saturating_sub(1) } else { r.near(1.0).start };
+        let wanted = (first..n.min((current + AHEAD + 1).max(until))).chain((back..first).rev());
+        for i in wanted {
             if running >= TOGETHER {
                 break;
             }
@@ -338,28 +430,66 @@ impl App {
             });
         }
 
+        // Cached headers may have changed the spread or the strip.
+        let (current, finished) = r.position();
+        let first = if r.mode == Mode::Strip { current } else { r.spread.start.min(current) };
+        b.set_reader_x(r.scroll.0);
+        b.set_reader_y(r.scroll.1);
+        b.set_reader_first(first as i32);
+        b.set_reader_page(current as i32);
+        // A last page still unknown does not count as read.
+        let finished = finished && r.pages[n - 1].size().is_some();
+        let state = (current, finished);
+        if r.pages[first..=current].iter().all(|p| p.size().is_some()) && r.saved != Some(state) {
+            r.saved = Some(state);
+            let written = self.db.progress(r.manga.id, r.chapter.id, current as i64, n as i64, finished).unwrap_or(false);
+            // Only what was not read yet is news for the accounts.
+            if written && finished && !r.chapter.read {
+                r.chapter.read = true;
+                let manga = r.manga.id;
+                self.track_finished(manga);
+                return self.pump();
+            }
+        }
+
         // Pictures: a window and a half around what is seen; far ones are let go.
         let near = r.near(1.0);
         let keep = r.near(2.5);
         for i in 0..n {
             if !keep.contains(&i) {
                 r.pages[i].pics.clear();
-                r.pages[i].made_for = (0, 0);
+                r.pages[i].made_for = Picture::default();
             }
         }
         // While the size is still changing the old picture is stretched: decoding waits for `settle`.
         if !r.settle.running() {
-            for i in near.clone() {
-                let Some(to) = r.pixels(i) else { continue };
+            // The last job goes first: what is on screen is asked for last.
+            let shown = if r.mode == Mode::Strip { 0..0 } else { r.spread.clone() };
+            for i in near.clone().filter(|i| !shown.contains(i)).chain(shown.clone()) {
+                let Some(picture) = r.picture(i) else { continue };
                 let p = &mut r.pages[i];
-                if p.made_for == to || p.decoding == Some(to) {
+                if p.made_for == picture || p.decoding {
                     continue;
                 }
-                p.decoding = Some(to);
+                p.decoding = true;
+                let area = p.area;
+                let plan = (picture.crop && area.is_none()).then(|| r.plan(i));
                 let file = r.file(i);
                 self.cpu.run(move || {
-                    let got = pictures::page(&file, to, PIECE);
-                    post(move |app| app.got_picture(session, i, to, got));
+                    let got = render::guarded(|| {
+                        pictures::with_page(&file, |src| {
+                            let mut picture = picture;
+                            let area =
+                                if picture.crop { area.unwrap_or_else(|| render::borders(src)) } else { (0, 0, src.width(), src.height()) };
+                            if let Some(plan) = plan {
+                                picture.to = plan((area.2, area.3));
+                            }
+                            let mut pieces = pictures::pieces(src, area, picture.to, PIECE)?;
+                            render::colours(&mut pieces, picture.grey, picture.invert);
+                            Ok(Decoded { picture, area, pieces })
+                        })
+                    });
+                    post(move |app| app.got_picture(session, i, got));
                 });
             }
         }
@@ -379,25 +509,32 @@ impl App {
         self.pump();
     }
 
-    fn got_picture(&mut self, session: u64, i: usize, to: (u32, u32), got: Result<Vec<pictures::Pixels>, String>) {
+    fn got_picture(&mut self, session: u64, i: usize, got: Result<Decoded, String>) {
         let Some(r) = self.reader.as_mut().filter(|r| r.session == session) else { return };
-        let wanted = r.pixels(i);
-        let p = &mut r.pages[i];
-        if p.decoding == Some(to) {
-            p.decoding = None;
-        }
+        r.pages[i].decoding = false;
         match got {
-            Ok(pics) if wanted == Some(to) || p.pics.is_empty() => {
-                p.pics = pics.into_iter().map(Image::from_rgba8).collect();
-                p.made_for = to;
+            Ok(Decoded { picture, area, pieces }) => {
+                if picture.crop && r.pages[i].area.is_none() {
+                    r.pages[i].area = Some(area);
+                    if r.options.crop {
+                        r.known(i);
+                    }
+                }
+                if r.picture(i) == Some(picture) || r.pages[i].pics.is_empty() {
+                    let p = &mut r.pages[i];
+                    p.pics = pieces.into_iter().map(Image::from_rgba8).collect();
+                    p.made_for = picture;
+                }
             }
-            Ok(_) => {}
             Err(e) => {
-                // A damaged file: out of the way, so "Try again" downloads it anew.
                 if r.own.is_none() {
                     let _ = std::fs::remove_file(r.dir.join(format!("{i:04}")));
                 }
+                let p = &mut r.pages[i];
                 p.fetch = Fetch::Failed(e);
+                p.pics.clear();
+                p.area = None;
+                p.made_for = Picture::default();
             }
         }
         self.pump();
@@ -439,12 +576,18 @@ impl App {
     }
 
     pub fn pick_mode(&mut self, i: i32) {
-        let mode = [Mode::RightToLeft, Mode::LeftToRight, Mode::Strip][i.clamp(0, 2) as usize];
+        let mode = Mode::from_stored(i.into());
         let Some(r) = &mut self.reader else { return };
         if r.mode == mode {
             return;
         }
-        let at = if r.pages.is_empty() { 0 } else if r.mode == Mode::Strip { r.layout.current(r.scroll.1, r.view.1).0 } else { r.current };
+        let at = if r.pages.is_empty() {
+            0
+        } else if r.mode == Mode::Strip {
+            r.layout.current(r.scroll.1, r.view.1).0
+        } else {
+            r.current
+        };
         r.mode = mode;
         r.items.clear();
         r.keys.clear();
@@ -509,9 +652,12 @@ impl App {
         if step > 0 && r.current >= r.pages.len() {
             return self.step_chapter(1);
         }
-        let to = if step > 0 { r.current + 1 } else { r.current.saturating_sub(1) };
-        if to != r.current {
-            self.seek(to);
+        let to = if step > 0 { Some(r.spread.end) } else { r.spread.start.checked_sub(1) };
+        if let Some(to) = to
+            && to != r.current
+        {
+            let pair = r.range_of(to);
+            self.go(to, pair);
         }
     }
 
@@ -535,7 +681,7 @@ impl App {
             }
             return;
         }
-        if r.mode == Mode::Strip {
+        if r.mode == Mode::Strip || dy == 0.0 {
             return self.glide_by(-dx * 1.6, -dy * 1.6);
         }
         // Page by page: a zoomed page scrolls first and turns at its edge.
@@ -545,7 +691,7 @@ impl App {
             return self.glide_by(-dx * 1.6, -dy * 1.6);
         }
         r.wheel += dy;
-        if r.wheel.abs() >= 50.0 && r.last_turn.elapsed() > Duration::from_millis(160) {
+        if r.wheel.abs() >= 50.0 && r.last_turn.elapsed() > TURN {
             let step = if r.wheel < 0.0 { 1 } else { -1 };
             self.turn(step);
         }
@@ -576,11 +722,11 @@ impl App {
         }
     }
 
-    pub fn reader_release(&mut self, x: f32, _y: f32) {
+    pub fn reader_release(&mut self, x: f32, y: f32) {
         let Some(r) = &mut self.reader else { return };
         let Some((_, _, false)) = r.press.take() else { return };
         // A click: the sides move, the middle shows the bars.
-        let side = x / r.view.0;
+        let side = if r.mode == Mode::Vertical { y / r.view.1 } else { x / r.view.0 };
         if (0.33..=0.67).contains(&side) {
             let on = !self.ui.global::<Backend>().get_reader_bars();
             return self.show_bars(on);
@@ -591,7 +737,7 @@ impl App {
                 let page = r.view.1 * 0.85;
                 self.glide_by(0.0, if right { page } else { -page });
             }
-            Mode::LeftToRight => self.turn(if right { 1 } else { -1 }),
+            Mode::LeftToRight | Mode::Vertical => self.turn(if right { 1 } else { -1 }),
             Mode::RightToLeft => self.turn(if right { -1 } else { 1 }),
         }
     }
@@ -599,7 +745,10 @@ impl App {
     pub fn reader_key(&mut self, key: &str) -> bool {
         let Some(r) = &self.reader else { return false };
         let (mode, view, last) = (r.mode, r.view, r.pages.len().saturating_sub(1));
-        let tall = r.layout.max_scroll(r.view).1 > 1.0;
+        let max_y = r.layout.max_scroll(view).1;
+        let up = mode == Mode::Strip || r.target.1 > 1.0;
+        let down = mode == Mode::Strip || r.target.1 < max_y - 1.0;
+        let just_turned = r.last_turn.elapsed() <= TURN;
         match key {
             "f" | "F" => with_fullscreen(self),
             "n" | "N" => self.step_chapter(1),
@@ -609,8 +758,8 @@ impl App {
             "0" => self.zoom_by(0),
             "home" => self.seek(0),
             "end" => self.seek(last),
-            "up" if tall => self.glide_by(0.0, -130.0),
-            "down" if tall => self.glide_by(0.0, 130.0),
+            "up" if up => self.glide_by(0.0, -130.0),
+            "down" if down => self.glide_by(0.0, 130.0),
             "pageup" if mode == Mode::Strip => self.glide_by(0.0, -view.1 * 0.9),
             "pagedown" if mode == Mode::Strip => {
                 let at_end = self.reader.as_ref().is_some_and(|r| r.target.1 >= r.layout.max_scroll(r.view).1 - 1.0 && !r.pages.is_empty());
@@ -618,6 +767,8 @@ impl App {
             }
             "left" if mode == Mode::Strip => self.glide_by(-130.0, 0.0),
             "right" if mode == Mode::Strip => self.glide_by(130.0, 0.0),
+            // A held arrow must not run through the pages.
+            "up" | "down" if just_turned => {}
             "left" => self.turn(if mode == Mode::RightToLeft { 1 } else { -1 }),
             "right" => self.turn(if mode == Mode::RightToLeft { -1 } else { 1 }),
             "pagedown" | "down" => self.turn(1),
@@ -625,6 +776,51 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    fn advance(&mut self, on: bool) {
+        let Some(r) = &mut self.reader else { return };
+        let b = self.ui.global::<Backend>();
+        r.auto.stop();
+        b.set_reader_auto(false);
+        if !on || r.pages.is_empty() || (r.mode != Mode::Strip && r.spread.is_empty()) {
+            return;
+        }
+        r.glide.stop();
+        r.target = r.scroll;
+        r.auto_tick = Instant::now();
+        let period = if r.mode == Mode::Strip { Duration::from_millis(16) } else { Duration::from_secs(r.options.seconds as u64) };
+        let session = r.session;
+        r.auto.start(TimerMode::Repeated, period, move || with(move |a| a.advance_tick(session)));
+        b.set_reader_panel(0);
+        b.set_reader_auto(true);
+        self.show_bars(false);
+    }
+
+    fn advance_tick(&mut self, session: u64) {
+        let Some(r) = self.reader.as_mut().filter(|r| r.session == session && r.auto.running()) else { return };
+        let dt = r.auto_tick.elapsed().as_secs_f32().min(0.1);
+        r.auto_tick = Instant::now();
+        let visible = if r.mode == Mode::Strip { r.layout.between(r.scroll.1, r.scroll.1 + r.view.1) } else { r.spread.clone() };
+        if visible.clone().any(|i| matches!(r.pages[i].fetch, Fetch::Failed(_))) {
+            return self.advance(false);
+        }
+        if visible.clone().any(|i| r.pages[i].pics.is_empty()) {
+            return;
+        }
+        if r.mode != Mode::Strip {
+            if r.spread.end == r.pages.len() {
+                return self.advance(false);
+            }
+            return self.turn(1);
+        }
+        let max = r.layout.max_scroll(r.view).1;
+        r.scroll.1 = (r.scroll.1 + dt * r.options.speed as f32).min(max);
+        r.target = r.scroll;
+        if r.scroll.1 >= max {
+            self.advance(false);
+        }
+        self.pump();
     }
 
     /// Shows the bars for a while, or hides them.
@@ -656,6 +852,9 @@ impl App {
         let Some(r) = self.reader.take() else { return };
         let b = self.ui.global::<Backend>();
         b.set_reader_open(false);
+        b.set_reader_auto(false);
+        b.set_reader_panel(0);
+        b.set_reader_chapters(ModelRc::default());
         b.set_reader_items(ModelRc::default());
         self.left(Some(&r));
         drop(r);
@@ -664,8 +863,19 @@ impl App {
     }
 }
 
+/// Sizes of the pages already on disk, from their first bytes. Nothing is downloaded.
+fn headers(files: &[PathBuf], cancel: &Cancel) -> Vec<(usize, u32, u32)> {
+    let read = files.iter().enumerate().take_while(|_| !cancel.is_cancelled());
+    read.filter_map(|(i, f)| pictures::size_of(f).map(|(w, h)| (i, w, h))).collect()
+}
+
 fn with_fullscreen(app: &mut App) {
     app.toggle_fullscreen();
+}
+
+fn pixels((pw, ph): (u32, u32), r: Rect, scale: f32) -> (u32, u32) {
+    let to = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
+    if to.0 >= pw || to.1 >= ph { (pw, ph) } else { (to.0.max(1), to.1.max(1)) }
 }
 
 impl Reader {
@@ -676,12 +886,65 @@ impl Reader {
         }
     }
 
+    fn size(&self, i: usize) -> Option<(u32, u32)> {
+        let p = &self.pages[i];
+        if self.options.crop
+            && let Some((_, _, w, h)) = p.area
+        {
+            return Some((w, h));
+        }
+        p.size()
+    }
+
+    fn spread_at(&self, i: usize) -> Range<usize> {
+        spread(i, self.pages.len(), self.mode.pairs(self.options.layout, self.view), self.options.cover, |j| {
+            self.pages[j].size().is_some_and(|(w, h)| w > h)
+        })
+    }
+
+    /// What goes on screen with page `i`, taking nothing from the pair already there: turning never
+    /// shows a page twice and never jumps one, also after a late size moved the pairing.
+    fn range_of(&self, i: usize) -> Range<usize> {
+        if self.spread.contains(&i) {
+            return self.spread.clone();
+        }
+        let pair = self.spread_at(i);
+        if i >= self.spread.end { pair.start.max(self.spread.end)..pair.end } else { pair.start..pair.end.min(self.spread.start) }
+    }
+
+    fn reversed(&self) -> bool {
+        (self.mode == Mode::RightToLeft) != self.options.swap
+    }
+
+    fn start_x(&self) -> f32 {
+        let max = self.layout.max_scroll(self.view).0;
+        match self.spread.len() {
+            _ if self.mode == Mode::Strip => max / 2.0,
+            2 if self.reversed() => max,
+            1 if self.mode == Mode::RightToLeft => max,
+            _ => 0.0,
+        }
+    }
+
+    fn position(&self) -> (usize, bool) {
+        if self.mode == Mode::Strip {
+            self.layout.current(self.scroll.1, self.view.1)
+        } else {
+            (self.spread.end.saturating_sub(1), self.spread.end == self.pages.len())
+        }
+    }
+
+    fn paged(&self, range: Range<usize>) -> Layout {
+        let sizes: Vec<_> = range.map(|i| self.size(i)).collect();
+        paged(&sizes, self.view, self.zoom, self.scale, self.options.fit, self.reversed())
+    }
+
     fn relayout(&mut self) {
         self.layout = if self.mode == Mode::Strip {
-            let sizes: Vec<_> = self.pages.iter().map(Page::size).collect();
-            strip(&sizes, self.view, self.zoom, self.scale)
+            let sizes: Vec<_> = (0..self.pages.len()).map(|i| self.size(i)).collect();
+            strip(&sizes, self.view, self.zoom, self.scale, self.options.gap, self.options.margin)
         } else {
-            single(self.pages.get(self.current).and_then(Page::size), self.view, self.zoom, self.scale)
+            self.paged(self.spread.clone())
         };
     }
 
@@ -701,19 +964,36 @@ impl Reader {
             (i, (middle(self) - q.y) / q.h)
         });
         let at_top = self.scroll.1 <= 0.5;
-        let before = (self.view, self.zoom);
+        let before = (self.view, self.zoom, self.options.fit, self.options.swap, self.layout.width, self.spread.clone());
+        // The middle of the window, as a share of the whole page or pair.
+        let (w, h) = (self.layout.width, self.layout.height);
+        let centre = ((self.scroll.0 + self.view.0 / 2.0) / w, (self.scroll.1 + self.view.1 / 2.0) / h);
+        let rules = |r: &Reader| (r.mode.pairs(r.options.layout, r.view), r.options.cover);
+        let was = rules(self);
         change(self);
+        if rules(self) != was {
+            self.spread = self.spread_at(self.current);
+        }
         self.relayout();
         if let Some((i, part)) = anchor {
             let q = self.layout.rects[i];
             self.scroll.1 = if at_top { 0.0 } else { q.y + q.h * part - self.view.1 * 0.4 };
         }
-        if before != (self.view, self.zoom) {
-            self.scroll.0 = self.layout.max_scroll(self.view).0 / 2.0;
+        if before != (self.view, self.zoom, self.options.fit, self.options.swap, self.layout.width, self.spread.clone()) {
+            // Other pages start at their side; the same ones keep their middle where it was.
+            if w <= 0.0 || (self.mode != Mode::Strip && before.5 != self.spread) {
+                self.scroll.0 = self.start_x();
+            } else {
+                self.scroll.0 = centre.0 * self.layout.width - self.view.0 / 2.0;
+                if self.mode != Mode::Strip && !at_top {
+                    self.scroll.1 = centre.1 * self.layout.height - self.view.1 / 2.0;
+                }
+            }
             self.settle.start(TimerMode::SingleShot, Duration::from_millis(180), || with(|app| app.pump()));
         }
         self.clamp();
-        self.target = (self.scroll.0 + ahead.0, self.scroll.1 + ahead.1);
+        let max = self.layout.max_scroll(self.view);
+        self.target = ((self.scroll.0 + ahead.0).clamp(0.0, max.0), (self.scroll.1 + ahead.1).clamp(0.0, max.1));
     }
 
     /// The true size of a page is now known: the strip must not jump under the reader's eyes.
@@ -732,48 +1012,85 @@ impl Reader {
                 self.scroll.1 = new.y + (top - old.y) / old.h * new.h;
             }
             self.clamp();
-            self.target.1 = self.scroll.1 + ahead;
-        } else if i == self.current {
+            self.target.1 = (self.scroll.1 + ahead).clamp(0.0, self.layout.max_scroll(self.view).1);
+        } else if self.spread.contains(&i) {
+            // The pair on screen stays. Only a wide page in it splits it, and the first one remains.
+            let start = self.scroll.0 == self.start_x();
+            let split = self.spread.len() == 2 && self.pages[i].size().is_some_and(|(w, h)| w > h);
+            if split {
+                self.spread.end = self.spread.start + 1;
+                self.current = self.spread.start;
+            }
             self.relayout();
+            if start || split {
+                self.scroll.0 = self.start_x();
+            }
             self.clamp();
+            self.target = self.scroll;
         }
     }
 
     /// Pages within `far` windows of what is seen.
-    fn near(&self, far: f32) -> std::ops::Range<usize> {
+    fn near(&self, far: f32) -> Range<usize> {
         let n = self.pages.len();
         if self.mode == Mode::Strip {
             let h = self.view.1;
             return self.layout.between(self.scroll.1 - h * far * 0.6, self.scroll.1 + h * (1.0 + far));
         }
+        // Ready: the whole pair before and the whole pair after. Kept in memory: a few more.
+        if far <= 1.0 {
+            return self.range_of(self.spread.start.saturating_sub(1)).start..self.range_of(self.spread.end).end;
+        }
         let k = far.ceil() as usize;
-        self.current.saturating_sub(k)..(self.current + k + 1).min(n)
+        self.spread.start.saturating_sub(k)..(self.spread.end + k).min(n)
     }
 
     fn rect_of(&self, i: usize) -> Rect {
         if self.mode == Mode::Strip {
             self.layout.rects[i]
-        } else if i == self.current {
-            self.layout.rects[0]
+        } else if self.spread.contains(&i) {
+            self.layout.rects[i - self.spread.start]
         } else {
-            single(self.pages[i].size(), self.view, self.zoom, self.scale).rects[0]
+            let range = self.range_of(i);
+            let at = i - range.start;
+            self.paged(range).rects[at]
         }
     }
 
-    /// Physical pixels page `i` takes on screen, never more than it has.
-    fn pixels(&self, i: usize) -> Option<(u32, u32)> {
-        let (pw, ph) = self.pages[i].size()?;
-        let r = self.rect_of(i);
-        let to = ((r.w * self.scale).round() as u32, (r.h * self.scale).round() as u32);
-        Some(if to.0 >= pw || to.1 >= ph { (pw, ph) } else { (to.0.max(1), to.1.max(1)) })
+    fn picture(&self, i: usize) -> Option<Picture> {
+        let size = self.size(i)?;
+        Some(Picture {
+            to: pixels(size, self.rect_of(i), self.scale),
+            crop: self.options.crop,
+            grey: self.options.grey,
+            invert: self.options.invert,
+        })
+    }
+
+    /// The decoder can size a newly cropped page without opening the file twice.
+    fn plan(&self, i: usize) -> impl FnOnce((u32, u32)) -> (u32, u32) + Send + use<> {
+        let (view, zoom, scale, fit) = (self.view, self.zoom, self.scale, self.options.fit);
+        let width = (self.mode == Mode::Strip).then(|| self.layout.rects[i].w);
+        let range = self.range_of(i);
+        let at = i - range.start;
+        let mut sizes: Vec<_> = range.map(|j| self.size(j)).collect();
+        move |size| {
+            let rect = if let Some(w) = width {
+                Rect { w, h: w * size.1 as f32 / size.0 as f32, ..Default::default() }
+            } else {
+                sizes[at] = Some(size);
+                paged(&sizes, view, zoom, scale, fit, false).rects[at]
+            };
+            pixels(size, rect, scale)
+        }
     }
 
     /// Updates the rows of the screen, touching only those that changed: a row that stays keeps its
     /// picture on the graphics card.
-    fn show(&mut self, near: std::ops::Range<usize>) {
+    fn show(&mut self, near: Range<usize>) {
         let n = self.pages.len();
         let mut rows: Vec<((usize, usize), ReaderItem)> = Vec::new();
-        let visible = if self.mode == Mode::Strip { near } else if self.current < n { self.current..self.current + 1 } else { 0..0 };
+        let visible = if self.mode == Mode::Strip { near } else { self.spread.clone() };
         for i in visible {
             let (r, p) = (self.rect_of(i), &self.pages[i]);
             let base = ReaderItem { page: i as i32, x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() };
@@ -823,6 +1140,23 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_after_a_distant_wide_page_keeps_the_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..10).map(|i| dir.path().join(format!("{i:04}"))).collect();
+        // Page 4 is not on disk yet; 0 and 3 are wide.
+        for (i, f) in files.iter().enumerate().filter(|(i, _)| *i != 4) {
+            let (w, h) = if i == 0 || i == 3 { (32, 18) } else { (16, 24) };
+            image::RgbImage::new(w, h).save_with_format(f, image::ImageFormat::Png).unwrap();
+        }
+        let cancel = Cancel::default();
+        let sizes = headers(&files, &cancel);
+        assert_eq!(sizes.len(), 9);
+        assert_eq!(spread(9, 12, true, true, |i| sizes.iter().any(|&(p, w, h)| p == i && w > h)), 8..10);
+        cancel.cancel();
+        assert!(headers(&files, &cancel).is_empty());
+    }
 
     #[test]
     fn next_and_previous_skip_other_versions_of_the_same_chapter() {

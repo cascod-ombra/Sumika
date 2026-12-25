@@ -73,15 +73,18 @@ fn resize(src: &image::RgbaImage, part: (f64, f64, f64, f64), to: (u32, u32)) ->
     Ok(out)
 }
 
-/// A page at the size it takes on screen, cut in pieces no taller than `piece` (0 = whole): the
-/// strips of long comics can be taller than what can be drawn at once.
-pub fn page(path: &Path, to: (u32, u32), piece: u32) -> Result<Vec<Pixels>, String> {
+/// Keep the large image lock until the caller has finished with the source.
+pub fn with_page<T>(path: &Path, f: impl FnOnce(&image::RgbaImage) -> Result<T, String>) -> Result<T, String> {
     let _turn = turn(path);
-    let src = open(path)?;
-    let (sw, sh) = src.dimensions();
+    f(&open(path)?)
+}
+
+/// Resize the page and split it into pieces short enough for the renderer.
+pub fn pieces(src: &image::RgbaImage, area: (u32,u32,u32,u32), to: (u32, u32), piece: u32) -> Result<Vec<Pixels>, String> {
+    let (x, y, sw, sh) = area;
     // Small pages are enlarged here too, up to a sane size: resizing while drawing is coarse.
     let to = if to.0 as u64 * to.1 as u64 > MAX_SHOWN.max(sw as u64 * sh as u64) { (sw, sh) } else { (to.0.max(1), to.1.max(1)) };
-    let whole = resize(&src, (0.0, 0.0, sw as f64, sh as f64), to)?;
+    let whole = resize(src, (x as f64, y as f64, sw as f64, sh as f64), to)?;
     if piece == 0 || to.1 <= piece {
         return Ok(vec![whole]);
     }
@@ -177,6 +180,10 @@ impl Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page(path: &Path, to: (u32,u32), piece: u32) -> Result<Vec<Pixels>, String> {
+        with_page(path, |src| pieces(src, (0,0,src.width(),src.height()), to, piece))
+    }
 
     fn png(name: &str, w: u32, h: u32) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("sumika-{}-{name}.png", std::process::id()));
