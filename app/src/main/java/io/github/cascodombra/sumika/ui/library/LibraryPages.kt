@@ -60,13 +60,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.flowWithLifecycle
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.ui.common.DownloadControls
+import io.github.cascodombra.sumika.ui.common.DownloadPauseButton
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.data.CategoryEntity
 import io.github.cascodombra.sumika.data.categoryLinkMap
 import io.github.cascodombra.sumika.data.filterHiddenSeries
+import io.github.cascodombra.sumika.download.SeriesFiles
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
+import io.github.cascodombra.sumika.designsystem.components.GroupTitle
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.PageHeader
 import io.github.cascodombra.sumika.designsystem.components.SoftCard
@@ -77,7 +82,11 @@ import io.github.cascodombra.sumika.security.AppLock
 import io.github.cascodombra.sumika.security.findFragmentActivity
 import io.github.cascodombra.sumika.ui.common.MediaListRow
 import io.github.cascodombra.sumika.ui.format.TimeFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Full-screen page shell over the tabs: back arrow, title, optional actions, then the content. */
 @Composable
@@ -293,16 +302,38 @@ fun HistoryPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit, onRead: (Long) 
     }
 }
 
-/** Downloads: the queue with progress (cancel per chapter or all) and the space used. */
+/** Downloads: the queue with progress, then the chapters on the phone by series, with the space they use. */
 @Composable
-fun DownloadsPage(onBack: () -> Unit) {
+fun DownloadsPage(onBack: () -> Unit, onOpenManga: (Long) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as SumikaApplication
     val queue by app.downloads.queue.collectAsStateWithLifecycle()
     val downloaded by app.downloads.downloaded.collectAsStateWithLifecycle()
-    val size = remember(downloaded) { app.downloads.sizeBytes() }
+    var size by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var series by remember { mutableStateOf<List<DownloadedSeries>?>(null) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(downloaded) {
+        val disk = withContext(Dispatchers.IO) { app.downloads.onDisk() }
+        size = disk.values.sumOf { it.values.sum() }
+        combine(app.library.mangaByIds(disk.keys), app.library.chaptersByIds(disk.values.flatMap { it.keys })) { manga, chapters ->
+            downloadedSeries(disk, manga, chapters)
+        }.flowOn(Dispatchers.Default).flowWithLifecycle(lifecycle).collect { series = it }
+    }
+    // Until the hidden categories are known no series is drawn: a hidden one could show for a moment.
+    val hidden by remember { app.library.hiddenSeries() }.collectAsStateWithLifecycle(null)
+    val openSeries = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
+    var deleting by remember { mutableStateOf<DownloadedSeries?>(null) }
     var wifiOnly by remember(io.github.cascodombra.sumika.AppPrefs.downloadChanges) { mutableStateOf(io.github.cascodombra.sumika.AppPrefs.downloadWifiOnly(context)) }
     val hiddenRevealed by io.github.cascodombra.sumika.security.AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    // Null until known. Series hidden again meanwhile (the app came back from the background) lose their name here too.
+    val secret = if (hiddenRevealed) emptySet() else hidden
+    LaunchedEffect(hiddenRevealed) { if (!hiddenRevealed) deleting = null }
+    deleting?.takeIf { secret != null && it.id !in secret }?.let { s ->
+        DeleteSeriesDownloadsDialog(s, onDismiss = { deleting = null }, onDelete = {
+            deleting = null
+            app.downloads.deleteFinished(s.id, s.chapters.mapTo(HashSet()) { it.id })
+        })
+    }
     SubPage(
         title = stringResource(R.string.library_downloads),
         onBack = onBack,
@@ -321,7 +352,15 @@ fun DownloadsPage(onBack: () -> Unit) {
                 color = SumikaColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        if (queue.isEmpty()) {
+        if (queue.isNotEmpty()) {
+            item {
+                DownloadControls(
+                    queue.any { it.canRun }, queue.any { it.paused },
+                    pause = { app.downloads.pauseAll() }, resume = { app.downloads.resumeAll() },
+                )
+            }
+        }
+        if (queue.isEmpty() && series?.isEmpty() == true) {
             item { EmptyState(stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body), icon = SumikaIcons.Download) }
         }
         queue.mapNotNull { q -> q.error?.let { SiteCheck.find(it) } }.distinctBy { it.host }.forEach { check ->
@@ -329,7 +368,7 @@ fun DownloadsPage(onBack: () -> Unit) {
                 SiteCheckCard(SiteCheck.message(check.host), onRetry = { app.downloads.retryAll() }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
         }
-        if (queue.any { it.error == null }) {
+        if (queue.any { it.canRun }) {
             item(key = "network-banner") {
                 DownloadWaitingBanner(wifiOnly) {
                     wifiOnly = false
@@ -338,27 +377,62 @@ fun DownloadsPage(onBack: () -> Unit) {
                 }
             }
         }
-        items(queue, key = { it.chapterId }) { d ->
+        items(if (secret == null) emptyList() else queue, key = { it.chapterId }) { d ->
+            val unnamed = !hiddenRevealed && (d.discreet || d.mangaId in secret.orEmpty())
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (d.discreet && !hiddenRevealed) stringResource(R.string.auto_download_hidden) else d.mangaTitle, color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(if (unnamed) stringResource(R.string.auto_download_hidden) else d.mangaTitle, color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(
-                        d.error ?: if (d.total > 0) "${d.chapterName} · ${d.done}/${d.total}" else d.chapterName,
+                        d.error ?: listOfNotNull(
+                            d.chapterName.takeUnless { unnamed }, if (d.paused) stringResource(R.string.download_paused) else null,
+                            if (d.total > 0) "${d.done}/${d.total}" else null,
+                        ).joinToString(" · "),
                         color = if (d.error != null) SumikaColors.danger else SumikaColors.textSecondary,
                         fontSize = 13.sp, maxLines = 2,
                     )
                     if (d.error == null) {
                         Spacer(Modifier.size(6.dp))
-                        if (d.total > 0) {
-                            LinearProgressIndicator(progress = { d.done / d.total.toFloat() }, color = SumikaColors.accent, trackColor = SumikaColors.outline, modifier = Modifier.fillMaxWidth())
+                        if (d.paused || d.total > 0) {
+                            LinearProgressIndicator(
+                                progress = { if (d.total > 0) d.done / d.total.toFloat() else 0f },
+                                color = if (d.paused) SumikaColors.textSecondary else SumikaColors.accent,
+                                trackColor = SumikaColors.outline, modifier = Modifier.fillMaxWidth(),
+                            )
                         } else {
                             LinearProgressIndicator(color = SumikaColors.accent, trackColor = SumikaColors.outline, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
+                if (d.error == null) {
+                    DownloadPauseButton(d.paused) {
+                        if (d.paused) app.downloads.resume(d.chapterId) else app.downloads.pause(d.chapterId)
+                    }
+                } else {
+                    IconButton(onClick = { app.downloads.retry(d.chapterId) }) {
+                        Icon(SumikaIcons.Refresh, stringResource(R.string.update_retry), tint = SumikaColors.accent)
+                    }
+                }
                 IconButton(onClick = { app.downloads.cancel(d.chapterId) }) {
                     Icon(SumikaIcons.Close, stringResource(R.string.downloads_cancel), tint = SumikaColors.textSecondary)
                 }
+            }
+        }
+        val listed = series
+        if (!listed.isNullOrEmpty() && secret != null) {
+            item(key = "downloaded") { GroupTitle(stringResource(R.string.manga_downloaded), modifier = Modifier.padding(horizontal = 16.dp)) }
+            val (unnamed, shown) = listed.partition { it.id in secret }
+            shown.forEach { s ->
+                val open = s.id in openSeries
+                item(key = "s-${s.id}") {
+                    DownloadedSeriesRow(
+                        s, open, onOpenSeries = { onOpenManga(s.id) },
+                        onToggle = { if (!openSeries.remove(s.id)) openSeries += s.id }, onDelete = { deleting = s },
+                    )
+                }
+                if (open) items(s.chapters, key = { "d-${it.id}" }) { c -> DownloadedChapterRow(c) { app.downloads.deleteFinished(s.id, setOf(c.id)) } }
+            }
+            if (unnamed.isNotEmpty()) item(key = "hidden") {
+                HiddenDownloadsRow(filesLabel(SeriesFiles(unnamed.sumOf { it.files.count }, unnamed.sumOf { it.files.bytes })))
             }
         }
     }

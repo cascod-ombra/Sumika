@@ -176,15 +176,13 @@ internal class VideoListCache<V>(
     private val entries = LinkedHashMap<Long, Entry<V>>(maxEntries, 0.75f, true)
 
     @Synchronized
+    fun current(episodeId: Long): Deferred<V>? =
+        entries[episodeId]?.takeUnless { isExpired(it, clock()) || isFailed(it.deferred) }?.deferred
+
+    @Synchronized
     fun getOrPut(episodeId: Long, create: () -> Deferred<V>): Pair<Deferred<V>, Boolean> {
+        current(episodeId)?.let { return it to false }
         val now = clock()
-        val existing = entries[episodeId]
-        if (existing != null && !isExpired(existing, now) && !isFailed(existing.deferred)) {
-            return existing.deferred to false
-        }
-        if (existing != null) {
-            entries.remove(episodeId)
-        }
         pruneExpiredLocked(now)
         val created = create()
         entries[episodeId] = Entry(createdAtMs = now, deferred = created)

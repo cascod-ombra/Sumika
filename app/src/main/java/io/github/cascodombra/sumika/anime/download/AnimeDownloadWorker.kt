@@ -3,7 +3,6 @@ package io.github.cascodombra.sumika.anime.download
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -11,7 +10,11 @@ import androidx.work.WorkerParameters
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.PlayerSettings
+import io.github.cascodombra.sumika.download.hasRunnable
+import io.github.cascodombra.sumika.work.DownloadKind
 import io.github.cascodombra.sumika.work.DownloadRun
+import io.github.cascodombra.sumika.work.PauseActions
+import io.github.cascodombra.sumika.work.addPauseActions
 import io.github.cascodombra.sumika.work.ForegroundRefused
 import io.github.cascodombra.sumika.work.UpdateWorker
 import io.github.cascodombra.sumika.work.UpdateWorker.Companion.hideTitlesWhenLocked
@@ -24,11 +27,11 @@ class AnimeDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
     private val run = AnimeDownloadRun(context)
 
     override suspend fun doWork(): Result = try {
-        run.drain { tryForeground(it) }
+        run.drain { tryForeground(it, DownloadKind.ANIME.resumeTap) }
         run.saveNow()
         if (run.hasPending()) Result.retry() else Result.success()
     } catch (_: ForegroundRefused) {
-        Result.retry()
+        if (run.hasPending()) Result.retry() else Result.success()
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = run.firstNotification()
@@ -44,9 +47,10 @@ internal class AnimeDownloadRun(private val context: Context) : DownloadRun {
         val text: String?,
         val progress: Int,
         val indeterminate: Boolean,
+        val actions: PauseActions = PauseActions(),
     )
 
-    override fun hasPending(): Boolean = AnimeDownloadScheduler.loadQueue(context).any { it.error == null }
+    override fun hasPending(): Boolean = AnimeDownloadScheduler.loadQueue(context).hasRunnable()
 
     override fun firstNotification(): ForegroundInfo = foregroundInfo(render(null))
 
@@ -58,7 +62,6 @@ internal class AnimeDownloadRun(private val context: Context) : DownloadRun {
         // without a foreground notification and without waking the anime engine.
         if (!hasPending()) return false
         var lastRendered = render(null)
-        var lastUpdatedAt = SystemClock.elapsedRealtime()
         show(foregroundInfo(lastRendered))
         return app.withAnimeEngineHold { engine ->
             engine.extensions.awaitLoaded()
@@ -66,10 +69,8 @@ internal class AnimeDownloadRun(private val context: Context) : DownloadRun {
             do {
                 offline = engine.downloads.drainQueue(PlayerSettings.downloadParallel(context)) { summary ->
                     val rendered = render(summary)
-                    val now = SystemClock.elapsedRealtime()
-                    if (rendered != lastRendered && now - lastUpdatedAt >= MIN_NOTIFY_INTERVAL_MS) {
+                    if (rendered != lastRendered) {
                         lastRendered = rendered
-                        lastUpdatedAt = now
                         show(foregroundInfo(rendered))
                     }
                 }
@@ -96,6 +97,7 @@ internal class AnimeDownloadRun(private val context: Context) : DownloadRun {
         }
         return RenderedNotification(
             title = title,
+            actions = summary?.actions ?: PauseActions(),
             text = text,
             progress = summary?.progress ?: 0,
             indeterminate = summary == null,
@@ -109,6 +111,7 @@ internal class AnimeDownloadRun(private val context: Context) : DownloadRun {
             .setContentTitle(rendered.title)
             .setContentText(rendered.text)
             .setProgress(100, rendered.progress, rendered.indeterminate)
+            .addPauseActions(context, DownloadKind.ANIME, rendered.actions)
             .setOngoing(true)
             .setSilent(true)
             .hideTitlesWhenLocked(context, context.getString(R.string.anime_downloads_title))
@@ -122,6 +125,5 @@ internal class AnimeDownloadRun(private val context: Context) : DownloadRun {
 
     private companion object {
         const val NOTIFICATION_ID = 1003
-        const val MIN_NOTIFY_INTERVAL_MS = 1000L
     }
 }

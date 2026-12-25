@@ -305,6 +305,12 @@
         <item quantity="one">%d new chapter or episode</item>
         <item quantity="other">%d new chapters and episodes</item>
     </plurals>
+    <string name="download_pause">Pause</string>
+    <string name="download_resume">Resume</string>
+    <string name="download_pause_all">Pause all</string>
+    <string name="download_resume_all">Resume all</string>
+    <string name="download_paused">Paused</string>
+    <string name="download_all_paused">All downloads paused</string>
     <string name="downloads_title">Downloads</string>
     <string name="manga_download">Download</string>
     <string name="manga_downloaded">Downloaded</string>
@@ -381,6 +387,17 @@
         <item quantity="one">%1$d chapter on this phone · %2$s</item>
         <item quantity="other">%1$d chapters on this phone · %2$s</item>
     </plurals>
+    <string name="downloads_not_in_library">Not in your library</string>
+    <string name="downloads_unknown_series">Unknown series</string>
+    <string name="downloads_unlisted_chapter">Chapter no longer in the source</string>
+    <string name="downloads_show_chapters">Show chapters</string>
+    <string name="downloads_hide_chapters">Hide chapters</string>
+    <string name="downloads_delete_series">Delete downloads of this series</string>
+    <string name="downloads_delete_series_title">Delete downloads?</string>
+    <string name="downloads_delete_series_body">%1$s: %2$s will be deleted from this phone. Your library and progress stay.</string>
+    <string name="library_remove_title">Remove from library?</string>
+    <string name="library_remove_delete_files">Also delete the downloads</string>
+    <string name="library_remove_action">Remove</string>
     <string name="downloads_empty_title">Nothing downloading</string>
     <string name="downloads_empty_body">Download chapters from a series page with the arrow next to each chapter.</string>
     <string name="source_favorite">Set as favourite source</string>
@@ -828,6 +845,7 @@
     <string name="categories_hide_confirm_action">Hide</string>
     <string name="library_show_hidden">Show hidden</string>
     <string name="library_hide_hidden">Hide hidden</string>
+    <string name="series_covered_body">Hidden again while Sumika was in the background.</string>
     <string name="downloads_waiting_unmetered">Waiting for a network that isn\'t metered. \"Only on Wi-Fi\" is on and this network is metered (mobile data, a hotspot or a Wi-Fi marked as metered).</string>
     <string name="downloads_waiting_offline">Waiting for a connection. Downloads start by themselves when the device is back online.</string>
     <string name="downloads_allow_metered">Allow metered networks</string>

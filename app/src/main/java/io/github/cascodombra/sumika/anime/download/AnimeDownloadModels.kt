@@ -5,11 +5,14 @@ import androidx.annotation.OptIn
 import androidx.media3.common.StreamKey
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.DownloadRequest
+import io.github.cascodombra.sumika.download.QueueControl
+import io.github.cascodombra.sumika.download.QueueEntry
+import io.github.cascodombra.sumika.download.retryFailed
 import kotlinx.serialization.Serializable
 
 /** Public download state of a single episode exposed by [AnimeDownloads.state]. */
 sealed interface EpisodeDownload {
-    data class Queued(val progress: Int = 0, val error: String? = null) : EpisodeDownload
+    data class Queued(val progress: Int = 0, val error: String? = null, val paused: Boolean = false) : EpisodeDownload
     data class Done(val bytes: Long) : EpisodeDownload
 }
 
@@ -18,10 +21,15 @@ sealed interface EpisodeDownload {
 data class QueuedEpisode(
     val episodeId: Long,
     val animeId: Long,
-    val error: String? = null,
+    override val error: String? = null,
     /** Of a series in a hidden category, queued by itself: the notification does not name it. */
     val discreet: Boolean = false,
-)
+    override val paused: Boolean = false,
+    val progress: Int = 0,
+) : QueueEntry<QueuedEpisode> {
+    override val downloadId get() = episodeId
+    override fun withStatus(paused: Boolean, error: String?) = copy(paused = paused, error = error)
+}
 
 @Serializable
 data class StreamKeyMeta(
@@ -98,6 +106,10 @@ data class EpisodeDownloadMeta(
     val completedAt: Long,
 )
 
+internal fun snapshotProgress(queue: List<QueuedEpisode>, progress: Map<Long, Int>) = queue.map { item ->
+    progress[item.episodeId]?.let { item.copy(progress = it.coerceIn(0, 100)) } ?: item
+}
+
 /** Appends [episodeIds] for [animeId] while skipping duplicates and already-downloaded episodes. */
 internal fun enqueueQueueItems(
     current: List<QueuedEpisode>,
@@ -105,11 +117,11 @@ internal fun enqueueQueueItems(
     animeId: Long,
     episodeIds: List<Long>,
     discreet: Boolean = false,
-): List<QueuedEpisode> {
-    val existing = current.mapTo(HashSet()) { it.episodeId } + downloadedIds
-    val added = episodeIds.distinct().filter { it !in existing }.map { QueuedEpisode(it, animeId, discreet = discreet) }
-    return if (added.isEmpty()) current else current + added
-}
+    automatic: Boolean = false,
+    control: QueueControl = QueueControl(),
+): List<QueuedEpisode> = control.enqueue(
+    current, episodeIds.map { QueuedEpisode(it, animeId, discreet = discreet) }, downloadedIds, automatic,
+)
 
 /** Moves a failed episode to the end of the queue with its [errorMessage] so remaining items proceed. */
 internal fun moveFailedToEnd(
@@ -126,10 +138,10 @@ internal fun clearQueueError(
     current: List<QueuedEpisode>,
     episodeId: Long,
 ): List<QueuedEpisode> =
-    current.map { if (it.episodeId == episodeId && it.error != null) it.copy(error = null) else it }
+    current.retryFailed(episodeId)
 
 /** Clears errors on all queued items while preserving their queue order. */
 internal fun clearAllQueueErrors(
     current: List<QueuedEpisode>,
 ): List<QueuedEpisode> =
-    current.map { if (it.error != null) it.copy(error = null) else it }
+    current.retryFailed()

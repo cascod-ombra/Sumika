@@ -14,7 +14,10 @@ import dev.chrisbanes.haze.hazeSource
 import io.github.cascodombra.sumika.designsystem.components.GlassIconButton
 import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
 import io.github.cascodombra.sumika.designsystem.components.GlassDialog
+import io.github.cascodombra.sumika.ui.common.CoveredSeries
 import io.github.cascodombra.sumika.ui.common.DownloadState
+import io.github.cascodombra.sumika.ui.common.SeriesCover
+import io.github.cascodombra.sumika.ui.common.rememberSeriesCover
 import io.github.cascodombra.sumika.ui.common.ItemDownload
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
@@ -132,6 +135,7 @@ fun MangaScreen(
     val missingSource = stringResource(R.string.manga_missing_source)
     val library = app.library
     val scope = rememberCoroutineScope()
+    val cover = rememberSeriesCover(mangaId) { library.hiddenSeries() }
     val manga by remember(mangaId) { library.manga(mangaId) }.collectAsStateWithLifecycle(null)
     val chapters by remember(mangaId) { library.chapters(mangaId) }.collectAsStateWithLifecycle(emptyList())
     val scanlatorPriorities by remember(mangaId) { library.scanlatorPriority(mangaId) }.collectAsStateWithLifecycle(emptyList())
@@ -218,6 +222,7 @@ fun MangaScreen(
     var editScanlators by remember { mutableStateOf(false) }
     var editNote by remember { mutableStateOf(false) }
     var confirmClearHistory by remember { mutableStateOf(false) }
+    var removing by remember(m.id) { mutableStateOf<io.github.cascodombra.sumika.download.SeriesFiles?>(null) }
     var migrating by remember { mutableStateOf(false) }
     val res = context.resources
     val pickCover = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -237,6 +242,8 @@ fun MangaScreen(
             }
         }
     }
+    // After the launcher: the gallery puts the app in the background and its answer must still arrive.
+    if (cover != SeriesCover.NONE) return CoveredSeries(cover, onBack)
     fun download(list: List<ChapterEntity>) = downloads.enqueue(
         list.map { DownloadItem(it.id, m.id, m.title, it.name, sourceId = m.source) },
     )
@@ -300,6 +307,13 @@ fun MangaScreen(
                 continueWith = continueWith,
                 onFavorite = {
                     scope.launch {
+                        if (m.favorite) {
+                            val files = withContext(Dispatchers.IO) { downloads.seriesFiles(m.id) }
+                            if (files.count > 0) {
+                                removing = files
+                                return@launch
+                            }
+                        }
                         library.setFavorite(m.id, !m.favorite)
                         // Adding to the library with categories defined: ask which ones.
                         if (!m.favorite && categories.isNotEmpty()) pickCategories = true
@@ -347,7 +361,7 @@ fun MangaScreen(
                 val chapterRow: @Composable (ChapterEntity) -> Unit = { chapter ->
                     val state = when {
                         chapter.id in downloaded -> ItemDownload.Done
-                        queued[chapter.id] != null -> queued[chapter.id]!!.let { ItemDownload.Queued(it.done, it.total, it.error) }
+                        queued[chapter.id] != null -> queued[chapter.id]!!.let { ItemDownload.Queued(it.done, it.total, it.error, it.paused) }
                         else -> ItemDownload.None
                     }
                     ChapterRow(
@@ -417,7 +431,7 @@ fun MangaScreen(
         actions = buildList {
             val picked = { shownChapters.filter { it.id in selected } }
             if (!isLocal) add(ListAction(SumikaIcons.Download, stringResource(R.string.manga_download)) {
-                download(picked().filter { it.id !in downloaded && queued[it.id] == null }.asReversed()); endSelection()
+                download(picked().filter { it.id !in downloaded }.asReversed()); endSelection()
             })
             add(ListAction(SumikaIcons.DoneAll, stringResource(R.string.selection_read)) { val ids = selected.toList(); scope.launch { library.setRead(ids, true) }; endSelection() })
             add(ListAction(SumikaIcons.Undo, stringResource(R.string.selection_unread)) { val ids = selected.toList(); scope.launch { library.setRead(ids, false) }; endSelection() })
@@ -444,6 +458,13 @@ fun MangaScreen(
                 scope.launch { library.setNote(m.id, null) }
             },
         )
+    }
+    removing?.let { files ->
+        io.github.cascodombra.sumika.ui.common.RemoveFromLibraryDialog(files, isAnime = false, onDismiss = { removing = null }) { deleteFiles ->
+            removing = null
+            if (deleteFiles) downloads.deleteSeries(m.id)
+            scope.launch { library.setFavorite(m.id, false) }
+        }
     }
     if (confirmClearHistory) {
         ClearHistoryDialog(

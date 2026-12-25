@@ -30,7 +30,10 @@ import io.github.cascodombra.sumika.data.hiddenSeriesKeys
 import io.github.cascodombra.sumika.data.visibleCategories
 import io.github.cascodombra.sumika.security.AppLock
 import io.github.cascodombra.sumika.security.findFragmentActivity
+import io.github.cascodombra.sumika.ui.common.CoveredSeries
 import io.github.cascodombra.sumika.ui.common.DownloadState
+import io.github.cascodombra.sumika.ui.common.SeriesCover
+import io.github.cascodombra.sumika.ui.common.rememberSeriesCover
 import io.github.cascodombra.sumika.ui.common.ItemDownload
 import io.github.cascodombra.sumika.ui.common.ListAction
 import io.github.cascodombra.sumika.anime.download.EpisodeDownload
@@ -93,6 +96,8 @@ import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import io.github.cascodombra.sumika.AppPrefs
 import io.github.cascodombra.sumika.R
+import io.github.cascodombra.sumika.ui.common.DownloadControls
+import io.github.cascodombra.sumika.ui.common.DownloadPauseButton
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.data.AnimeHistoryRow
@@ -636,6 +641,9 @@ private fun AnimeDownloadsPage() {
     val totalBytes = remember(doneMap) { doneMap.values.sum() }
     var wifiOnly by remember(AppPrefs.downloadChanges) { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.downloadWifiOnly(context)) }
     val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    // Null until known: no series is drawn before, a hidden one could show for a moment.
+    val hidden by remember { library.hiddenSeries() }.collectAsStateWithLifecycle(null)
+    val secret = if (hiddenRevealed) emptySet() else hidden
     var labels by remember { mutableStateOf<Map<Long, Pair<String, String>>>(emptyMap()) }
     var groups by remember { mutableStateOf<List<AnimeDownloadGroup>>(emptyList()) }
 
@@ -715,6 +723,14 @@ private fun AnimeDownloadsPage() {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
+        if (queue.isNotEmpty()) {
+            item {
+                DownloadControls(
+                    queue.any { it.canRun }, queue.any { it.paused },
+                    pause = { downloads.pauseAll() }, resume = { downloads.resumeAll() },
+                )
+            }
+        }
         if (queue.isEmpty() && doneMap.isEmpty()) {
             item {
                 EmptyState(
@@ -729,7 +745,7 @@ private fun AnimeDownloadsPage() {
                 SiteCheckCard(SiteCheck.message(check.host), onRetry = { downloads.retryAll() }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
         }
-        if (queue.any { it.error == null }) {
+        if (queue.any { it.canRun }) {
             item(key = "network-banner") {
                 io.github.cascodombra.sumika.ui.library.DownloadWaitingBanner(wifiOnly) {
                     wifiOnly = false
@@ -738,12 +754,14 @@ private fun AnimeDownloadsPage() {
                 }
             }
         }
-        items(queue, key = { "q-${it.episodeId}" }) { q ->
+        items(if (secret == null) emptyList() else queue, key = { "q-${it.episodeId}" }) { q ->
             val queued = state[q.episodeId] as? EpisodeDownload.Queued
-            val progress = queued?.progress ?: 0
+            val progress = queued?.progress ?: q.progress
             val err = queued?.error ?: q.error
-            val (realTitle, episodeName) = labels[q.episodeId] ?: ("…" to "…")
-            val animeTitle = if (q.discreet && !hiddenRevealed) stringResource(R.string.auto_download_hidden) else realTitle
+            val unnamed = !hiddenRevealed && (q.discreet || q.animeId in secret.orEmpty())
+            val (realTitle, realName) = labels[q.episodeId] ?: ("…" to "…")
+            val animeTitle = if (unnamed) stringResource(R.string.auto_download_hidden) else realTitle
+            val episodeName = realName.takeUnless { unnamed }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -751,7 +769,7 @@ private fun AnimeDownloadsPage() {
                 Column(Modifier.weight(1f)) {
                     Text(animeTitle, color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (err != null) {
-                        Text(
+                        if (episodeName != null) Text(
                             episodeName,
                             color = SumikaColors.textSecondary,
                             fontSize = 13.sp,
@@ -767,7 +785,10 @@ private fun AnimeDownloadsPage() {
                         )
                     } else {
                         Text(
-                            if (progress > 0) "$episodeName · $progress%" else episodeName,
+                            listOfNotNull(
+                                episodeName, if (q.paused) stringResource(R.string.download_paused) else null,
+                                if (progress > 0 || q.paused) "$progress%" else null,
+                            ).joinToString(" · "),
                             color = SumikaColors.textSecondary,
                             fontSize = 13.sp,
                             maxLines = 2,
@@ -776,10 +797,10 @@ private fun AnimeDownloadsPage() {
                     }
                     if (err == null) {
                         Spacer(Modifier.size(6.dp))
-                        if (progress > 0) {
+                        if (q.paused || progress > 0) {
                             LinearProgressIndicator(
                                 progress = { progress / 100f },
-                                color = SumikaColors.accent,
+                                color = if (q.paused) SumikaColors.textSecondary else SumikaColors.accent,
                                 trackColor = SumikaColors.outline,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -796,17 +817,22 @@ private fun AnimeDownloadsPage() {
                     IconButton(onClick = { downloads.retry(q.episodeId) }) {
                         Icon(SumikaIcons.Refresh, stringResource(R.string.update_retry), tint = SumikaColors.accent)
                     }
+                } else {
+                    DownloadPauseButton(q.paused) {
+                        if (q.paused) downloads.resume(q.episodeId) else downloads.pause(q.episodeId)
+                    }
                 }
                 IconButton(onClick = { downloads.cancel(q.episodeId) }) {
                     Icon(SumikaIcons.Close, stringResource(R.string.downloads_cancel), tint = SumikaColors.textSecondary)
                 }
             }
         }
-        if (groups.isNotEmpty()) {
+        if (groups.isNotEmpty() && secret != null) {
+            val (unnamed, shown) = groups.partition { it.animeId in secret }
             item {
                 GroupTitle(stringResource(R.string.anime_downloads_completed), modifier = Modifier.padding(horizontal = 16.dp))
             }
-            groups.forEach { group ->
+            shown.forEach { group ->
                 item(key = "g-${group.animeId}") {
                     Row(
                         Modifier
@@ -849,6 +875,13 @@ private fun AnimeDownloadsPage() {
                         }
                     }
                 }
+            }
+            if (unnamed.isNotEmpty()) item(key = "hidden") {
+                val count = unnamed.sumOf { it.episodes.size }
+                io.github.cascodombra.sumika.ui.library.HiddenDownloadsRow(
+                    pluralStringResource(R.plurals.anime_episodes, count, count) +
+                        " · " + android.text.format.Formatter.formatShortFileSize(context, unnamed.sumOf { it.totalBytes }),
+                )
             }
         }
     }
@@ -1102,6 +1135,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     val library = animeEngine.library
     val res = context.resources
     val scope = rememberCoroutineScope()
+    val cover = rememberSeriesCover(animeId) { library.hiddenSeries() }
     val anime by remember(animeId) { library.anime(animeId) }.collectAsStateWithLifecycle(null)
     val episodes by remember(animeId) { library.episodes(animeId) }.collectAsStateWithLifecycle(emptyList())
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -1137,6 +1171,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     var editNote by remember { mutableStateOf(false) }
     var coverVersion by remember(animeId) { mutableIntStateOf(0) }
     var confirmClearHistory by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<io.github.cascodombra.sumika.download.SeriesFiles?>(null) }
     val pickCover = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -1154,6 +1189,8 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             }
         }
     }
+    // After the launcher: the gallery puts the app in the background and its answer must still arrive.
+    if (cover != SeriesCover.NONE) return CoveredSeries(cover) { AnimeNav.openAnime = null }
     if (editNote) {
         SeriesNoteDialog(
             initialNote = a.note,
@@ -1167,6 +1204,13 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 scope.launch { library.setNote(a.id, null) }
             },
         )
+    }
+    removing?.let { files ->
+        io.github.cascodombra.sumika.ui.common.RemoveFromLibraryDialog(files, isAnime = true, onDismiss = { removing = null }) { deleteFiles ->
+            removing = null
+            if (deleteFiles) animeEngine.downloads.deleteAnime(a.id)
+            scope.launch { library.setFavorite(a.id, false) }
+        }
     }
     if (confirmClearHistory) {
         io.github.cascodombra.sumika.ui.common.ClearHistoryDialog(
@@ -1321,7 +1365,10 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                     accent = accent, onAccent = onAccent,
                     favorite = a.favorite,
                     onOpen = { next?.let { AnimeNav.play(animeEngine, it.id) } },
-                    onFavorite = { scope.launch { library.setFavorite(a.id, !a.favorite) } },
+                    onFavorite = {
+                        val files = animeEngine.downloads.seriesFiles(a.id)
+                        if (a.favorite && files.count > 0) removing = files else scope.launch { library.setFavorite(a.id, !a.favorite) }
+                    },
                     seriesId = a.id, kind = "anime", title = a.title,
                 )
             }
@@ -1379,6 +1426,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                             done = if (s.progress > 0) s.progress else 0,
                             total = if (s.progress > 0) 100 else 0,
                             error = s.error,
+                            paused = s.paused,
                         )
                         null -> ItemDownload.None
                     }
@@ -1425,7 +1473,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         onClose = { endSelection() },
         actions = listOf(
             ListAction(SumikaIcons.Download, stringResource(R.string.manga_download)) {
-                val ids = episodes.filter { it.id in selected && downloadState[it.id] == null }.map { it.id }.asReversed()
+                val ids = episodes.filter { it.id in selected && downloadState[it.id] !is EpisodeDownload.Done }.map { it.id }.asReversed()
                 downloads.enqueue(a.id, ids)
                 endSelection()
             },

@@ -48,6 +48,11 @@ import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.anime.PlayerSettings
 import io.github.cascodombra.sumika.anime.VideoOption
 import io.github.cascodombra.sumika.data.MissingSourceException
+import io.github.cascodombra.sumika.download.hasRunnable
+import io.github.cascodombra.sumika.work.DownloadKind
+import io.github.cascodombra.sumika.work.PauseActions
+import io.github.cascodombra.sumika.work.pauseActions
+import io.github.cascodombra.sumika.work.dismissPaused
 import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -64,7 +69,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -94,12 +100,19 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** Summary passed to [AnimeDownloadWorker] to update the foreground progress notification. */
-data class DownloadProgressSummary(
+internal data class DownloadProgressSummary(
     val animeTitle: String,
     val episodeName: String,
     val progress: Int,
     val activeCount: Int,
+    val actions: PauseActions,
 )
+
+/** After a restart a paused download has no in-memory DownloadRequest. */
+internal fun removeEpisodeRanges(id: Long, keys: Set<String>, remove: (String) -> Unit): Int {
+    val prefix = episodeCacheKeyPrefix(id)
+    return keys.filter { it.startsWith(prefix) }.count { runCatching { remove(it) }.isSuccess }
+}
 
 internal fun episodeCacheKeyPrefix(episodeId: Long): String = "ep$episodeId|"
 
@@ -309,6 +322,7 @@ class AnimeDownloads(
     private val json = Json { ignoreUnknownKeys = true }
 
     private val queueLock = Any()
+    private val queueChanged = Channel<Unit>(Channel.CONFLATED)
     private var dbProvider: StandaloneDatabaseProvider? = null
     @Volatile
     private var cache: SimpleCache? = null
@@ -336,6 +350,7 @@ class AnimeDownloads(
     private val activeTitles = ConcurrentHashMap<Long, Pair<String, String>>()
 
     private val _queue = MutableStateFlow(AnimeDownloadScheduler.loadQueue(context))
+    private val control = AnimeDownloadScheduler.control(context).also { it.savedHold(_queue.value) }
     /** Ordered download queue (with any failure error messages) for the Downloads UI. */
     val queue: StateFlow<List<QueuedEpisode>> = _queue.asStateFlow()
     private val _metas = MutableStateFlow(scanMeta())
@@ -349,7 +364,7 @@ class AnimeDownloads(
         if (cache != null) {
             maybeCleanupOrphans()
         }
-        if (_queue.value.any { it.error == null }) {
+        if (_queue.value.hasRunnable()) {
             start()
         }
     }
@@ -376,7 +391,7 @@ class AnimeDownloads(
 
     fun meta(episodeId: Long): EpisodeDownloadMeta? = _metas.value[episodeId]
 
-    fun hasPendingWork(): Boolean = !released && _queue.value.any { it.error == null }
+    fun hasPendingWork(): Boolean = !released && _queue.value.hasRunnable()
 
     fun downloadedIds(animeId: Long): Flow<Set<Long>> =
         _metas.map { metas ->
@@ -385,12 +400,15 @@ class AnimeDownloads(
 
     fun totalBytes(): Long = _metas.value.values.sumOf { it.bytes }
 
-    fun enqueue(animeId: Long, episodeIds: List<Long>, discreet: Boolean = false) {
+    fun enqueue(animeId: Long, episodeIds: List<Long>, discreet: Boolean = false, automatic: Boolean = false) {
         if (episodeIds.isEmpty()) return
         val changed = synchronized(queueLock) {
             val existingIds = _queue.value.mapTo(HashSet()) { it.episodeId }
-            val updated = enqueueQueueItems(_queue.value, _metas.value.keys, animeId, episodeIds, discreet)
+            val updated = enqueueQueueItems(_queue.value, _metas.value.keys, animeId, episodeIds, discreet, automatic, control)
             if (updated == _queue.value) return@synchronized false
+            if (!automatic && _queue.value.indices.any { _queue.value[it].paused && !updated[it].paused }) {
+                DownloadKind.ANIME.dismissPaused(context)
+            }
             updated.forEach { if (it.episodeId !in existingIds) episodeGenerations.next(it.episodeId) }
             _queue.value = updated
             saveQueueLocked()
@@ -400,10 +418,35 @@ class AnimeDownloads(
         if (changed) start()
     }
 
+    fun pause(episodeId: Long) = setPaused(episodeId, true)
+    fun resume(episodeId: Long) = setPaused(episodeId, false)
+    fun pauseAll() = setPaused(null, true)
+    fun resumeAll() = setPaused(null, false)
+
+    internal fun setPaused(id: Long?, paused: Boolean): Boolean {
+        synchronized(queueLock) {
+            val current = _queue.value
+            val held = control.savedHold(current)
+            val updated = control.pause(current, id, paused)
+            if (updated == current && held == control.savedHold(updated)) return false
+            _queue.value = updated
+            if (paused) {
+                active.filterKeys { id == null || id == it }.values.forEach { it.cancelAll() }
+            } else {
+                DownloadKind.ANIME.dismissPaused(context)
+            }
+            saveQueueLocked()
+            publishStateLocked()
+        }
+        if (!paused) start() else if (!hasPendingWork()) AnimeDownloadScheduler.cancelWork(context)
+        return true
+    }
+
     fun retry(episodeId: Long) {
         val changed = synchronized(queueLock) {
             val updated = clearQueueError(_queue.value, episodeId)
             if (updated == _queue.value) return@synchronized false
+            DownloadKind.ANIME.dismissPaused(context)
             episodeGenerations.next(episodeId)
             _queue.value = updated
             saveQueueLocked()
@@ -418,6 +461,7 @@ class AnimeDownloads(
             val erroredIds = _queue.value.filter { it.error != null }.map { it.episodeId }
             val updated = clearAllQueueErrors(_queue.value)
             if (updated == _queue.value) return@synchronized false
+            DownloadKind.ANIME.dismissPaused(context)
             erroredIds.forEach { episodeGenerations.next(it) }
             _queue.value = updated
             saveQueueLocked()
@@ -428,43 +472,47 @@ class AnimeDownloads(
     }
 
     fun cancel(episodeId: Long) {
-        val (generation, empty) = synchronized(queueLock) {
+        val (generation, act) = synchronized(queueLock) {
+            if (_queue.value.none { it.episodeId == episodeId }) return
+            DownloadKind.ANIME.dismissPaused(context)
             _queue.value = _queue.value.filter { it.episodeId != episodeId }
             progressByEpisode.remove(episodeId)
             activeTitles.remove(episodeId)
             val gen = episodeGenerations.next(episodeId)
             saveQueueLocked()
             publishStateLocked()
-            gen to _queue.value.isEmpty()
+            gen to active[episodeId]?.also { it.cancelAll() }
         }
 
-        scheduleCancelCleanup(episodeId, active.remove(episodeId), generation)
+        scheduleCancelCleanup(episodeId, act, generation)
 
-        if (empty) {
+        if (!hasPendingWork()) {
             AnimeDownloadScheduler.cancelWork(context)
         }
     }
 
     fun cancelAll() {
         val idGens = synchronized(queueLock) {
+            DownloadKind.ANIME.dismissPaused(context)
             val old = _queue.value.map { it.episodeId }
             _queue.value = emptyList()
             progressByEpisode.clear()
             activeTitles.clear()
-            val pairs = old.map { it to episodeGenerations.next(it) }
+            val pairs = old.map { id ->
+                Triple(id, active[id]?.also { it.cancelAll() }, episodeGenerations.next(id))
+            }
             saveQueueLocked()
             publishStateLocked()
             pairs
         }
         AnimeDownloadScheduler.cancelWork(context)
-        idGens.forEach { (id, gen) ->
-            scheduleCancelCleanup(id, active.remove(id), gen)
+        idGens.forEach { (id, act, gen) ->
+            scheduleCancelCleanup(id, act, gen)
         }
     }
 
     private fun scheduleCancelCleanup(episodeId: Long, act: ActiveDownload?, generation: Long) {
         val initialRequests = act?.requests?.toList().orEmpty()
-        act?.cancelAll()
         if (released) return
         cleanupScope.launch {
             // Wait until the cancelled episode coroutine (and SegmentDownloader's active
@@ -486,8 +534,11 @@ class AnimeDownloads(
         val removedMetas = LinkedHashMap<Long, EpisodeDownloadMeta?>()
         val generations = LinkedHashMap<Long, Long>()
         val activeToCancel = LinkedHashMap<Long, ActiveDownload?>()
-        val queueEmpty = synchronized(queueLock) {
+        synchronized(queueLock) {
+            // Deleting a finished episode says nothing about the queue: its notice stays.
+            if (_queue.value.any { it.episodeId in toDelete }) DownloadKind.ANIME.dismissPaused(context)
             toDelete.forEach { episodeId ->
+                activeToCancel[episodeId] = active[episodeId]?.also { it.cancelAll() }
                 _queue.value = _queue.value.filter { it.episodeId != episodeId }
                 progressByEpisode.remove(episodeId)
                 activeTitles.remove(episodeId)
@@ -501,14 +552,8 @@ class AnimeDownloads(
             _metas.value = _metas.value - toDelete.toSet()
             saveQueueLocked()
             publishStateLocked()
-            _queue.value.isEmpty()
         }
-        toDelete.forEach { episodeId ->
-            val act = active.remove(episodeId)
-            act?.cancelAll()
-            activeToCancel[episodeId] = act
-        }
-        if (queueEmpty) {
+        if (!hasPendingWork()) {
             AnimeDownloadScheduler.cancelWork(context)
         }
         if (released) return
@@ -531,6 +576,11 @@ class AnimeDownloads(
             }
         }
     }
+
+    /** Finished episodes of a series and the space they take. */
+    fun seriesFiles(animeId: Long): io.github.cascodombra.sumika.download.SeriesFiles =
+        _metas.value.values.filter { it.animeId == animeId }
+            .let { io.github.cascodombra.sumika.download.SeriesFiles(it.size, it.sumOf { m -> m.bytes }) }
 
     fun deleteAnime(animeId: Long) {
         val (queuedIds, doneIds) = synchronized(queueLock) {
@@ -557,16 +607,19 @@ class AnimeDownloads(
     // Two jobs may overlap for a moment while one takes over from the other.
     ): Boolean = oneDrain.withLock { coroutineScope {
         val offline = java.util.concurrent.atomic.AtomicBoolean(false)
-        val workers = parallel.coerceIn(1, 3)
-        val inFlight = HashSet<Long>()
         val progressTrigger = Channel<Unit>(Channel.CONFLATED)
 
         fun buildSummary(): DownloadProgressSummary? {
-            val titles = activeTitles.entries.toList()
-            if (titles.isEmpty()) return null
-            val avg = titles.map { progressByEpisode[it.key] ?: 0 }.average().toInt().coerceIn(0, 100)
-            val first = titles.first().value
-            return DownloadProgressSummary(first.first, first.second, avg, titles.size)
+            val pending = _queue.value.filter { it.canRun }
+            val items = pending.filter { active[it.episodeId]?.job?.isActive == true }
+            if (items.isEmpty()) return null
+            val avg = items.map { progressByEpisode[it.episodeId] ?: it.progress }.average().toInt().coerceIn(0, 100)
+            val singleId = items.singleOrNull()?.episodeId
+            val title = singleId?.let { activeTitles[it] }
+            return DownloadProgressSummary(
+                title?.first ?: context.getString(R.string.anime_downloads_title), title?.second.orEmpty(), avg, items.size,
+                pauseActions(items.map { it.episodeId }, pending.size),
+            )
         }
 
         val reporter = launch {
@@ -588,54 +641,38 @@ class AnimeDownloads(
         }
 
         draining.incrementAndGet()
-        val jobs = (0 until workers).map {
-            launch(Dispatchers.IO) {
-                while (!released && !offline.get()) {
-                    val next = synchronized(queueLock) {
-                        val candidate = _queue.value.firstOrNull { it.error == null && it.episodeId !in inFlight }
-                        if (candidate != null) inFlight.add(candidate.episodeId)
-                        candidate
-                    } ?: break
-
-                    val activeDownload = ActiveDownload()
-                    val episodeJob = launch(start = CoroutineStart.LAZY) {
-                        episodeLocks.withLock(next.episodeId) {
-                            if (released || !isQueued(next.episodeId)) return@withLock
-                            downloadEpisode(next, activeDownload, onOffline = { offline.set(true) }) {
-                                progressTrigger.trySend(Unit)
-                            }
+        val drain = currentCoroutineContext().job
+        activeJobs.add(drain)
+        try {
+            drainEpisodes(parallel, queueChanged, candidates = {
+                progressTrigger.trySend(Unit)
+                if (released || offline.get()) emptyList() else _queue.value
+            }) { next ->
+                val attempt = ActiveDownload(currentCoroutineContext().job)
+                synchronized(queueLock) {
+                    if (released || _queue.value.none { it.episodeId == next.episodeId && it.canRun }) return@drainEpisodes
+                    active[next.episodeId] = attempt
+                }
+                progressTrigger.trySend(Unit)
+                try {
+                    episodeLocks.withLock(next.episodeId) {
+                        ensureStillQueued(next.episodeId)
+                        downloadEpisode(next, attempt, onOffline = { offline.set(true) }) {
+                            progressTrigger.trySend(Unit)
                         }
                     }
-                    activeDownload.job = episodeJob
-                    active[next.episodeId] = activeDownload
-                    if (released || !isQueued(next.episodeId)) {
-                        active.remove(next.episodeId, activeDownload)
-                        synchronized(queueLock) { inFlight.remove(next.episodeId) }
-                        episodeJob.cancel()
-                        continue
-                    }
-                    episodeJob.start()
-                    try {
-                        episodeJob.join()
-                    } finally {
-                        active.remove(next.episodeId, activeDownload)
-                        activeTitles.remove(next.episodeId)
-                        synchronized(queueLock) { inFlight.remove(next.episodeId) }
-                        progressTrigger.trySend(Unit)
-                    }
+                } finally {
+                    active.remove(next.episodeId, attempt)
+                    activeTitles.remove(next.episodeId)
+                    progressTrigger.trySend(Unit)
                 }
-            }.also { activeJobs.add(it) }
-        }
-        try {
-            jobs.forEach { it.join() }
+            }
         } finally {
-            // Also when the job was stopped, or this would count as downloading forever.
             withContext(NonCancellable) {
-                activeJobs.removeAll(jobs.toSet())
+                activeJobs.remove(drain)
                 progressTrigger.close()
                 reporter.cancelAndJoin()
                 val last = draining.decrementAndGet() == 0
-                runCatching { onProgress(null) }
                 if (last && cache != null) maybeCleanupOrphans()
             }
         }
@@ -650,7 +687,7 @@ class AnimeDownloads(
     ) {
         val episodeId = item.episodeId
         val startedAtMs = SystemClock.elapsedRealtime()
-        var lastReportedPct = 0
+        var lastReportedPct = item.progress
         var phase = "resolve video"
         var currentUrl: String? = null
         var urlRefreshes = 0
@@ -672,19 +709,18 @@ class AnimeDownloads(
             // Asked now: it may have been hidden while it waited.
             val discreet = item.discreet || item.animeId in io.github.cascodombra.sumika.download.AutoDownload.hiddenAnime((context.applicationContext as io.github.cascodombra.sumika.SumikaApplication).library.db)
             activeTitles[episodeId] = if (discreet) context.getString(R.string.anime_downloads_title) to "" else anime.title to episode.name
-            updateProgress(episodeId, 0)
             onProgressTick()
 
             val source = engine.library.source(anime.source) ?: throw MissingSourceException()
             val rawClient = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
-            val dlClient = engine.downloadClient(rawClient)
+            val dlClient = engine.downloadClient(rawClient).forAttempt(activeDownload.job, activeDownload::stopDownloaders)
             val preferredQuality = PlayerSettings.downloadQuality(context)
 
             while (true) {
                 ensureStillQueued(episodeId)
                 try {
                     phase = "resolve video"
-                    val videos = io.github.cascodombra.sumika.download.timeoutsAsErrors { engine.awaitVideos(episode, anime, forceRefresh = urlRefreshes > 0) }
+                    val videos = io.github.cascodombra.sumika.download.timeoutsAsErrors { engine.downloadVideos(episode, anime) }
                     if (videos.isEmpty()) error("No playable video found")
 
                     val chosen = selectDownloadVideo(videos, preferredQuality, failedUrls)
@@ -765,7 +801,7 @@ class AnimeDownloads(
                         val audioMime = if (!audioHint.needsProbe) {
                             audioHint.mime
                         } else {
-                            engine.probeMime(video.copy(videoUrl = track.url), dlClient)
+                            AnimeEngine.probeStreamMime(track.url, video.headers, dlClient)
                         }
                         val audioUri = Uri.parse(track.url)
                         val audioType = Util.inferContentTypeForUriAndMimeType(audioUri, audioMime)
@@ -881,16 +917,21 @@ class AnimeDownloads(
                 cleanupPartialFiles(episodeId, activeDownload.requests.toList())
                 return
             }
+            ensureStillQueued(episodeId)
             cleanupPartialSubtitleParts(episodeId)
             val host = currentUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }.orEmpty().ifBlank { "unknown" }
             Log.w(TAG, "Download failed ep=$episodeId phase=$phase host=$host", e)
             if (e !is MissingSourceException && !io.github.cascodombra.sumika.net.hasInternet(context)) {
                 // Not the episode's fault: it stays in the queue, with what it already has.
-                onOffline()
+                synchronized(queueLock) {
+                    ensureStillQueued(episodeId)
+                    onOffline()
+                }
                 return
             }
             val message = friendlyDownloadError(phase, e)
             synchronized(queueLock) {
+                ensureStillQueued(episodeId)
                 _queue.value = moveFailedToEnd(_queue.value, episodeId, message)
                 progressByEpisode.remove(episodeId)
                 saveQueueLocked()
@@ -920,7 +961,7 @@ class AnimeDownloads(
     private suspend fun resolveMimeWithoutExtraProbes(video: Video, client: OkHttpClient): String? {
         val hint = AnimeEngine.inferMimeHint(video.videoUrl)
         if (!hint.needsProbe) return hint.mime
-        return engine.probeMime(video, client)
+        return AnimeEngine.probeStreamMime(video.videoUrl, video.headers, client)
     }
 
     private suspend fun prepareAdaptiveRequestWithRetry(
@@ -1733,6 +1774,7 @@ class AnimeDownloads(
                     delay(waitMs)
                 }
             } catch (e: IOException) {
+                ensureStillQueued(episodeId)
                 if (attempt >= MAX_SUBTITLE_RETRIES || !isRetryableDownloadError(e)) throw e
                 val waitMs = retryDelayMs(attempt, e)
                 attempt++
@@ -1745,11 +1787,16 @@ class AnimeDownloads(
         if (released || !isQueued(episodeId)) throw CancellationException("cancelled")
     }
 
-    private fun isQueued(episodeId: Long): Boolean = _queue.value.any { it.episodeId == episodeId }
+    // A quick resume changes the queue, but cannot revive this attempt's cancelled job.
+    private fun isQueued(episodeId: Long): Boolean =
+        attemptCanRun(active[episodeId]?.job, _queue.value.firstOrNull { it.episodeId == episodeId })
 
     private fun updateProgress(episodeId: Long, progress: Int) {
-        progressByEpisode[episodeId] = progress.coerceIn(0, 100)
-        synchronized(queueLock) { publishStateLocked() }
+        synchronized(queueLock) {
+            if (!isQueued(episodeId)) return
+            progressByEpisode.merge(episodeId, progress.coerceIn(0, 100), ::maxOf)
+            publishStateLocked()
+        }
     }
 
     private fun publishStateLocked() {
@@ -1757,7 +1804,10 @@ class AnimeDownloads(
     }
 
     private fun saveQueueLocked() {
-        AnimeDownloadScheduler.saveQueue(context, _queue.value)
+        // Snapshot progress on queue changes, not on every segment.
+        _queue.value = snapshotProgress(_queue.value, progressByEpisode)
+        AnimeDownloadScheduler.saveQueue(context, _queue.value, control.savedHold(_queue.value))
+        queueChanged.trySend(Unit)
     }
 
     private fun removeFromCache(meta: EpisodeDownloadMeta) {
@@ -1813,13 +1863,7 @@ class AnimeDownloads(
         if (released || (cache == null && !cacheDir.exists())) return 0
         return runCatching {
             val c = downloadCache()
-            val prefix = episodeCacheKeyPrefix(episodeId)
-            var removed = 0
-            c.keys.filter { it.startsWith(prefix) }.toList().forEach { key ->
-                runCatching { c.removeResource(key) }
-                    .onSuccess { removed++ }
-            }
-            removed
+            removeEpisodeRanges(episodeId, c.keys) { c.removeResource(it) }
         }.getOrDefault(0)
     }
 
@@ -1970,14 +2014,14 @@ class AnimeDownloads(
         }
     }
 
-    private class ActiveDownload {
-        @Volatile var job: Job? = null
+    private class ActiveDownload(val job: Job) {
         val downloaders = CopyOnWriteArrayList<Downloader>()
         val requests = CopyOnWriteArrayList<DownloadRequest>()
 
-        fun cancelAll() {
+        fun cancelAll() = job.cancel()
+
+        fun stopDownloaders() {
             downloaders.forEach { runCatching { it.cancel() } }
-            job?.cancel()
         }
     }
 
@@ -2000,7 +2044,8 @@ class AnimeDownloads(
             metas.forEach { (id, meta) -> out[id] = EpisodeDownload.Done(meta.bytes) }
             queue.forEach { item ->
                 out[item.episodeId] = EpisodeDownload.Queued(
-                    progress = (progress[item.episodeId] ?: 0).coerceIn(0, 100),
+                    progress = (progress[item.episodeId] ?: item.progress).coerceIn(0, 100),
+                    paused = item.paused,
                     error = item.error,
                 )
             }

@@ -70,8 +70,23 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         combine(chapterDao.updates(limit), Incognito.manga) { rows, s -> if (s == null) rows else rows.map { it.copy(chapter = it.chapter.seenIn(s)) } }
     fun customCovers(): Flow<Map<Pair<Long, String>, String>> =
         mangaDao.customCovers().map { list -> list.associate { (it.source to it.url) to it.customCover } }
+    /** Series by id, in the library or not. */
+    fun mangaByIds(ids: Collection<Long>): Flow<List<MangaEntity>> = inChunks(ids, mangaDao::byIds)
+    fun chaptersByIds(ids: Collection<Long>): Flow<List<ChapterEntity>> = inChunks(ids, chapterDao::observeByIds)
+
+    /** Android 8-11 allow at most 999 values in one query. */
+    private inline fun <reified T> inChunks(ids: Collection<Long>, query: (List<Long>) -> Flow<List<T>>): Flow<List<T>> =
+        if (ids.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyList())
+        else kotlinx.coroutines.flow.combine(ids.chunked(500).map(query)) { parts -> parts.flatMap { it } }
+
     fun categories(): Flow<List<CategoryEntity>> = categoryDao.all()
     fun categoryLinks(): Flow<List<MangaCategory>> = categoryDao.links()
+
+    /** Series to keep unnamed until the hidden categories are shown. */
+    fun hiddenSeries(): Flow<Set<Long>> = combine(categories(), categoryLinks()) { categories, links ->
+        hiddenOnlySeries(links, categories.filter { it.hidden }.mapTo(HashSet()) { it.id }, { it.mangaId }, { it.categoryId })
+    }
+
     suspend fun favoritesOnce(): List<MangaEntity> = mangaDao.favoritesOnce()
     suspend fun foundSince(since: Long): List<UpdateRow> = chapterDao.foundSince(since)
     suspend fun newestReleases(now: Long): Map<Long, NewestRelease> = chapterDao.newestReleases(now).associateBy { it.id }

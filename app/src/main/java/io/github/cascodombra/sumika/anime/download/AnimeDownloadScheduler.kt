@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import io.github.cascodombra.sumika.anime.PlayerSettings
+import io.github.cascodombra.sumika.download.QueueControl
+import io.github.cascodombra.sumika.download.hasRunnable
 import io.github.cascodombra.sumika.work.DownloadKind
 import io.github.cascodombra.sumika.work.UniqueWork
 import io.github.cascodombra.sumika.work.downloadConstraints
@@ -26,10 +28,15 @@ object AnimeDownloadScheduler {
             ?.let { runCatching { json.decodeFromString<List<QueuedEpisode>>(it) }.getOrNull() }
             .orEmpty()
 
-    fun saveQueue(context: Context, queue: List<QueuedEpisode>) {
+    internal fun control(context: Context) = QueueControl(
+        context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).getBoolean(QueueControl.HOLD, false),
+    )
+
+    fun saveQueue(context: Context, queue: List<QueuedEpisode>, hold: Boolean) {
         context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_QUEUE, json.encodeToString(queue))
+            .putBoolean(QueueControl.HOLD, hold)
             .apply()
     }
 
@@ -45,12 +52,13 @@ object AnimeDownloadScheduler {
      */
     fun enqueueWork(context: Context, restartRunning: Boolean = false) {
         val app = context.applicationContext
+        if (!loadQueue(app).hasRunnable()) return
         UniqueWork.enqueue(
             context = app,
             kind = DownloadKind.ANIME,
             unmeteredOnly = PlayerSettings.downloadWifiOnly(app),
             restartRunning = restartRunning,
-            stillNeeded = { loadQueue(app).any { it.error == null } },
+            stillNeeded = { loadQueue(app).hasRunnable() },
         ) {
             OneTimeWorkRequestBuilder<AnimeDownloadWorker>()
                 .setConstraints(downloadConstraints(PlayerSettings.downloadWifiOnly(app)))
@@ -61,13 +69,8 @@ object AnimeDownloadScheduler {
 
     fun cancelWork(context: Context) {
         val app = context.applicationContext
-        UniqueWork.cancel(app, DownloadKind.ANIME, stillNeeded = { loadQueue(app).any { it.error == null } })
+        UniqueWork.cancel(app, DownloadKind.ANIME, stillNeeded = { loadQueue(app).hasRunnable() })
     }
 
-    /** Schedules the worker on app startup only if there are queued items without errors. */
-    fun resumeIfPending(context: Context) {
-        if (loadQueue(context).any { it.error == null }) {
-            enqueueWork(context)
-        }
-    }
+    fun resumeIfPending(context: Context) = enqueueWork(context)
 }

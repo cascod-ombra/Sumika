@@ -279,7 +279,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 when (page) {
                     LibraryPage.UPDATES -> UpdatesPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
                     LibraryPage.HISTORY -> HistoryPage(back, onOpenManga = { openManga = it }, onRead = { openChapter = it })
-                    LibraryPage.DOWNLOADS -> DownloadsPage(back)
+                    LibraryPage.DOWNLOADS -> DownloadsPage(back, onOpenManga = { openManga = it })
                     LibraryPage.CATEGORIES -> CategoriesPage(back)
                 }
             }

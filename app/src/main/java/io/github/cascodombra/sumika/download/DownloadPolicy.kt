@@ -6,6 +6,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -410,6 +412,8 @@ internal suspend fun downloadChapterPages(
     isCancelled: () -> Boolean,
     onProgress: (done: Int, total: Int) -> Unit,
 ): ChapterDownloadStats {
+    val attempt = currentCoroutineContext().job
+    fun stopped() = !attempt.isActive || isCancelled()
     if (pageCount <= 0) throw ChapterDownloadException("No pages")
     dir.mkdirs()
     val resume = selectPagesToDownload(dir, pageCount, validator)
@@ -430,7 +434,7 @@ internal suspend fun downloadChapterPages(
         suspend fun resolveWithRetry(index: Int): String {
             var attempt = 0
             while (true) {
-                if (isCancelled()) throw CancellationException("cancelled")
+                if (stopped()) throw CancellationException("cancelled")
                 try {
                     val url = resolveImageUrl(index)
                     if (url.isBlank()) throw IOException("Empty image URL")
@@ -438,7 +442,7 @@ internal suspend fun downloadChapterPages(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    if (isCancelled()) throw CancellationException("cancelled")
+                    if (stopped()) throw CancellationException("cancelled")
                     val retryable = isRetryablePageError(e)
                     if (!retryable || attempt + 1 >= maxAttempts) {
                         throw ChapterDownloadException(formatPageError(index, e), index, e)
@@ -466,10 +470,10 @@ internal suspend fun downloadChapterPages(
             val tmp = File(dir, "$index.part")
 
             while (true) {
-                if (isCancelled()) throw CancellationException("cancelled")
+                if (stopped()) throw CancellationException("cancelled")
                 try {
                     val written = globalLimiter.withPermit {
-                        if (isCancelled()) throw CancellationException("cancelled")
+                        if (stopped()) throw CancellationException("cancelled")
                         val bytes = fetchImage(index, currentUrl) { stream ->
                             streamToFile(stream, tmp, STREAM_BUFFER_BYTES)
                         }
@@ -495,7 +499,7 @@ internal suspend fun downloadChapterPages(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    if (isCancelled()) throw CancellationException("cancelled")
+                    if (stopped()) throw CancellationException("cancelled")
                     withContext(NonCancellable) {
                         if (tmp.exists()) tmp.delete()
                     }
@@ -539,7 +543,7 @@ internal suspend fun downloadChapterPages(
             val prefetchJob = launch {
                 try {
                     for (index in resume.missingIndices) {
-                        if (isCancelled()) throw CancellationException("cancelled")
+                        if (stopped()) throw CancellationException("cancelled")
                         val existing = initialImageUrl(index)?.takeIf { it.isNotBlank() }
                         val resolved = if (existing != null) {
                             Result.success(existing)
@@ -562,7 +566,7 @@ internal suspend fun downloadChapterPages(
             val workerJobs = List(workers) {
                 launch {
                     for ((index, urlResult) in queue) {
-                        if (isCancelled()) throw CancellationException("cancelled")
+                        if (stopped()) throw CancellationException("cancelled")
                         try {
                             val url = urlResult.getOrThrow()
                             downloadSinglePage(index, url)

@@ -89,6 +89,7 @@ internal object AutoDownload {
             val byId = chapters.associateBy { it.id }
             app.downloads.enqueue(
                 pick.download.mapNotNull(byId::get).map { DownloadItem(it.id, m.id, m.title, it.name, sourceId = m.source, discreet = m.id in hidden) },
+                automatic = true,
             )
             // After the queue has them: stopped in between, they are asked for again and the queue knows them already.
             (pick.download + pick.settled).chunked(500).forEach { db.chapters().setAutoQueued(it) }
@@ -115,7 +116,7 @@ internal object AutoDownload {
                 },
                 keep,
             )
-            engine.downloads.enqueue(a.id, pick.download, discreet = a.id in hidden)
+            engine.downloads.enqueue(a.id, pick.download, discreet = a.id in hidden, automatic = true)
             (pick.download + pick.settled).chunked(500).forEach { db.episodes().setAutoQueued(it) }
         }
     }

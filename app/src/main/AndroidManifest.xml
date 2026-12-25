@@ -165,6 +165,10 @@
                 android:resource="@xml/shared_files" />
         </provider>
 
+        <receiver
+            android:name=".work.DownloadReceiver"
+            android:exported="false" />
+
         <!-- Risposta dell'installatore di Android (la chiama solo il sistema). -->
         <receiver
             android:name=".update.UpdateInstallReceiver"

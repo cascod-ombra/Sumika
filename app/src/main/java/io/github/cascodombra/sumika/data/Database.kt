@@ -234,6 +234,9 @@ interface ChapterDao {
     @Query("SELECT * FROM chapter WHERE id IN (:ids)")
     suspend fun byIds(ids: List<Long>): List<ChapterEntity>
 
+    @Query("SELECT * FROM chapter WHERE id IN (:ids)")
+    fun observeByIds(ids: List<Long>): Flow<List<ChapterEntity>>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(chapters: List<ChapterEntity>)
 

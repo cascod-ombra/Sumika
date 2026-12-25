@@ -22,6 +22,10 @@ import io.github.cascodombra.sumika.net.hasInternet
 import io.github.cascodombra.sumika.reader.PageLoader
 import io.github.cascodombra.sumika.work.DownloadKind
 import io.github.cascodombra.sumika.work.DownloadRun
+import io.github.cascodombra.sumika.work.PauseActions
+import io.github.cascodombra.sumika.work.addPauseActions
+import io.github.cascodombra.sumika.work.pauseActions
+import io.github.cascodombra.sumika.work.dismissPaused
 import io.github.cascodombra.sumika.work.ForegroundRefused
 import io.github.cascodombra.sumika.work.UniqueWork
 import io.github.cascodombra.sumika.work.UpdateWorker
@@ -32,6 +36,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -64,11 +69,58 @@ data class DownloadItem(
     val chapterName: String,
     val done: Int = 0,
     val total: Int = 0,
-    val error: String? = null,
+    override val error: String? = null,
     val sourceId: Long = 0L,
     /** Of a series in a hidden category, queued by itself: the notification does not name it. */
     val discreet: Boolean = false,
-)
+    override val paused: Boolean = false,
+) : QueueEntry<DownloadItem> {
+    override val downloadId get() = chapterId
+    override fun withStatus(paused: Boolean, error: String?) = copy(paused = paused, error = error)
+}
+
+internal fun restoreChapters(items: List<DownloadItem>, completed: (DownloadItem) -> Boolean) =
+    items.distinctBy { it.chapterId }.filterNot(completed).map { it.copy(error = null) }
+
+/** Detach under the queue lock, then a later enqueue can safely reuse the original path. */
+internal fun detachPartial(dir: File, queued: Boolean): File? {
+    if (queued || !dir.isDirectory || File(dir, ".done").exists()) return null
+    return File(dir.parentFile, "${dir.name}.${java.util.UUID.randomUUID()}$DETACHED").takeIf { dir.renameTo(it) }
+}
+
+/** Moves a finished chapter out of the way at once; deleting its files can then take its time. Null if it had to go here. */
+internal fun detachFinished(dir: File): File? =
+    File(dir.parentFile, "${dir.name}.${java.util.UUID.randomUUID()}$DETACHED").takeIf { dir.renameTo(it) }
+        ?: null.also { dir.deleteRecursively() }
+
+/** Finished chapters of a series, all or only [ids]. */
+internal fun finishedDirs(series: File, ids: Set<Long>?): List<File> =
+    series.listFiles().orEmpty().filter { dir ->
+        val id = dir.name.toLongOrNull()
+        id != null && (ids == null || id in ids) && File(dir, ".done").exists()
+    }
+
+/** What finished downloads of a series take on the phone. */
+data class SeriesFiles(val count: Int, val bytes: Long)
+
+/** Finished chapters on disk with their size, by series. Also those the source no longer lists. */
+internal fun chaptersOnDisk(root: File): Map<Long, Map<Long, Long>> =
+    root.listFiles().orEmpty().mapNotNull { series ->
+        val id = series.name.toLongOrNull() ?: return@mapNotNull null
+        finishedChapters(series).takeIf { it.isNotEmpty() }?.let { id to it }
+    }.toMap()
+
+private fun finishedChapters(series: File): Map<Long, Long> =
+    finishedDirs(series, null).associate { dir -> dir.name.toLong() to dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+
+private const val DETACHED = ".cancelled"
+
+/** Detached folders left behind when the app was closed before they were deleted. */
+internal fun deleteDetached(root: File) {
+    root.listFiles()?.forEach { series ->
+        series.listFiles()?.filter { it.name.endsWith(DETACHED) }?.forEach { it.deleteRecursively() }
+    }
+}
 
 internal data class DownloadProgressSummary(
     val activeCount: Int,
@@ -77,6 +129,7 @@ internal data class DownloadProgressSummary(
     val singleDone: Int,
     val singleTotal: Int,
     val percent: Int?,
+    val actions: PauseActions,
 )
 
 /**
@@ -108,7 +161,7 @@ internal fun selectNextChapters(
     val picked = ArrayList<DownloadItem>(available)
     for (item in queue) {
         if (available <= 0) break
-        if (item.error != null || item.chapterId in active) continue
+        if (!item.canRun || item.chapterId in active) continue
         val src = item.sourceId
         if (src != 0L) {
             val count = sourceCounts[src] ?: 0
@@ -122,12 +175,13 @@ internal fun selectNextChapters(
 }
 
 /** Builds a compact notification summary across all currently active chapters. */
-internal fun summarizeActive(activeItems: List<DownloadItem>): DownloadProgressSummary? {
+internal fun summarizeActive(activeItems: List<DownloadItem>, runnable: Int = activeItems.size): DownloadProgressSummary? {
     if (activeItems.isEmpty()) return null
     if (activeItems.size == 1) {
         val item = activeItems[0]
         return DownloadProgressSummary(
             activeCount = 1,
+            actions = pauseActions(listOf(item.chapterId), runnable),
             singleTitle = item.mangaTitle.takeUnless { item.discreet },
             singleChapter = item.chapterName.takeUnless { item.discreet },
             singleDone = item.done,
@@ -145,6 +199,7 @@ internal fun summarizeActive(activeItems: List<DownloadItem>): DownloadProgressS
     }
     return DownloadProgressSummary(
         activeCount = activeItems.size,
+        actions = pauseActions(activeItems.map { it.chapterId }, runnable),
         singleTitle = null,
         singleChapter = null,
         singleDone = 0,
@@ -213,11 +268,16 @@ class Downloads(private val context: Context) {
     private val queueChanged = Channel<Unit>(Channel.CONFLATED)
 
     private val _queue = MutableStateFlow(loadQueue())
+    private val control = QueueControl(prefs.getBoolean(QueueControl.HOLD, false)).also { it.savedHold(_queue.value) }
     val queue: StateFlow<List<DownloadItem>> = _queue.asStateFlow()
 
     private val _downloaded = MutableStateFlow(scan())
     /** Ids of chapters fully downloaded. */
     val downloaded: StateFlow<Set<Long>> = _downloaded.asStateFlow()
+
+    init {
+        (context.applicationContext as SumikaApplication).appScope.launch(Dispatchers.IO) { deleteDetached(root) }
+    }
 
     fun chapterDir(mangaId: Long, chapterId: Long) = File(root, "$mangaId/$chapterId")
 
@@ -225,57 +285,130 @@ class Downloads(private val context: Context) {
     fun pageCount(mangaId: Long, chapterId: Long): Int? =
         File(chapterDir(mangaId, chapterId), DONE).takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull()
 
-    fun enqueue(items: List<DownloadItem>) {
-        val added = synchronized(queueLock) {
-            val have = _queue.value.mapTo(HashSet()) { it.chapterId } + _downloaded.value
-            val add = items.distinctBy { it.chapterId }.filter { it.chapterId !in have }
-            if (add.isEmpty()) return@synchronized false
-            _queue.update { it + add }
-            saveQueue()
-            true
-        }
-        if (!added) return
-        queueChanged.trySend(Unit)
-        start()
-    }
-
-    /** The chapters that failed go back in the queue, keeping the pages they already have. */
-    fun retryAll() {
-        val changed = synchronized(queueLock) {
-            if (_queue.value.none { it.error != null }) return@synchronized false
-            _queue.update { q -> q.map { if (it.error == null) it else it.copy(error = null) } }
-            saveQueue()
-            true
-        }
-        if (!changed) return
-        queueChanged.trySend(Unit)
-        start()
-    }
-
-    fun cancel(chapterId: Long) {
+    fun enqueue(items: List<DownloadItem>, automatic: Boolean = false) {
+        if (items.isEmpty()) return
         synchronized(queueLock) {
-            _queue.update { q -> q.filter { it.chapterId != chapterId } }
+            val current = _queue.value
+            val updated = control.enqueue(current, items, _downloaded.value, automatic)
+            if (updated == current) return
+            if (!automatic && current.indices.any { current[it].paused && !updated[it].paused }) {
+                DownloadKind.MANGA.dismissPaused(context)
+            }
+            _queue.value = updated
             saveQueue()
-            activeJobs[chapterId]?.cancel(CancellationException(CANCELLED))
         }
         queueChanged.trySend(Unit)
+        start()
     }
 
-    fun clearQueue() {
-        val jobs = synchronized(queueLock) {
-            _queue.value = emptyList()
+    fun pause(chapterId: Long) = setPaused(chapterId, true)
+    fun resume(chapterId: Long) = setPaused(chapterId, false)
+    fun pauseAll() = setPaused(null, true)
+    fun resumeAll() = setPaused(null, false)
+
+    internal fun setPaused(id: Long?, paused: Boolean): Boolean {
+        synchronized(queueLock) {
+            val current = _queue.value
+            val held = control.savedHold(current)
+            val updated = control.pause(current, id, paused)
+            if (updated == current && held == control.savedHold(updated)) return false
+            _queue.value = updated
+            if (paused) {
+                activeJobs.filterKeys { id == null || id == it }.values.toList().forEach { it.cancel() }
+            } else {
+                DownloadKind.MANGA.dismissPaused(context)
+            }
             saveQueue()
-            activeJobs.values.toList()
         }
-        jobs.forEach { it.cancel(CancellationException(CANCELLED)) }
         queueChanged.trySend(Unit)
-        UniqueWork.cancel(context, DownloadKind.MANGA, stillNeeded = { _queue.value.any { it.error == null } })
+        if (paused) cancelIfIdle() else start()
+        return true
+    }
+
+    fun retry(chapterId: Long) = retryFailedItems(chapterId)
+    fun retryAll() = retryFailedItems(null)
+
+    private fun retryFailedItems(id: Long?) {
+        synchronized(queueLock) {
+            val updated = _queue.value.retryFailed(id)
+            if (updated == _queue.value) return
+            _queue.value = updated
+            DownloadKind.MANGA.dismissPaused(context)
+            saveQueue()
+        }
+        queueChanged.trySend(Unit)
+        start()
+    }
+
+    fun cancel(chapterId: Long) = removeQueued { it.chapterId == chapterId }
+    fun clearQueue() = removeQueued { true }
+
+    private fun removeQueued(which: (DownloadItem) -> Boolean) {
+        val removed = synchronized(queueLock) {
+            val (removed, kept) = _queue.value.partition(which)
+            if (removed.isEmpty()) return
+            _queue.value = kept
+            saveQueue()
+            DownloadKind.MANGA.dismissPaused(context)
+            removed.map { it to activeJobs[it.chapterId]?.also { job -> job.cancel() } }
+        }
+        queueChanged.trySend(Unit)
+        cancelIfIdle()
+        (context.applicationContext as SumikaApplication).appScope.launch(Dispatchers.IO) {
+            for ((item, job) in removed) {
+                job?.join()
+                synchronized(queueLock) {
+                    detachPartial(chapterDir(item.mangaId, item.chapterId), _queue.value.any { it.chapterId == item.chapterId })
+                }?.deleteRecursively()
+            }
+        }
+    }
+
+    private fun cancelIfIdle() {
+        if (!_queue.value.hasRunnable()) {
+            UniqueWork.cancel(context, DownloadKind.MANGA, stillNeeded = { _queue.value.hasRunnable() })
+        }
     }
 
     fun delete(mangaId: Long, chapterId: Long) {
+        if (_queue.value.any { it.chapterId == chapterId }) {
+            cancel(chapterId)
+            return
+        }
         chapterDir(mangaId, chapterId).deleteRecursively()
         _downloaded.update { it - chapterId }
     }
+
+    /** Deletes the finished chapters [ids] of a series; its queue goes on. */
+    fun deleteFinished(mangaId: Long, ids: Set<Long>) {
+        (context.applicationContext as SumikaApplication).appScope.launch(Dispatchers.IO) {
+            takeFinished(mangaId, ids).forEach { it.deleteRecursively() }
+        }
+    }
+
+    /** Deletes every chapter of a series, also those still in the queue or no longer listed by the source. */
+    fun deleteSeries(mangaId: Long) {
+        (context.applicationContext as SumikaApplication).appScope.launch(Dispatchers.IO) {
+            removeQueued { it.mangaId == mangaId }
+            takeFinished(mangaId, null).forEach { it.deleteRecursively() }
+        }
+    }
+
+    /** Gone from the disk before it can be queued again; what could not be deleted stays listed. */
+    private fun takeFinished(mangaId: Long, ids: Set<Long>?): List<File> = synchronized(queueLock) {
+        val dirs = finishedDirs(File(root, "$mangaId"), ids)
+        val detached = dirs.mapNotNull(::detachFinished)
+        val gone = dirs.filterNot { File(it, DONE).exists() }.mapTo(HashSet()) { it.name.toLong() }
+        _downloaded.update { it - gone }
+        detached
+    }
+
+    /** Finished chapters of every series, with their size. Reads the disk: not on the main thread. */
+    fun onDisk(): Map<Long, Map<Long, Long>> = chaptersOnDisk(root)
+
+    /** Finished chapters of one series. Reads the disk: not on the main thread. */
+    fun seriesFiles(mangaId: Long): SeriesFiles =
+        finishedChapters(File(root, "$mangaId")).let { SeriesFiles(it.size, it.values.sum()) }
 
     /** Series with at least one downloaded chapter (for the Library "Downloaded" filter). */
     fun seriesWithDownloads(): Set<Long> =
@@ -292,14 +425,14 @@ class Downloads(private val context: Context) {
 
     /** (Re)starts the queue job; called at app start too, so a queue left from last time resumes. */
     fun start(restartRunning: Boolean = false) {
-        if (_queue.value.none { it.error == null }) return
+        if (!_queue.value.hasRunnable()) return
         // A waiting job is replaced so it always uses the current "Only on Wi-Fi" setting.
         UniqueWork.enqueue(
             context = context,
             kind = DownloadKind.MANGA,
             unmeteredOnly = AppPrefs.downloadWifiOnly(context),
             restartRunning = restartRunning,
-            stillNeeded = { _queue.value.any { it.error == null } },
+            stillNeeded = { _queue.value.hasRunnable() },
         ) {
             OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setConstraints(downloadConstraints(AppPrefs.downloadWifiOnly(context)))
@@ -337,10 +470,11 @@ class Downloads(private val context: Context) {
             hiddenNow = AutoDownload.hiddenManga(app.library.db)
 
             fun currentSummary(): DownloadProgressSummary? {
-                val orderedIds = synchronized(queueLock) { activeSources.keys.toList() }
+                val orderedIds = synchronized(queueLock) { activeSources.keys.filter { activeJobs[it]?.isActive == true } }
                 if (orderedIds.isEmpty()) return null
-                val byId = _queue.value.associateBy { it.chapterId }
-                return summarizeActive(orderedIds.mapNotNull { byId[it] }.map { if (it.mangaId in hiddenNow) it.copy(discreet = true) else it })
+                val byId = _queue.value.filter { it.canRun }.associateBy { it.chapterId }
+                val items = orderedIds.mapNotNull { byId[it] }.map { if (it.mangaId in hiddenNow) it.copy(discreet = true) else it }
+                return summarizeActive(items, byId.size)
             }
 
             val reporter = launch {
@@ -363,9 +497,10 @@ class Downloads(private val context: Context) {
 
             try {
                 while (true) {
+                    currentCoroutineContext().ensureActive()
                     val now = SystemClock.elapsedRealtime()
                     val pending = synchronized(queueLock) {
-                        _queue.value.filter { it.error == null && (retryNotBefore[it.chapterId] ?: 0L) <= now }
+                        _queue.value.filter { it.canRun && (retryNotBefore[it.chapterId] ?: 0L) <= now }
                     }
                     val resolvedQueue = pending.map { item ->
                         if (item.sourceId != 0L) {
@@ -382,8 +517,9 @@ class Downloads(private val context: Context) {
                     }
 
                     val toStart = if (offline.get()) emptyList() else synchronized(queueLock) {
+                        val runnable = _queue.value.filter { it.canRun }.mapTo(HashSet()) { it.chapterId }
                         selectNextChapters(
-                            queue = resolvedQueue,
+                            queue = resolvedQueue.filter { it.chapterId in runnable },
                             active = activeSources,
                             limit = parallelLimit(),
                             maxPerSource = MAX_CHAPTERS_PER_SOURCE,
@@ -396,64 +532,58 @@ class Downloads(private val context: Context) {
                     }
 
                     for (item in toStart) {
-                        val job = launch {
-                            try {
-                                downloadChapter(
-                                    item = item,
-                                    globalPageLimiter = globalPageLimiter,
-                                    canAutoRetry = { synchronized(queueLock) { item.chapterId !in retriedChapters } },
-                                    onAutoRetryScheduled = {
-                                        synchronized(queueLock) {
-                                            retriedChapters.add(item.chapterId)
-                                            retryNotBefore[item.chapterId] =
-                                                SystemClock.elapsedRealtime() + CHAPTER_RETRY_DELAY_MS
-                                        }
-                                    },
-                                    onOffline = { offline.set(true) },
-                                    onCompleted = {
-                                        synchronized(queueLock) {
-                                            retriedChapters.remove(item.chapterId)
-                                            retryNotBefore.remove(item.chapterId)
-                                        }
-                                    },
-                                ) { progressTrigger.trySend(Unit) }
-                            } finally {
-                                synchronized(queueLock) {
-                                    activeSources.remove(item.chapterId)
-                                    activeJobs.remove(item.chapterId)
-                                }
-                                progressTrigger.trySend(Unit)
-                                queueChanged.trySend(Unit)
+                        val job = launch(start = CoroutineStart.LAZY) {
+                            downloadChapter(
+                                item = item,
+                                globalPageLimiter = globalPageLimiter,
+                                canAutoRetry = { synchronized(queueLock) { item.chapterId !in retriedChapters } },
+                                onAutoRetryScheduled = {
+                                    synchronized(queueLock) {
+                                        retriedChapters.add(item.chapterId)
+                                        retryNotBefore[item.chapterId] =
+                                            SystemClock.elapsedRealtime() + CHAPTER_RETRY_DELAY_MS
+                                    }
+                                },
+                                onOffline = { offline.set(true) },
+                                onCompleted = {
+                                    synchronized(queueLock) {
+                                        retriedChapters.remove(item.chapterId)
+                                        retryNotBefore.remove(item.chapterId)
+                                    }
+                                },
+                            ) { progressTrigger.trySend(Unit) }
+                        }
+                        // A lazy job can be cancelled before its body (and its finally) ever runs.
+                        job.invokeOnCompletion {
+                            synchronized(queueLock) {
+                                activeSources.remove(item.chapterId)
+                                activeJobs.remove(item.chapterId)
                             }
+                            progressTrigger.trySend(Unit)
+                            queueChanged.trySend(Unit)
                         }
                         synchronized(queueLock) {
-                            if (item.chapterId in activeSources) {
+                            if (!job.isCancelled && _queue.value.any { it.chapterId == item.chapterId && it.canRun }) {
                                 activeJobs[item.chapterId] = job
-                            }
+                                job.start()
+                            } else job.cancel()
                         }
-                        if (_queue.value.none { it.chapterId == item.chapterId }) {
-                            job.cancel(CancellationException(CANCELLED))
-                        }
-                        progressTrigger.trySend(Unit)
                     }
-
-                    val activeCount = synchronized(queueLock) { activeSources.size }
-                    val hasMorePending = _queue.value.any { it.error == null }
-                    if (activeCount == 0 && toStart.isEmpty()) {
-                        if (!hasMorePending || offline.get()) break
-                        val nextRetryAt = synchronized(queueLock) {
-                            _queue.value
-                                .filter { it.error == null }
-                                .mapNotNull { retryNotBefore[it.chapterId] }
-                                .minOrNull()
-                        } ?: break
+                    progressTrigger.trySend(Unit)
+                    val idle = synchronized(queueLock) { activeSources.isEmpty() }
+                    if (idle && (offline.get() || !_queue.value.hasRunnable())) break
+                    val nextRetryAt = synchronized(queueLock) {
+                        _queue.value.asSequence().filter { it.canRun }
+                            .mapNotNull { retryNotBefore[it.chapterId] }
+                            .filter { it > now }.minOrNull()
+                    }
+                    if (nextRetryAt != null) {
+                        // A retry can become ready while another chapter is still downloading.
                         val waitMs = nextRetryAt - SystemClock.elapsedRealtime()
-                        if (waitMs > 0L) {
-                            withTimeoutOrNull(waitMs) { queueChanged.receive() }
-                        }
-                        continue
+                        if (waitMs > 0L) withTimeoutOrNull(waitMs) { queueChanged.receive() }
+                    } else if (!idle) {
+                        queueChanged.receive()
                     }
-                    queueChanged.receive()
                 }
             } finally {
                 progressTrigger.close()
@@ -474,6 +604,7 @@ class Downloads(private val context: Context) {
         onProgressTick: () -> Unit,
     ) {
         val app = context.applicationContext as SumikaApplication
+        val attempt = currentCoroutineContext()[Job]!!
         val startedAt = SystemClock.elapsedRealtime()
         try {
             hiddenNow = AutoDownload.hiddenManga(app.library.db)
@@ -490,7 +621,7 @@ class Downloads(private val context: Context) {
             val dir = chapterDir(item.mangaId, item.chapterId).apply { mkdirs() }
             // Pages just read need not be downloaded a second time (they are checked like the others below).
             reuseReadPages(PageLoader.existingChapterDir(context.cacheDir, item.chapterId), dir, PageLoader.signature(pages), pages.size)
-            val initialProgress = AtomicBoolean(true)
+            var initialProgress = true
             val stats = downloadChapterPages(
                 dir = dir,
                 pageCount = pages.size,
@@ -505,24 +636,22 @@ class Downloads(private val context: Context) {
                 validator = { file -> validateImageFile(file, ::decodeImageBoundsValid) },
                 globalLimiter = globalPageLimiter,
                 maxPagesPerChapter = MAX_PAGES_PER_CHAPTER,
-                isCancelled = { _queue.value.none { it.chapterId == item.chapterId } },
+                isCancelled = { _queue.value.none { it.chapterId == item.chapterId && it.canRun } },
                 onProgress = { done, total ->
-                    val reset = initialProgress.compareAndSet(true, false)
-                    _queue.update { q ->
-                        q.map {
+                    synchronized(queueLock) {
+                        if (!attempt.isActive) return@synchronized
+                        _queue.value = _queue.value.map {
                             if (it.chapterId == item.chapterId) {
-                                val nextDone = if (reset) done else maxOf(it.done, done)
+                                val nextDone = if (initialProgress) done else maxOf(it.done, done)
                                 it.copy(done = nextDone, total = total)
-                            } else {
-                                it
-                            }
+                            } else it
                         }
+                        initialProgress = false
                     }
                     onProgressTick()
                 },
             )
-            if (_queue.value.none { it.chapterId == item.chapterId }) throw CancellationException(CANCELLED)
-            File(dir, DONE).writeText(pages.size.toString())
+            attempt.ensureActive()
             if (BuildConfig.DEBUG) {
                 val elapsedMs = SystemClock.elapsedRealtime() - startedAt
                 Log.d(
@@ -533,28 +662,24 @@ class Downloads(private val context: Context) {
                 )
             }
             synchronized(queueLock) {
+                attempt.ensureActive()
+                File(dir, DONE).writeText(pages.size.toString())
                 _downloaded.update { it + item.chapterId }
                 _queue.update { q -> q.filter { it.chapterId != item.chapterId } }
                 onCompleted()
                 saveQueue()
             }
         } catch (e: CancellationException) {
-            // Only remove partial files if the user cancelled this chapter; preserve them on worker stop/pause.
-            if (_queue.value.none { it.chapterId == item.chapterId }) {
-                chapterDir(item.mangaId, item.chapterId).deleteRecursively()
-                synchronized(queueLock) { saveQueue() }
-            } else {
-                throw e
-            }
+            throw e
         } catch (e: Throwable) {
-            if (_queue.value.none { it.chapterId == item.chapterId }) {
-                chapterDir(item.mangaId, item.chapterId).deleteRecursively()
-                synchronized(queueLock) { saveQueue() }
-                return
-            }
+            // The queue may already say "resume" by the time the old socket fails.
+            attempt.ensureActive()
             if (e !is PermanentChapterError && !hasInternet(context)) {
                 // Not the chapter's fault: it stays in the queue as it is, with the pages it already has.
-                onOffline()
+                synchronized(queueLock) {
+                    attempt.ensureActive()
+                    onOffline()
+                }
                 return
             }
             val errorMsg = when (e) {
@@ -566,6 +691,7 @@ class Downloads(private val context: Context) {
             if (e !is PermanentChapterError && SiteCheck.find(errorMsg) == null && canAutoRetry()) {
                 // Retry once later in the same run, keeping valid pages already on disk.
                 synchronized(queueLock) {
+                    attempt.ensureActive()
                     val current = _queue.value.firstOrNull { it.chapterId == item.chapterId } ?: return@synchronized
                     onAutoRetryScheduled()
                     _queue.update { q ->
@@ -576,6 +702,7 @@ class Downloads(private val context: Context) {
             } else {
                 // A failed chapter moves to the end with its error, so the rest of the queue goes on.
                 synchronized(queueLock) {
+                    attempt.ensureActive()
                     val current = _queue.value.firstOrNull { it.chapterId == item.chapterId } ?: return@synchronized
                     _queue.update { q ->
                         q.filter { it.chapterId != item.chapterId } + current.copy(error = errorMsg)
@@ -594,23 +721,22 @@ class Downloads(private val context: Context) {
 
     private fun loadQueue(): List<DownloadItem> =
         prefs.getString(KEY, null)?.let { runCatching { json.decodeFromString<List<DownloadItem>>(it) }.getOrNull() }
-            ?.distinctBy { it.chapterId }
-            // Finished, but the process ended before the queue was saved.
-            ?.filter { pageCount(it.mangaId, it.chapterId) == null }
-            ?.map { it.copy(error = null) }.orEmpty()
+            ?.let { items -> restoreChapters(items) { pageCount(it.mangaId, it.chapterId) != null } }.orEmpty()
 
-    private fun saveQueue() = prefs.edit().putString(KEY, json.encodeToString(_queue.value)).apply()
+    private fun queueEdit() = prefs.edit()
+        .putString(KEY, json.encodeToString(_queue.value))
+        .putBoolean(QueueControl.HOLD, control.savedHold(_queue.value))
 
-    /** Waits for the last change to be on disk. */
+    private fun saveQueue() = queueEdit().apply()
+
     internal fun saveNow() {
-        synchronized(queueLock) { prefs.edit().putString(KEY, json.encodeToString(_queue.value)).commit() }
+        synchronized(queueLock) { queueEdit().commit() }
     }
 
     companion object {
         private const val TAG = "Downloads"
         private const val KEY = "queue"
         private const val DONE = ".done"
-        private const val CANCELLED = "cancelled"
         private const val PROGRESS_INTERVAL_MS = 1000L
     }
 }
@@ -620,11 +746,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val run = MangaDownloadRun(context)
 
     override suspend fun doWork(): Result = try {
-        run.drain { tryForeground(it) }
+        run.drain { tryForeground(it, DownloadKind.MANGA.resumeTap) }
         run.saveNow()
         if (run.hasPending()) Result.retry() else Result.success()
     } catch (_: ForegroundRefused) {
-        Result.retry()
+        if (run.hasPending()) Result.retry() else Result.success()
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = run.firstNotification()
@@ -638,11 +764,12 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
         val max: Int,
         val progress: Int,
         val indeterminate: Boolean,
+        val actions: PauseActions = PauseActions(),
     )
 
     private val app get() = context.applicationContext as SumikaApplication
 
-    override fun hasPending(): Boolean = app.downloads.queue.value.any { it.error == null }
+    override fun hasPending(): Boolean = app.downloads.queue.value.hasRunnable()
 
     override fun firstNotification(): ForegroundInfo = info(render(null))
 
@@ -653,7 +780,6 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
         // leave at once without posting a foreground notification.
         if (!hasPending()) return false
         var lastRendered = render(null)
-        var lastUpdatedAt = SystemClock.elapsedRealtime()
         show(info(lastRendered))
         // This job may be what started the app: without this, series look like their extension is missing.
         app.extensions.awaitLoaded()
@@ -661,10 +787,8 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
             parallelLimit = { AppPrefs.downloadParallel(context) },
         ) { summary ->
             val rendered = render(summary)
-            val now = SystemClock.elapsedRealtime()
-            if (rendered != lastRendered && now - lastUpdatedAt >= MIN_NOTIFY_INTERVAL_MS) {
+            if (rendered != lastRendered) {
                 lastRendered = rendered
-                lastUpdatedAt = now
                 show(info(rendered))
             }
         }
@@ -679,6 +803,7 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
             indeterminate = true,
         )
         summary.activeCount == 1 -> RenderedNotification(
+            actions = summary.actions,
             title = summary.singleTitle ?: context.getString(R.string.downloads_title),
             text = listOfNotNull(summary.singleChapter, if (summary.singleTotal > 0) "${summary.singleDone}/${summary.singleTotal}" else null)
                 .joinToString(" · ").ifEmpty { null },
@@ -689,6 +814,7 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
         else -> {
             val pct = summary.percent
             RenderedNotification(
+                actions = summary.actions,
                 title = context.getString(R.string.downloads_title),
                 text = if (pct != null) {
                     context.resources.getQuantityString(R.plurals.download_active, summary.activeCount, summary.activeCount, pct)
@@ -709,6 +835,7 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
             .setContentTitle(rendered.title)
             .setContentText(rendered.text)
             .setProgress(rendered.max, rendered.progress, rendered.indeterminate)
+            .addPauseActions(context, DownloadKind.MANGA, rendered.actions)
             .setOngoing(true)
             .setSilent(true)
             .hideTitlesWhenLocked(context, context.getString(R.string.downloads_title))
@@ -722,6 +849,5 @@ internal class MangaDownloadRun(private val context: Context) : DownloadRun {
 
     private companion object {
         const val NOTIFICATION_ID = 1002
-        const val MIN_NOTIFY_INTERVAL_MS = 1000L
     }
 }

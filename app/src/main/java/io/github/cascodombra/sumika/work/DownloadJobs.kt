@@ -23,10 +23,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /** The two download queues, each with its own job. */
-internal enum class DownloadKind(val work: String, val jobId: Int) {
-    MANGA("downloads", 1),
-    ANIME("anime-downloads", 2),
+internal enum class DownloadKind(val work: String, val jobId: Int, val pausedId: Int) {
+    MANGA("downloads", 1, 1005),
+    ANIME("anime-downloads", 2, 1006),
     ;
+
+    val noticeVersion = java.util.concurrent.atomic.AtomicLong()
+    val resumeTap = NotificationTap()
 
     fun run(context: Context): DownloadRun = when (this) {
         MANGA -> MangaDownloadRun(context)
@@ -124,11 +127,12 @@ internal class DownloadJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val kind = params.extras.getString(DownloadJobs.KIND)?.let { name -> DownloadKind.entries.firstOrNull { it.name == name } } ?: return false
         val run = kind.run(applicationContext)
+        val token = Any()
+        DownloadJobs.begin(kind, token)
+        if (DownloadJobs.end(kind, token) { !run.hasPending() }) return false
         fun show(info: ForegroundInfo) = setNotification(params, info.notificationId, info.notification, JOB_END_NOTIFICATION_POLICY_REMOVE)
         // Android wants it within seconds, before anything is loaded.
         show(run.firstNotification())
-        val token = Any()
-        DownloadJobs.begin(kind, token)
         val job = scope.launch {
             val later = try {
                 drainAll(run, kind, token) { show(it) }
@@ -137,7 +141,7 @@ internal class DownloadJobService : JobService() {
             } catch (e: Throwable) {
                 Log.w("DownloadJobs", "Download job failed", e)
                 DownloadJobs.end(kind, token)
-                true
+                run.hasPending()
             }
             run.saveNow()
             jobFinished(params, later)

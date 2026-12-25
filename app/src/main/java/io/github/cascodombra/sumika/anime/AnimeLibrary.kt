@@ -36,6 +36,7 @@ import io.github.cascodombra.sumika.image.localCoverFile
 import io.github.cascodombra.sumika.image.normalizeNote
 import io.github.cascodombra.sumika.image.saveCustomCover
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
@@ -71,6 +72,12 @@ class AnimeLibrary(
     private val categoryDao = db.animeCategories()
     fun categories() = categoryDao.all()
     fun categoryLinks() = categoryDao.links()
+
+    /** Series to keep unnamed until the hidden categories are shown. */
+    fun hiddenSeries(): Flow<Set<Long>> = combine(categories(), categoryLinks()) { categories, links ->
+        io.github.cascodombra.sumika.data.hiddenOnlySeries(links, categories.filter { it.hidden }.mapTo(HashSet()) { it.id }, { it.animeId }, { it.categoryId })
+    }
+
     suspend fun addCategory(name: String) = categoryDao.insert(io.github.cascodombra.sumika.data.AnimeCategoryEntity(name = name.trim()))
     suspend fun renameCategory(id: Long, name: String) = categoryDao.rename(id, name.trim())
     suspend fun setCategoryHidden(id: Long, hidden: Boolean) = categoryDao.setHidden(id, hidden)
@@ -330,9 +337,11 @@ class AnimeLibrary(
             @Suppress("DEPRECATION")
             source.getVideoList(sEpisode).toHosterList()
         }
+        // runCatching also catches a cancellation: a paused download must not go on to the next server.
         hosters.flatMap { hoster ->
+            ensureActive()
             val list = runCatching { hoster.videoList ?: source.getVideoList(hoster) }.getOrDefault(emptyList())
-            list.mapNotNull { v -> runCatching { resolve(source, v) }.getOrNull()?.let { VideoOption(hoster.hosterName, it) } }
+            list.mapNotNull { v -> ensureActive(); runCatching { resolve(source, v) }.getOrNull()?.let { VideoOption(hoster.hosterName, it) } }
         }.sortedByDescending { it.video.preferred }
     }
 

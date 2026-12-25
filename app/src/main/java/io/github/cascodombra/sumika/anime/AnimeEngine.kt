@@ -154,6 +154,14 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         forceRefresh: Boolean = false,
     ): List<VideoOption> = startVideoLoad(episode, anime, forceRefresh).await()
 
+    /** Join a player lookup, but keep a download-only lookup cancellable by its own job. */
+    internal suspend fun downloadVideos(episode: EpisodeEntity, anime: AnimeEntity): List<VideoOption> {
+        videoListCache.current(episode.id)?.let { return it.await() }
+        val videos = library.videos(episode, anime)
+        videoListCache.getOrPut(episode.id) { kotlinx.coroutines.CompletableDeferred(videos) }
+        return videos
+    }
+
     /** Drops any cached video list for [episodeId] (e.g. after detecting an expired URL). */
     fun invalidateVideos(episodeId: Long) {
         videoListCache.remove(episodeId)
