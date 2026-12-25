@@ -630,6 +630,17 @@
     <string name="player_play_now">Play now</string>
     <string name="player_try_other">Try another source</string>
     <string name="player_no_subtitles">This video has no subtitles.</string>
+    <string name="player_sub_add">Add a file…</string>
+    <string name="player_sub_replace">Choose another file…</string>
+    <string name="player_sub_remove">Remove the file</string>
+    <string name="player_sub_added">Subtitles added</string>
+    <string name="player_sub_unreadable">No subtitles found in this file. SRT, VTT, ASS and SSA work.</string>
+    <string name="player_sub_not_saved">Subtitles not saved: next time add the file again.</string>
+    <string name="player_sub_delay">Subtitle timing</string>
+    <string name="player_sub_on_time">On time</string>
+    <string name="player_sub_later">%1$s s later</string>
+    <string name="player_sub_earlier">%1$s s earlier</string>
+    <string name="player_sub_delay_reset">Reset</string>
     <string name="explore_on_device">On this device</string>
     <string name="local_title">Local files</string>
     <string name="local_pick_hint">Choose a folder with CBZ, ZIP or image folders</string>

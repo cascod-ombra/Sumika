@@ -15,6 +15,8 @@ import android.os.Build
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -60,6 +62,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +88,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -130,6 +134,10 @@ import io.github.cascodombra.sumika.anime.tv.TvObstacle
 import io.github.cascodombra.sumika.anime.tv.TvPlayer
 import io.github.cascodombra.sumika.anime.tv.TvService
 import io.github.cascodombra.sumika.anime.tv.TvUnsupported
+import io.github.cascodombra.sumika.anime.SubtitleChoice
+import io.github.cascodombra.sumika.anime.SubtitleDelay
+import io.github.cascodombra.sumika.anime.SubtitleFile
+import io.github.cascodombra.sumika.anime.Subtitles
 import io.github.cascodombra.sumika.anime.streamChoices
 import io.github.cascodombra.sumika.anime.shouldPrefetchNextEpisode
 import io.github.cascodombra.sumika.data.AnimeEntity
@@ -158,6 +166,7 @@ private sealed interface Load {
         val prev: EpisodeEntity?,
         val next: EpisodeEntity?,
         val offlineSource: MediaSource? = null,
+        val subtitles: SubtitleFile? = null,
     ) : Load
 }
 
@@ -198,11 +207,12 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
             val anime = library.animeOnce(episode.animeId) ?: error("Anime not found")
             val (next, prev) = library.neighbours(episode)
             val offlineSource = engine.downloadedMediaSource(episodeId)
+            val subtitles = kotlinx.coroutines.withContext(Subtitles.io) { Subtitles.load(context, episodeId) }
             if (offlineSource != null) {
-                Load.Ready(anime, episode, emptyList(), prev, next, offlineSource)
+                Load.Ready(anime, episode, emptyList(), prev, next, offlineSource, subtitles)
             } else {
                 val videos = engine.awaitVideos(episode, anime, forceRefresh = reloadTick > 0)
-                if (videos.isEmpty()) Load.Failed(noVideos) else Load.Ready(anime, episode, videos, prev, next)
+                if (videos.isEmpty()) Load.Failed(noVideos) else Load.Ready(anime, episode, videos, prev, next, subtitles = subtitles)
             }
         } catch (e: CancellationException) {
             throw e
@@ -288,8 +298,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val scope = rememberCoroutineScope()
     val source = library.source(state.anime.source)
     val client = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
-    val player: ExoPlayer = remember { engine.buildPlayer() }
     val context = LocalContext.current
+    // How late the subtitles are shown: those of the video, and those of a file added by the user.
+    var trackDelay by remember { mutableIntStateOf(Subtitles.delay(context, state.anime.id, file = false)) }
+    var fileDelay by remember { mutableIntStateOf(Subtitles.delay(context, state.anime.id, file = true)) }
+    val playerDelay = remember { SubtitleDelay().apply { ms = trackDelay } }
+    val player: ExoPlayer = remember { engine.buildPlayer(playerDelay) }
     // What the screen draws: the same player, with the GPU stage in between when a sharper picture is wanted.
     val picture = remember { UpscaledPlayer(context.applicationContext, player) }
     var upscale by remember { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.upscale(context)) }
@@ -323,6 +337,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var cues by remember { mutableStateOf("") }
+    var subtitleFile by remember(state.episode.id) { mutableStateOf(state.subtitles) }
+    var fileCues by remember(state.episode.id) { mutableStateOf("") }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var error by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<PlaybackFailure?>(null) }
@@ -382,6 +398,45 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     // Where to go on, and whether to play, when the episode moves between phone and television.
     var carry by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
     var card by remember { mutableStateOf<NowPlaying?>(null) }
+
+    // In incognito nothing about the episode stays: the file and the delays last as long as the player.
+    val notSaved = stringResource(R.string.player_sub_not_saved)
+    fun useFile(file: SubtitleFile?) {
+        subtitleFile = file
+        if (!privatePlayback) app.appScope.launch(Subtitles.io) {
+            try {
+                Subtitles.save(app, episode.id, file)
+            } catch (e: java.io.IOException) {
+                android.util.Log.w("AnimePlayer", "Subtitles not saved: $e")
+                notice = notSaved
+            }
+        }
+    }
+    fun delayNow() = if (subtitleFile?.on == true) fileDelay else trackDelay
+    // The one the television really has.
+    var delayOnTv by remember { mutableIntStateOf(0) }
+    fun setSubtitleDelay(file: Boolean, ms: Int) {
+        if (file) fileDelay = ms else trackDelay = ms
+        if (!privatePlayback) Subtitles.setDelay(context, state.anime.id, file, ms)
+    }
+    // A seek makes the player look for the right line again; only once the taps are over. By a hair: one to the very
+    // same point is ignored.
+    LaunchedEffect(trackDelay) {
+        if (playerDelay.ms == trackDelay) return@LaunchedEffect
+        delay(400)
+        playerDelay.ms = trackDelay
+        if (player.mediaItemCount > 0) player.seekTo(player.currentPosition + 1)
+    }
+    LaunchedEffect(subtitleFile, fileDelay, tv == null) {
+        val file = subtitleFile?.takeIf { it.on && tv == null }
+        fileCues = ""
+        if (file != null) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                fileCues = file.at(player.currentPosition - fileDelay)
+                delay(if (player.isPlaying) 80 else 250)
+            }
+        }
+    }
 
     fun forgetProbes() {
         activeProbeJob?.cancel()
@@ -520,6 +575,74 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val tvRefused = stringResource(R.string.player_tv_refused)
     val tvNoSeek = stringResource(R.string.player_tv_no_seek)
     var reload by remember { mutableIntStateOf(0) }
+    /** The television gets another stream, from about where it was. */
+    fun again(change: () -> Unit) {
+        val before = listOf(tvAudio, tvSubtitle, io.github.cascodombra.sumika.anime.PlayerSettings.audioLanguage(context), io.github.cascodombra.sumika.anime.PlayerSettings.subtitleLanguage(context))
+        val file = subtitleFile
+        change()
+        // Tapping again before it is ready still goes back to what was really playing.
+        if (undoPick == null) undoPick = {
+            tvAudio = before[0]
+            tvSubtitle = before[1]
+            io.github.cascodombra.sumika.anime.PlayerSettings.setAudioLanguage(context, before[2])
+            io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, before[3])
+            if (subtitleFile !== file) useFile(file)
+        }
+        pickedOnTv = true
+        reload++
+        settings = false
+    }
+    // The delay is part of what a television is sent: once the taps are over, it is sent again.
+    LaunchedEffect(trackDelay, fileDelay, delayOnTv) {
+        if (tv == null || delayNow() == delayOnTv) return@LaunchedEffect
+        delay(1_500)
+        if (tv != null) reload++
+    }
+
+    val addedText = stringResource(R.string.player_sub_added)
+    val unreadable = stringResource(R.string.player_sub_unreadable)
+    var playAfterPick by remember { mutableStateOf(false) }
+    // The answer may come to another episode, if Android closed the app while the user was choosing.
+    var pickedFor by rememberSaveable { mutableLongStateOf(-1) }
+    var reading by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun playAgain() {
+        if (playAfterPick && tv == null && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) player.play()
+        playAfterPick = false
+    }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (pickedFor == episode.id) reading = scope.launch {
+            val file = uri?.let {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { Subtitles.open(context, it) }.onFailure { e -> android.util.Log.w("AnimePlayer", "Subtitles not opened: $e") }.getOrNull()
+                }
+            }
+            if (file != null) {
+                if (tv == null) useFile(file) else again { tvSubtitle = null; useFile(file) }
+            }
+            if (uri != null) notice = if (file != null) addedText else unreadable
+            playAgain()
+        }
+    }
+    fun removeFile() {
+        reading?.cancel()
+        playAgain()
+        if (tv == null) useFile(null) else again { useFile(null) }
+    }
+    fun chooseFile() {
+        settings = false
+        reading?.cancel()
+        pickedFor = episode.id
+        // Paused before leaving, or the system would shrink the video into Picture in Picture.
+        playAfterPick = tv == null && (player.playWhenReady || playAfterPick)
+        if (tv == null) player.pause()
+        // Few phones know the types of subtitle files: all are shown, and what is not one is refused.
+        try {
+            pickFile.launch(arrayOf("*/*"))
+        } catch (e: android.content.ActivityNotFoundException) {
+            android.util.Log.w("AnimePlayer", "No file picker: $e")
+            playAgain()
+        }
+    }
     val onTargetNow by rememberUpdatedState(onTarget)
     LaunchedEffect(target) {
         if (target == null && tv == null) return@LaunchedEffect
@@ -580,17 +703,20 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         buffering = screen.playbackState == Player.STATE_BUFFERING
         return true
     }
-    suspend fun sendToTv(screen: TvPlayer, from: Long, play: Boolean, open: suspend () -> TvShow) {
+    suspend fun sendToTv(screen: TvPlayer, from: Long, play: Boolean, open: suspend (SubtitleChoice) -> TvShow) {
         try {
-            val show = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { open() }
+            val subtitles = SubtitleChoice(subtitleFile, fileDelay, trackDelay)
+            val late = delayNow()
+            val show = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { open(subtitles) }
             screen.shape = shape
             onTelevision = show
             // It went on with the previous stream while this one was being prepared.
             val same = carry == null && handledRetry == retryTick && screen.mediaItemCount > 0
             screen.load(
-                show.media, state.anime.title + " - " + episode.name, show.text, if (same) screen.resumePoint else from,
+                show.media, state.anime.title + " - " + episode.name, show.text, show.lateMs, if (same) screen.resumePoint else from,
                 maxOf(duration, episode.durationMs), if (same) screen.playWhenReady else play,
             )
+            delayOnTv = late
             undoPick = null
             handledRetry = retryTick
             carry = null
@@ -633,7 +759,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         if (screen != null) buffering = true
         val sourceToPlay = if (playingOffline && state.offlineSource != null) {
             if (screen != null) {
-                sendToTv(screen, resume, play) { engine.tvDownload(episode.id, tvAudio, tvSubtitle) ?: throw java.io.IOException("Not on this device") }
+                sendToTv(screen, resume, play) { engine.tvDownload(episode.id, tvAudio, tvSubtitle, it) ?: throw java.io.IOException("Not on this device") }
                 return@LaunchedEffect
             }
             state.offlineSource
@@ -667,7 +793,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
             val option = videos[videoIndex]
             if (screen != null) {
-                sendToTv(screen, resume, play) { engine.tvStream(option.video, client, privatePlayback, tvAudio, tvSubtitle) }
+                sendToTv(screen, resume, play) { engine.tvStream(option.video, client, privatePlayback, tvAudio, tvSubtitle, it) }
                 return@LaunchedEffect
             }
             val hint = AnimeEngine.inferMimeHint(option.video.videoUrl)
@@ -928,7 +1054,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 hasPrev = state.prev != null,
                 nextName = state.next?.name,
                 upNext = upNext,
-                cues = cues,
+                cues = if (subtitleFile?.on == true) fileCues else cues,
                 error = if (resuming && error != null) stringResource(R.string.player_no_connection) else error?.let { stringResource(R.string.player_error, it) },
                 canChooseQuality = streamVideos.size > 1,
                 segments = segments,
@@ -1007,30 +1133,20 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     color = DarkColors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
                 )
                 if (tv != null && (all || sheetMode == SheetMode.SUBTITLES)) {
-                    // The television gets another stream, from about where it was.
-                    fun again(change: () -> Unit) {
-                        val before = listOf(tvAudio, tvSubtitle, io.github.cascodombra.sumika.anime.PlayerSettings.audioLanguage(context), io.github.cascodombra.sumika.anime.PlayerSettings.subtitleLanguage(context))
-                        change()
-                        // Tapping again before it is ready still goes back to what was really playing.
-                        if (undoPick == null) undoPick = {
-                            tvAudio = before[0]
-                            tvSubtitle = before[1]
-                            io.github.cascodombra.sumika.anime.PlayerSettings.setAudioLanguage(context, before[2])
-                            io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, before[3])
-                        }
-                        pickedOnTv = true
-                        reload++
-                        settings = false
-                    }
                     onTelevision?.let { show ->
                         if (show.subtitles.isNotEmpty()) TrackSection(stringResource(R.string.player_subtitles), show.subtitles, stringResource(R.string.player_off)) { t ->
                             again {
-                                tvSubtitle = t?.label
-                                io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, if (t == null) "off" else t.language)
+                                tvSubtitle = t?.takeIf { !it.file }?.label
+                                subtitleFile?.let { if (it.on != (t?.file == true)) useFile(it.used(!it.on)) }
+                                if (t?.file != true) io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, if (t == null) "off" else t.language)
                             }
                         } else if (!all) {
                             SheetLabel(stringResource(R.string.player_subtitles))
                             Text(stringResource(R.string.player_no_subtitles), color = DarkColors.textSecondary, fontSize = 14.sp)
+                        }
+                        if (!all) {
+                            SubtitleFileRow(subtitleFile, ::chooseFile, ::removeFile)
+                            if (show.subtitles.any { it.selected }) SubtitleDelaySection(delayNow(), subtitleFile?.on == true) { setSubtitleDelay(subtitleFile?.on == true, it) }
                         }
                         if (show.audio.size > 1) TrackSection(stringResource(R.string.player_audio), show.audio) { t ->
                             again {
@@ -1069,25 +1185,38 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 }
                 val subs = textChoices(tracks, C.TRACK_TYPE_TEXT)
                 val textOff = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
-                if (sheetMode == SheetMode.SUBTITLES && subs.isEmpty() && tv == null) {
+                val file = subtitleFile
+                val fileOn = file?.on == true
+                if (sheetMode == SheetMode.SUBTITLES && subs.isEmpty() && file == null && tv == null) {
                     SheetLabel(stringResource(R.string.player_subtitles))
                     Text(stringResource(R.string.player_no_subtitles), color = DarkColors.textSecondary, fontSize = 14.sp)
                 }
-                if ((all || sheetMode == SheetMode.SUBTITLES) && subs.isNotEmpty()) {
+                if ((all || sheetMode == SheetMode.SUBTITLES) && tv == null && (subs.isNotEmpty() || file != null)) {
                     SheetLabel(stringResource(R.string.player_subtitles))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillChip(stringResource(R.string.player_off), textOff) {
+                        PillChip(stringResource(R.string.player_off), !fileOn && (textOff || subs.isEmpty())) {
+                            if (fileOn) useFile(file?.used(false))
+                            // With only the file to turn off, other episodes keep theirs.
+                            if (subs.isEmpty()) { settings = false; return@PillChip }
                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                             io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, "off")
                             settings = false
                         }
                         subs.forEach { t ->
-                            PillChip(t.label, t.selected && !textOff) {
+                            PillChip(t.label, t.selected && !textOff && !fileOn) {
+                                if (fileOn) useFile(file?.used(false))
                                 select(player, t, C.TRACK_TYPE_TEXT)
                                 io.github.cascodombra.sumika.anime.PlayerSettings.setSubtitleLanguage(context, t.language)
                                 settings = false
                             }
                         }
+                        if (file != null) PillChip(shortName(file.name), fileOn) { if (!fileOn) useFile(file.used(true)); settings = false }
+                    }
+                }
+                if (sheetMode == SheetMode.SUBTITLES && tv == null) {
+                    SubtitleFileRow(file, ::chooseFile, ::removeFile)
+                    if (fileOn || subs.isNotEmpty() && !textOff) {
+                        SubtitleDelaySection(delayNow(), fileOn, if (fileOn) fileCues else cues) { setSubtitleDelay(fileOn, it) }
                     }
                 }
                 val audio = textChoices(tracks, C.TRACK_TYPE_AUDIO)
@@ -1192,8 +1321,46 @@ private fun TrackSection(title: String, tracks: List<TvTrack>, off: String? = nu
     SheetLabel(title)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (off != null) PillChip(off, tracks.none { it.selected }) { onPick(null) }
-        tracks.forEach { t -> PillChip(t.label, t.selected) { onPick(t) } }
+        tracks.forEach { t -> PillChip(if (t.file) shortName(t.label) else t.label, t.selected) { onPick(t) } }
     }
+}
+
+private fun shortName(file: String) = if (file.length > 40) file.take(26) + "…" + file.takeLast(12) else file
+
+/** Adding a file of subtitles, or another one in its place. */
+@Composable
+private fun SubtitleFileRow(file: SubtitleFile?, onAdd: () -> Unit, onRemove: () -> Unit) {
+    FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PillChip(stringResource(if (file == null) R.string.player_sub_add else R.string.player_sub_replace), selected = false, onClick = onAdd)
+        if (file != null) PillChip(stringResource(R.string.player_sub_remove), selected = false, onClick = onRemove)
+    }
+}
+
+/** How late the subtitles are shown, in milliseconds; [now] = what they say, as this sheet covers them. */
+@Composable
+private fun SubtitleDelaySection(ms: Int, file: Boolean, now: String? = null, onChange: (Int) -> Unit) {
+    SheetLabel(stringResource(R.string.player_sub_delay))
+    val seconds = "%.1f".format(kotlin.math.abs(ms) / 1000f)
+    Text(
+        when {
+            ms > 0 -> stringResource(R.string.player_sub_later, seconds)
+            ms < 0 -> stringResource(R.string.player_sub_earlier, seconds)
+            else -> stringResource(R.string.player_sub_on_time)
+        },
+        color = Color.White, fontSize = 14.sp,
+    )
+    Spacer(Modifier.height(8.dp))
+    // Those of the video are only known a little ahead of it: they cannot come much earlier.
+    val limit = if (file) 300_000 else 10_000
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val steps = if (file) listOf(-10_000, -1_000, -100, 100, 1_000, 10_000) else listOf(-1_000, -100, 100, 1_000)
+        steps.forEach { step ->
+            val text = (if (step < 0) "\u2212" else "+") + (if (step % 1_000 == 0) "${kotlin.math.abs(step) / 1_000}" else "%.1f".format(kotlin.math.abs(step) / 1000f)) + " s"
+            PillChip(text, selected = false) { onChange((ms + step).coerceIn(-limit, limit)) }
+        }
+        if (ms != 0) PillChip(stringResource(R.string.player_sub_delay_reset), selected = false) { onChange(0) }
+    }
+    if (now != null) Text(now, color = DarkColors.textSecondary, fontSize = 14.sp, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
 }
 
 /** The televisions of the house. They are looked for only while this is open. */

@@ -1,17 +1,12 @@
 package io.github.cascodombra.sumika.anime.tv
 
-/** Televisions read SRT; sources give WebVTT, SRT or ASS. Styles are dropped, line breaks stay. */
+/** Reads WebVTT, SRT or ASS, and writes the SRT televisions want. Styles are dropped, line breaks stay. */
 internal object TvSubtitles {
-    private data class Line(val start: Long, val end: Long, val text: String)
+    data class Line(val start: Long, val end: Long, val text: String)
 
     /** [shiftMs] = where the stream sent to the television starts. Null when nothing readable is left. */
     fun toSrt(text: String, shiftMs: Long = 0): String? {
-        val clean = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
-        val lines = (if (clean.contains("[Events]")) ass(clean) else timed(clean))
-            .filter { it.end > shiftMs && it.end > it.start && it.text.isNotBlank() }
-            // In a stream in pieces, one across two pieces is in both.
-            .distinct()
-            .sortedBy { it.start }
+        val lines = lines(text).filter { it.end > shiftMs }
         if (lines.isEmpty()) return null
         return buildString {
             lines.forEachIndexed { i, l ->
@@ -19,6 +14,15 @@ internal object TvSubtitles {
                 append(l.text).append("\n\n")
             }
         }
+    }
+
+    fun lines(text: String): List<Line> {
+        val clean = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        return (if (clean.contains("[Events]")) ass(clean) else timed(clean))
+            .filter { it.end > it.start && it.text.isNotBlank() }
+            // In a stream in pieces, one across two pieces is in both.
+            .distinct()
+            .sortedBy { it.start }
     }
 
     private val TIMES = Regex("""^\s*([\d:.,]+)\s*-->\s*([\d:.,]+)""")

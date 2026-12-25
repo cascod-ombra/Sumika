@@ -40,6 +40,7 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
     private var media: TvMedia? = null
     private var title = ""
     private var subtitles: String? = null
+    private var subtitlesLate = 0
     private var play = false
 
     /** Setting it starts the stream again from about where it was. */
@@ -104,11 +105,15 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
         invalidateState()
     }
 
-    /** Puts a video on the television. [lengthMs] is the duration if already known, or 0. */
-    fun load(media: TvMedia, title: String, subtitles: String?, startMs: Long, lengthMs: Long, play: Boolean) {
+    /**
+     * Puts a video on the television, with [subtitles] shown [lateMs] later (below zero = earlier).
+     * [lengthMs] is the duration if already known, or 0.
+     */
+    fun load(media: TvMedia, title: String, subtitles: String?, lateMs: Int, startMs: Long, lengthMs: Long, play: Boolean) {
         this.media = media
         this.title = title
         this.subtitles = subtitles
+        subtitlesLate = lateMs
         this.play = play
         length = (media as? TvMedia.Parts)?.durationMs ?: lengthMs
         leftAt = if (media is TvMedia.File && startMs > 3_000) startMs else -1
@@ -130,7 +135,7 @@ internal class TvPlayer(private val remote: TvRemote, private val server: TvServ
         loading?.cancel()
         loading = scope.launch {
             try {
-                val shift = base
+                val shift = base - subtitlesLate
                 val shape = if (canChange) shape else TvShape.FIT
                 val (video, subs) = withContext(Dispatchers.IO) { server.serve(media, first, subtitles?.let { TvSubtitles.toSrt(it, shift) }, shape) }
                 withContext(line) {

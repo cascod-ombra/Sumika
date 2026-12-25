@@ -4,14 +4,17 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import java.util.Locale
 
-/** A sound or subtitles to choose from while the video is on a television. No two in a list have the same [label]. */
-internal class TvTrack(val label: String, val language: String?, val selected: Boolean)
+/**
+ * A sound or subtitles to choose from while the video is on a television. No two in a list have the same [label].
+ * [file] = added by the user.
+ */
+internal class TvTrack(val label: String, val language: String?, val selected: Boolean, val file: Boolean = false)
 
 /** Subtitles not read yet. [main] = to be shown when nothing was ever chosen. */
 internal class TvText(val label: String?, val language: String?, val main: Boolean, val read: () -> String?)
 
-/** What goes to the television and what else could. [text] are the subtitles chosen. */
-internal class TvShow(val media: TvMedia, val audio: List<TvTrack>, val subtitles: List<TvTrack>, val text: String?)
+/** What goes to the television and what else could. [text] are the subtitles chosen, to be shown [lateMs] later. */
+internal class TvShow(val media: TvMedia, val audio: List<TvTrack>, val subtitles: List<TvTrack>, val text: String?, val lateMs: Int)
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object TvTracks {
