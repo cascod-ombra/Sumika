@@ -66,6 +66,8 @@ export component AppWindow inherits Window {
     changed repo-step => { if self.repo-step != 1 { keys.focus(); } }
     property <bool> finding: TrackUi.open && !TrackUi.linked && TrackUi.tabs.length > 0;
     changed finding => { if !self.finding { keys.focus(); } }
+    property <bool> filtering: Backend.filter-sheet;
+    changed filtering => { keys.focus(); }
     property <int> shelf-sheet: ShelfUi.sheet;
     changed shelf-sheet => { keys.focus(); }
     property <bool> renaming: ShelfUi.renaming != 0;

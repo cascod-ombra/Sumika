@@ -1,15 +1,19 @@
 # Sumika for Windows
 
 The desktop version of Sumika: a manga reader and anime player written in Rust with [Slint](https://slint.dev), using the same
-extensions as the Android app. It has repositories, extensions, catalogues, library,
-reader, player, downloads, backups and tracking with AniList and MyAnimeList.
-Restoring an Android backup leaves the reading mode unchanged when it is set to VERTICAL, which Windows does not support.
+extensions as the Android app. It has repositories, extensions, catalogues with their filters, search in every source,
+library with categories, updates and history, reader, player, playback on a TV, downloads, backups and tracking with
+AniList and MyAnimeList.
 
 ## How it is made
 
 - `app/`: the application. The window is in `ui/`, everything else in `src/`.
   - `app.rs` is what happens on screen, `reader.rs` and `layout.rs` the reader, `grid.rs` the cover lists.
   - `db.rs` is the library (SQLite), `repo.rs` reads extension repositories, `pictures.rs` decodes images.
+  - `follow.rs` looks for new chapters and keeps updates and history, `find.rs` searches every source, `filters.rs` shows
+    the filters of one, `categories.rs` the shelves of the library, `autobackup.rs` the backups made by themselves.
+  - `reader/` has the options of the reader and what they do to a page, `watch.rs` those of the player.
+  - `tv/` plays on a TV, see below.
   - `player.rs` is the player, `mpv.rs` the engine under it.
   - `downloads.rs` is the queue, `save.rs` brings one chapter or episode to the disk, `hls.rs` reads the playlists of videos.
   - `tracking.rs` and `tracking/` are the accounts: `store.rs` in the library, `api.rs` the requests, `signin.rs` the sign-in window.
@@ -82,6 +86,24 @@ own on theirs, through Direct3D; Anime4K on the others. Asking the card never fa
 2. In the NVIDIA app: System, Video, **Super Resolution** on. The same page says whether it is active while a video plays.
 3. While watching, the gear of the player says what is in use. "Not needed" means that the video is not smaller than the
    window: try full screen, or a lower quality from the globe.
+
+## On a TV
+
+`tv/` finds TVs that speak DLNA or Google Cast on the home network, only while their list is open. The TV does not ask
+the site: it reads from a small server on this PC (`server.rs`), which exists only while something plays there, answers
+that TV alone, at an address with a random part, and gives only the video, voices and subtitles in use. Windows may ask
+once whether Sumika may use the network: without a yes the TV cannot reach it.
+
+The tests use pretend TVs on this computer. They need a certificate made on each PC and kept out of the repository:
+`tv()` in `tv/cast_tests.rs` says how.
+
+## Library
+
+A check looks for new chapters three series at a time, and leaves alone a source that keeps failing. It runs only while
+the app is open. In incognito nothing read or watched is remembered or sent; what is marked by hand still is.
+
+Automatic backups have names of their own, `sumika_auto_pc_`: only those are ever deleted, so a folder shared with the
+phone is safe. With an empty library none is made. Categories hidden on Android are kept in backups but shown here.
 
 ## Downloads
 

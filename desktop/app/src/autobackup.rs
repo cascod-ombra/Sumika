@@ -1,5 +1,6 @@
 //! Backups made while the app is open, as Android's AutoBackup.kt: when one is due, a file with the date in its
-//! name goes in a folder, and the oldest ones made this way are deleted. Nothing else in the folder is touched.
+//! name goes in a folder, and the oldest ones made this way are deleted. Nothing else in the folder is touched, not
+//! even those of the phone, in a folder shared with it: the names are different.
 
 use crate::app::{App, post, with};
 use crate::db::now;
@@ -17,7 +18,7 @@ const MOST_KEPT: usize = 10;
 /// Not while the app is still starting, then now and then.
 const FIRST: Duration = Duration::from_secs(20);
 const LOOK: Duration = Duration::from_secs(1800);
-const PREFIX: &str = "sumika_auto_";
+const PREFIX: &str = "sumika_auto_pc_";
 const SUFFIX: &str = ".sumika";
 
 #[derive(Default)]
@@ -33,7 +34,7 @@ pub fn due(last: i64, now: i64, hours: i64) -> bool {
     hours > 0 && !(last..last.saturating_add(hours * 3_600_000)).contains(&now)
 }
 
-/// Whether the name is exactly one given here: "sumika_auto_2026-12-25_14-03-59.sumika", of a day that exists.
+/// Whether the name is exactly one given here: "sumika_auto_pc_2026-12-25_14-03-59.sumika", of a day that exists.
 pub fn ours(name: &str) -> bool {
     let Some(stamp) = name.strip_prefix(PREFIX).and_then(|n| n.strip_suffix(SUFFIX)) else { return false };
     let form = stamp.len() == 19
@@ -60,7 +61,8 @@ fn name_now() -> String {
     format!("{PREFIX}{:04}-{:02}-{:02}_{:02}-{:02}-{:02}{SUFFIX}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
-/// Deletes the oldest of ours beyond `keep`, never `new`: with a clock set back it is not the newest by name.
+/// Deletes the oldest of ours beyond `keep`, never `new`. Those dated after it come from a clock that was wrong:
+/// they go first, or each new one would take the place of the last good one.
 /// Returns how many could not be deleted.
 pub fn prune(folder: &Path, keep: usize, new: &str) -> std::io::Result<usize> {
     let mut all = Vec::new();
@@ -73,7 +75,7 @@ pub fn prune(folder: &Path, keep: usize, new: &str) -> std::io::Result<usize> {
             all.push(name);
         }
     }
-    all.sort();
+    all.sort_by_key(|n| (n.as_str() <= new, n.clone()));
     let extra = all.len().saturating_sub(keep.max(1));
     Ok(all.iter().filter(|n| *n != new).take(extra).filter(|n| std::fs::remove_file(folder.join(n)).is_err()).count())
 }
@@ -134,6 +136,10 @@ impl App {
         if self.auto.running || self.auto_hours() == 0 || self.ui.global::<BackupUi>().get_busy() {
             return;
         }
+        // On a new PC, in the folder of the old one, it would push out the good ones.
+        if self.db.is_empty() {
+            return;
+        }
         self.auto.running = true;
         let library = self.paths.dir("library.db");
         let (folder, usual) = self.auto_folder();
@@ -172,7 +178,7 @@ impl App {
         self.show_auto_backup();
     }
 
-    /// A folder chosen by the person, or the usual one (None). A backup goes there at once: nothing is in it yet.
+    /// A folder chosen by the person, or the usual one (None). A backup goes there at once.
     fn set_auto_folder(&mut self, f: Option<PathBuf>) {
         let usual = self.paths.dir("Backups");
         let name = match &f {
@@ -321,7 +327,7 @@ mod tests {
         ] {
             assert!(!ours(&name(other)), "{other}");
         }
-        for other in ["sumika_2026-12-25.sumika", "SUMIKA_AUTO_2026-12-25_14-03-59.sumika", "sumika_auto_2026-12-25_14-03-59.SUMIKA"] {
+        for other in ["sumika_2026-12-25.sumika", "SUMIKA_AUTO_PC_2026-12-25_14-03-59.sumika", "sumika_auto_pc_2026-12-25_14-03-59.SUMIKA", "sumika_auto_2026-12-25_14-03-59.sumika"] {
             assert!(!ours(other), "{other}");
         }
         assert!(!ours(&format!("{}.tmp", name("2026-12-25_14-03-59"))));
@@ -333,7 +339,7 @@ mod tests {
         let put = |n: &str| std::fs::write(dir.path().join(n), n).unwrap();
         let ours: Vec<String> = (1..=5).map(|d| name(&format!("2026-01-0{d}_10-00-00"))).collect();
         ours.iter().for_each(|n| put(n));
-        let foreign = ["notes.txt", "sumika_2025-01-01.sumika", "sumika_auto_old.sumika", "sumika_auto_2020-01-01_00-00-00.sumika.bak"];
+        let foreign = ["notes.txt", "sumika_2025-01-01.sumika", "sumika_auto_old.sumika", "sumika_auto_2020-01-01_00-00-00.sumika.bak", "sumika_auto_2020-01-01_00-00-00.sumika"];
         foreign.iter().for_each(|n| put(n));
         // A folder with one of the names is not a backup.
         let folder = name("2020-01-01_00-00-00");
@@ -350,6 +356,17 @@ mod tests {
         assert_eq!(prune(dir.path(), 1, &back).unwrap(), 0);
         let left: Vec<String> = files(dir.path()).into_iter().filter(|n| super::ours(n) && *n != folder).collect();
         assert_eq!(left, [back]);
+        // Three from the future, then two made now: the last good one stays.
+        let dir = tempfile::tempdir().unwrap();
+        for y in [2090, 2091, 2092] {
+            std::fs::write(dir.path().join(name(&format!("{y}-01-01_00-00-00"))), "").unwrap();
+        }
+        let two = [name("2026-01-01_00-00-00"), name("2026-01-02_00-00-00")];
+        for n in &two {
+            std::fs::write(dir.path().join(n), "").unwrap();
+            assert_eq!(prune(dir.path(), 3, n).unwrap(), 0);
+        }
+        assert_eq!(files(dir.path()), [two[0].clone(), two[1].clone(), name("2092-01-01_00-00-00")]);
         assert!(prune(&dir.path().join("missing"), 1, "x").is_err());
     }
 

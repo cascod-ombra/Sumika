@@ -164,6 +164,11 @@ impl App {
                 let place = f.cells.get(id as usize).map(|c| c.0.clone()).unwrap_or_default();
                 if let Some(v) = at_mut(&mut f.now, &place).filter(|v| v["kind"] == "text") {
                     v["state"] = json!(text.as_str());
+                    // The line is made again when it scrolls back in.
+                    if let Some((i, mut r)) = f.rows.iter().enumerate().find(|(_, r)| r.kind == 3 && r.id == id) {
+                        r.note = text;
+                        f.rows.set_row_data(i, r);
+                    }
                 }
             })
         });
@@ -191,6 +196,7 @@ impl App {
         self.filters.open.clear();
         self.filters.lay();
         self.ui.global::<Backend>().set_filter_count(0);
+        self.ui.global::<Backend>().set_filter_busy(false);
     }
 
     fn open_filters(&mut self) {
@@ -211,10 +217,12 @@ impl App {
             let got = pretended.unwrap_or_else(|| host.ask(&ext, &source, "filters", json!({}), &Default::default()));
             post(move |a| {
                 let b = a.ui.global::<Backend>();
+                // Another source by now.
+                if a.catalog_source().is_none_or(|c| c.1 != source) {
+                    return;
+                }
                 b.set_filter_busy(false);
                 match got {
-                    // Another source by now.
-                    _ if a.catalog_source().is_none_or(|c| c.1 != source) => {}
                     Ok(v) => {
                         a.filters.usual = v.as_array().cloned().unwrap_or_default();
                         a.filters.now = a.filters.usual.clone();

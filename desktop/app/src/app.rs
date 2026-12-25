@@ -79,6 +79,8 @@ struct Catalog {
     ext: ExtFile,
     mode: i32,
     query: String,
+    /// As they were when applied: the panel may be changing meanwhile.
+    filters: Vec<Value>,
     page: i64,
     more: bool,
     busy: bool,
@@ -1383,6 +1385,7 @@ impl App {
             ext,
             mode: 0,
             query: String::new(),
+            filters: Vec::new(),
             page: 0,
             more: true,
             busy: false,
@@ -1401,7 +1404,10 @@ impl App {
     pub fn new_list(&mut self, mode: i32, query: String) {
         self.session += 1;
         let turn = self.session;
+        let chosen = if mode == 2 { self.filters.chosen() } else { Vec::new() };
+        self.b().set_filter_count(chosen.len() as i32);
         let Some(c) = &mut self.catalog else { return };
+        c.filters = chosen;
         c.cancel.cancel();
         c.cancel = Cancel::default();
         (c.mode, c.query, c.page, c.more, c.busy, c.turn) = (mode, query, 0, true, false, turn);
@@ -1425,10 +1431,8 @@ impl App {
         c.busy = true;
         let (ext, source, cancel, turn) = (c.ext.clone(), c.source.id.clone(), c.cancel.clone(), c.turn);
         let cmd = ["popular", "latest", "search"][c.mode.clamp(0, 2) as usize];
-        let chosen = if c.mode == 2 { self.filters.chosen() } else { Vec::new() };
-        let ask = json!({ "page": c.page + 1, "query": c.query, "filters": chosen });
+        let ask = json!({ "page": c.page + 1, "query": c.query, "filters": c.filters });
         let b = self.b();
-        b.set_filter_count(chosen.len() as i32);
         b.set_catalog_busy(true);
         b.set_catalog_error("".into());
         net.run(move || {

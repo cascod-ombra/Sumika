@@ -418,7 +418,7 @@ impl Db {
                 )?;
                 let mut there = t.prepare("SELECT EXISTS(SELECT 1 FROM chapter WHERE manga=?1 AND url=?2)")?;
                 // They come newest first: with no date, only those above the ones already known are new.
-                let mut above = true;
+                let mut above = !before.is_empty();
                 let time = now();
                 for (i, c) in fresh {
                     let (url, name, group) = (text(c, "url"), text(c, "name"), text(c, "scanlator"));
@@ -599,6 +599,11 @@ impl Db {
         self.c
             .execute(&format!("UPDATE chapter AS c SET read=?2, page=0 WHERE manga=?1 AND (read<>?2 OR page<>0) AND {LISTED}"), params![manga, read])
             .map(|n| n != 0)
+    }
+
+    /// Whether the library has nothing worth keeping.
+    pub fn is_empty(&self) -> bool {
+        self.c.query_row("SELECT NOT EXISTS(SELECT 1 FROM manga WHERE favorite)", [], |r| r.get(0)).unwrap_or(false)
     }
 
     // Downloads

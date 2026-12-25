@@ -43,6 +43,9 @@ fn packed(bytes: &[u8]) -> Result<Vec<u64>> {
         }
         n |= u64::from(b & 127) << shift;
         if b < 128 {
+            if all.len() >= MOST {
+                return Err(COUNT);
+            }
             all.push(n);
             (n, shift) = (0, 0);
         } else {
@@ -126,6 +129,9 @@ pub(super) fn decode(raw: &[u8]) -> Result<Backup> {
         let mut genres = Vec::new();
         let mut places = Vec::new();
         for f in fields(bytes) {
+            if places.len() > MOST {
+                return Err(COUNT);
+            }
             match f.map_err(|_| INVALID)? {
                 (1, Wire::Int(n)) => m.source = n as i64,
                 (2, Wire::Bytes(v)) => m.url = text(v)?,
@@ -174,6 +180,8 @@ pub(super) fn decode(raw: &[u8]) -> Result<Backup> {
         for c in &mut m.chapters {
             c.last_read_at = dates.get(&c.url).copied().unwrap_or(0);
         }
+        places.sort_unstable();
+        places.dedup();
         links += places.len();
         if places.len() > MOST || links > MAX_ITEMS {
             return Err(COUNT);
@@ -181,9 +189,10 @@ pub(super) fn decode(raw: &[u8]) -> Result<Backup> {
         shelved.push(places);
         b.manga.push(m);
     }
-    let names: HashMap<u64, &str> = b.categories.iter().map(|c| (c.order as u64, c.name.as_str())).collect();
+    // Cut to the length they can have here: each is copied for every series in it.
+    let names: HashMap<u64, String> = b.categories.iter().filter_map(|c| Some((c.order as u64, crate::categories::tidy(&c.name)?))).collect();
     for (m, places) in b.manga.iter_mut().zip(shelved) {
-        m.categories = places.iter().filter_map(|p| names.get(p).map(|n| n.to_string())).collect();
+        m.categories = places.iter().filter_map(|p| names.get(p).cloned()).collect();
     }
     if series == 0 && b.categories.is_empty() {
         return Err("This file is empty or is not a supported backup.");
