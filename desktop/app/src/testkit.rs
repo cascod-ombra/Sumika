@@ -87,6 +87,10 @@ fn run(ui: &AppWindow, line: &str) -> String {
             w.dispatch_event(WindowEvent::PointerMoved { position: at(2) });
             release(at(2));
         }
+        "look-of" => ui.global::<Backend>().invoke_reader_option(rest.split(' ').next().unwrap_or_default().into(), rest.split(' ').nth(1).and_then(|v| v.parse().ok()).unwrap_or(0)),
+        "reader-mode" => ui.global::<Backend>().invoke_reader_pick_mode(at(0).x as i32),
+        "panel" => ui.global::<Backend>().set_reader_panel(at(0).x as i32),
+        "advance" => ui.global::<Backend>().invoke_reader_advance(rest == "1"),
         "wheel" => w.dispatch_event(WindowEvent::PointerScrolled { position: at(0), delta_x: 0.0, delta_y: n.get(2).copied().unwrap_or(0.0) }),
         "text" => rest.chars().for_each(|c| key(c.into())),
         "key" => {
@@ -245,7 +249,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "title": b.get_series().title.as_str(), "seriesBusy": b.get_series_busy(), "seriesError": b.get_series_error().as_str(),
                 "chapters": b.get_chapter_count(), "action": b.get_series().action.as_str(),
                 "favorite": b.get_series().favorite, "unread": b.get_series().unread.as_str(),
-                "chapter": b.get_reader_chapter().as_str(), "page": b.get_reader_page(), "pages": b.get_reader_pages(),
+                "chapter": b.get_reader_chapter().as_str(), "page": b.get_reader_page(), "first": b.get_reader_first(), "pages": b.get_reader_pages(),
                 "x": b.get_reader_x(), "y": b.get_reader_y(), "mode": b.get_reader_mode(), "zoom": b.get_reader_zoom().as_str(),
                 "readerError": b.get_reader_error().as_str(), "bars": b.get_reader_bars(), "fullscreen": w.is_fullscreen(),
                 "ready": items.iter().filter(|i| i.ready).count(), "waiting": items.iter().filter(|i| !i.ready && !i.end).count(),
