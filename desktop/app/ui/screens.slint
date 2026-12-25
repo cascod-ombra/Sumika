@@ -3,7 +3,7 @@ import { TrackUi } from "tracking.slint";
 import { Theme, Icon } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
-import { Backend, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow } from "backend.slint";
+import { Backend, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow } from "backend.slint";
 
 component Header inherits HorizontalLayout {
     in property <string> title;
@@ -243,10 +243,16 @@ component SourceRow inherits Rectangle {
             Label { text: root.item.name; font-size: 16px; font-weight: 600; }
             Label { text: root.item.info; color: Theme.muted; font-size: 13px; }
         }
-        if root.item.settings: Rectangle { width: 26px; }
+        Rectangle { width: root.item.settings ? 66px : 26px; }
         Mid { Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
     }
     t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.open-source(root.item.id); } }
+    IconButton {
+        x: parent.width - (root.item.settings ? 126px : 86px); y: (parent.height - self.height) / 2;
+        size: 40px; icon: root.item.pinned ? Icons.heart-solid : Icons.heart; tint: root.item.pinned ? Theme.accent : Theme.muted;
+        label: root.item.pinned ? "Remove from favourites" : "Keep at the top";
+        clicked => { Backend.pin-source(root.item.id); }
+    }
     if root.item.settings: IconButton {
         x: parent.width - 86px; y: (parent.height - self.height) / 2;
         size: 40px; icon: Icons.settings; tint: Theme.muted; label: "Settings of " + root.item.name;
@@ -280,6 +286,32 @@ component ExtRow inherits Rectangle {
     }
 }
 
+component FoundRow inherits Rectangle {
+    in property <FindRow> found;
+    in property <int> index;
+    Rectangle {
+        x: 0; y: 0; height: 44px; width: parent.width - 24px; border-radius: 14px;
+        background: ht.has-hover ? Theme.hover : transparent;
+        accessible-role: button; accessible-label: "Open " + root.found.name; accessible-action-default => { Backend.find-more(root.index); }
+        ht := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.find-more(root.index); } }
+        HorizontalLayout {
+            padding-left: 12px; padding-right: 12px; spacing: 10px;
+            Text { text: root.found.name; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; }
+            Text { text: root.found.info; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+            if root.found.busy: Mid { horizontal-stretch: 0; Busy { } }
+            Text { text: root.found.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+            Mid { horizontal-stretch: 0; Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
+        }
+    }
+    for c[i] in root.found.cards: CoverCard {
+        visible: i < Backend.columns;
+        x: 12px + i * (Backend.cell + round(20px / 1phx) * 1phx); y: 50px;
+        width: Backend.cell; height: Backend.cell * 1.5 + 50px;
+        card: c;
+        clicked => { Backend.find-open(root.index, i); }
+    }
+}
+
 export component ExploreScreen inherits VerticalLayout {
     private property <bool> menu;
     Header {
@@ -297,7 +329,24 @@ export component ExploreScreen inherits VerticalLayout {
         action: Backend.repo-count == 0 ? "Add repository" : "Open Extensions";
         clicked => { if Backend.repo-count == 0 { Backend.repo-sheet = 1; } else { Backend.explore-tab = 1; Backend.ext-refresh(); } }
     }
-    if Backend.explore-tab == 0 && Backend.sources.length > 0: src := Flickable {
+    if Backend.explore-tab == 0 && Backend.sources.length > 0: HorizontalLayout {
+        padding-left: 32px; padding-right: 32px; padding-bottom: 16px;
+        all := Field {
+            hint: Backend.anime ? "Search in all anime sources" : "Search in all manga sources"; horizontal-stretch: 1;
+            init => { self.text = Backend.find-words; }
+            property <string> words: Backend.find-words;
+            changed words => { if self.words == "" { self.text = ""; } }
+            accepted(t) => { Backend.find(t); }
+            edited(t) => { if t == "" { Backend.find(""); } }
+        }
+    }
+    if Backend.explore-tab == 0 && Backend.find-words != "": HorizontalLayout {
+        padding-left: 20px; vertical-stretch: 1;
+        ListView {
+            for r[i] in Backend.find-rows: FoundRow { height: r.cards.length > 0 ? 50px + Backend.cell * 1.5 + 66px : 52px; found: r; index: i; }
+        }
+    }
+    if Backend.explore-tab == 0 && Backend.find-words == "" && Backend.sources.length > 0: src := Flickable {
         vertical-stretch: 1;
         property <int> across: max(1, floor((self.width - 48px) / 336px));
         property <length> tile: (self.width - 64px + 16px) / self.across - 16px;

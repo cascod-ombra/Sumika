@@ -18,7 +18,7 @@ use windows::core::w;
 
 /// Whatever the setting, one source works on two at most: each makes one request at a time.
 const SAME_SOURCE: usize = 2;
-const HEIGHTS: [Option<u32>; 4] = [None, Some(1080), Some(720), Some(480)];
+const HEIGHTS: [Option<u32>; 5] = [None, Some(1080), Some(720), Some(480), Some(360)];
 
 // States of a row, as the interface knows them.
 const NONE: i32 = 0;
@@ -235,7 +235,7 @@ impl App {
     }
 
     fn quality(&self) -> usize {
-        self.number("downloads-quality", 0).clamp(0, 3) as usize
+        self.number("downloads-quality", 0).clamp(0, HEIGHTS.len() as i64 - 1) as usize
     }
 
     fn show_download_settings(&self) {

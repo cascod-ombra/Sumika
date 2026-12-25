@@ -122,6 +122,8 @@ pub struct Download {
 
 pub struct Db {
     c: Connection,
+    /// Incognito: what is read or watched is not written.
+    pub quiet: bool,
 }
 
 pub fn now() -> i64 {
@@ -262,7 +264,7 @@ impl Db {
         if version > VERSION {
             return Err("this library was made by a newer version of Sumika".into());
         }
-        Ok(Db { c })
+        Ok(Db { c, quiet: false })
     }
 
     /// For the tables of `tracking`, which has its own questions.
@@ -547,6 +549,9 @@ impl Db {
     }
 
     pub fn progress(&self, manga: i64, chapter: i64, page: i64, pages: i64, finished: bool) -> R<bool> {
+        if self.quiet {
+            return Ok(false);
+        }
         self.c
             .execute(
                 "UPDATE chapter SET page=?2, pages=?3, read=(read OR ?4), read_at=?5 WHERE id=?1 AND manga=?6",
@@ -920,6 +925,9 @@ mod tests {
         assert_eq!((l.unread, l.last_read > 0, l.latest > now() - 2 * day, l.saved), (4, true, true, false));
         d.forget(m).unwrap();
         assert!(d.history(false, 9).unwrap().is_empty() && d.chapters(m).unwrap()[3].read);
+        d.quiet = true;
+        assert!(!d.progress(m, c[0].id, 3, 10, true).unwrap());
+        assert!(d.history(false, 9).unwrap().is_empty() && !d.chapters(m).unwrap()[0].read);
         d.set_favorite(m, false).unwrap();
         assert!(d.updates(false, 9).unwrap().is_empty() && d.library().unwrap().is_empty());
     }

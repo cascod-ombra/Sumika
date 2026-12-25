@@ -125,6 +125,17 @@ export component AppWindow inherits Window {
                     NavItem { index: 4; narrow: root.narrow; text: "Downloads"; icon: Icons.download; solid: Icons.download; }
                     NavItem { index: 3; narrow: root.narrow; text: "Settings"; icon: Icons.settings; solid: Icons.settings-solid; }
                 }
+                if Backend.incognito: Rectangle {
+                    x: 14px; y: parent.height - self.height - 14px; width: parent.width - 28px; height: 44px; border-radius: 16px;
+                    background: Theme.accent;
+                    accessible-role: button; accessible-label: "Turn incognito off"; accessible-action-default => { Backend.pick-incognito(false); }
+                    HorizontalLayout {
+                        alignment: center; spacing: 10px;
+                        VerticalLayout { alignment: center; Icon { icon: Icons.incognito; tint: Theme.on-accent; } }
+                        if !root.narrow: Text { text: "Incognito"; color: Theme.on-accent; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                    }
+                    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.pick-incognito(false); } }
+                }
             }
             Rectangle {
                 clip: true;

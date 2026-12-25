@@ -193,7 +193,7 @@ impl App {
         self.go_on_checking();
     }
 
-    fn asks(&self, source: &str) -> Option<ExtFile> {
+    pub fn asks(&self, source: &str) -> Option<ExtFile> {
         self.ext_of(source).or_else(crate::downloads::pretend)
     }
 

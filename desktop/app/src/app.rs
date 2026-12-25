@@ -128,6 +128,7 @@ pub struct App {
     pub unwatched: u32,
     pub watch: crate::watch::Watch,
     pub follow: crate::follow::Follow,
+    pub find: crate::find::Find,
     pub upscaling: i32,
     /// Name, maker and memory of the graphics card, once needed.
     pub card: Option<(String, u32, u64)>,
@@ -204,6 +205,7 @@ impl App {
             unwatched: 0,
             watch: Default::default(),
             follow: Default::default(),
+            find: Default::default(),
             upscaling: 0,
             card: None,
             card_works: None,
@@ -273,6 +275,7 @@ impl App {
         self.connect();
         self.show_watch();
         self.begin_follow();
+        self.begin_find();
         // The window told its sizes before anyone was listening.
         let (columns, cell) = (self.b().get_columns() as usize, self.b().get_cell() * self.ui.window().scale_factor());
         self.set_tiles(columns, cell.round() as u32);
@@ -452,6 +455,13 @@ impl App {
                 let _ = a.db.set("theme-follow", if on { "1" } else { "0" });
             })
         });
+        b.on_pick_incognito(|on| {
+            with(move |a| {
+                a.db.quiet = on;
+                a.b().set_incognito(on);
+                a.toast(if on { "Incognito is on until you turn it off or close Sumika" } else { "Incognito is off" });
+            })
+        });
         b.on_support(|| {
             if !crate::paths::open_site("https://ko-fi.com/cascodombra") {
                 with(|a| a.toast("Windows could not open the browser"));
@@ -568,6 +578,7 @@ impl App {
         }
         self.opening += 1;
         self.anime = anime;
+        self.find("");
         let _ = self.db.set("kind", if anime { "anime" } else { "manga" });
         self.b().set_anime(anime);
         self.show_sources();
@@ -593,6 +604,8 @@ impl App {
         } else if self.b().get_library_page() > 0 {
             self.b().set_library_page(0);
             self.show_feed();
+        } else if self.b().get_tab() == 1 && !self.find.query.is_empty() {
+            self.find("");
         }
     }
 
@@ -759,6 +772,7 @@ impl App {
         self.catalog_grid.cover_ready(url, i);
         self.library_grid.cover_ready(url, i);
         self.feed_cover(url, &cover.small);
+        self.found_cover(url, i);
         let b = self.b();
         for (n, m) in self.library_newest().iter().enumerate().filter(|(_, m)| m.cover == url) {
             let _ = m;
@@ -863,12 +877,20 @@ impl App {
         self.show_extensions();
     }
 
-    fn show_sources(&self) {
+    /// Manga or anime, favourites first.
+    pub fn shown_sources(&self) -> Vec<Source> {
+        let pinned = self.pinned();
+        let mut all: Vec<Source> = self.sources.iter().filter(|s| s.anime == self.anime).cloned().collect();
+        all.sort_by_key(|s| !pinned.contains(&s.id));
+        all
+    }
+
+    pub fn show_sources(&self) {
+        let pinned = self.pinned();
         let rows: Vec<SourceItem> = self
-            .sources
+            .shown_sources()
             .iter()
-            .filter(|s| s.anime == self.anime)
-            .map(|s| SourceItem { id: s.id.as_str().into(), name: s.name.as_str().into(), info: lang_name(&s.lang).into(), latest: s.latest, settings: s.settings })
+            .map(|s| SourceItem { id: s.id.as_str().into(), name: s.name.as_str().into(), info: lang_name(&s.lang).into(), latest: s.latest, settings: s.settings, pinned: pinned.contains(&s.id) })
             .collect();
         self.b().set_sources(ModelRc::new(VecModel::from(rows)));
     }
@@ -1308,6 +1330,15 @@ impl App {
 
     // Catalogue
 
+    /// A source, already looking for something.
+    pub fn open_source_with(&mut self, id: &str, words: &str) {
+        self.open_source(id);
+        if self.catalog.is_some() {
+            self.b().set_catalog_query(words.into());
+            self.new_list(2, words.into());
+        }
+    }
+
     fn open_source(&mut self, id: &str) {
         let Some(source) = self.sources.iter().find(|s| s.id == id).cloned() else { return };
         let Some(ext) = self.ext_of(id) else { return };
@@ -1420,7 +1451,7 @@ impl App {
 
     // Series
 
-    fn open_series(&mut self, id: i64) {
+    pub fn open_series(&mut self, id: i64) {
         let Ok(Some(manga)) = self.db.manga(id) else { return };
         self.close_series();
         let stale = now() - manga.fetched > STALE || self.ext_of(&manga.source).is_none();
@@ -1677,7 +1708,7 @@ pub(crate) fn calendar_day(d: i64, m: i64, y: i64) -> String {
     format!("{d} {} {y}", MONTHS[(m - 1) as usize])
 }
 
-fn lang_name(code: &str) -> String {
+pub fn lang_name(code: &str) -> String {
     let base = code.split(['-', '_']).next().unwrap_or(code);
     let name = match base {
         "all" | "" | "multi" => return "Many languages".into(),

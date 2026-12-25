@@ -1,7 +1,9 @@
 import { GridRow, Card } from "parts.slint";
 
 export struct ReadingCard { id: int, chapter: int, title: string, letter: string, info: string, cover: image, ready: bool, progress: float }
-export struct SourceItem { id: string, name: string, info: string, latest: bool, settings: bool }
+export struct SourceItem { id: string, name: string, info: string, latest: bool, settings: bool, pinned: bool }
+// What a source found for words asked to all of them.
+export struct FindRow { name: string, info: string, note: string, busy: bool, cards: [Card] }
 // kind: heading, switch, one, many, text, button, note
 export struct SettingItem {
     index: int, kind: string, title: string, summary: string, now: string, text: string, on: bool, enabled: bool,
@@ -81,6 +83,12 @@ export global Backend {
     in-out property <int> explore-tab;
     in property <[SourceItem]> sources;
     callback open-source(string);
+    in property <[FindRow]> find-rows;
+    in property <string> find-words;
+    callback find(string);
+    callback find-open(int, int);
+    callback find-more(int);
+    callback pin-source(string);
     in property <[ExtItem]> extensions;
     in property <int> repo-count;
     in property <bool> ext-loading;
@@ -104,6 +112,8 @@ export global Backend {
     in-out property <bool> narrow;
     callback pick-follow(bool);
     callback support();
+    in property <bool> incognito;
+    callback pick-incognito(bool);
 
     // Repositories
     in-out property <int> repo-sheet; // 0 closed, 1 link, 2 confirm

@@ -46,6 +46,10 @@ pub fn pretend(cmd: &str, what: &serde_json::Value, to: Option<&std::path::Path>
         return Some(Err(e.into()));
     }
     Some(match (cmd, to) {
+        ("search", _) => {
+            let m = &v["search"][what["source"].as_str().unwrap_or_default()];
+            m["error"].as_str().map_or(Ok(m.clone()), |e| Err(e.into()))
+        }
         ("manga", _) => {
             std::thread::sleep(std::time::Duration::from_millis(v["slow"].as_u64().unwrap_or(0)));
             let m = &v["manga"][what["url"].as_str().unwrap_or_default()];
@@ -201,6 +205,11 @@ fn run(ui: &AppWindow, line: &str) -> String {
             let (k, v) = rest.split_once(' ').unwrap_or_default();
             ui.global::<Player>().invoke_pick_watch(k.into(), v.parse().unwrap_or(-1));
         }
+        "find-all" => ui.global::<Backend>().invoke_find(rest.into()),
+        "find-open" => ui.global::<Backend>().invoke_find_open(at(0).x as i32, at(0).y as i32),
+        "find-more" => ui.global::<Backend>().invoke_find_more(rest.parse().unwrap_or(0)),
+        "pin" => ui.global::<Backend>().invoke_pin_source(rest.into()),
+        "incognito" => ui.global::<Backend>().invoke_pick_incognito(rest == "1"),
         "theme" => ui.global::<Backend>().invoke_pick_theme(rest.parse().unwrap_or(0)),
         "follow" => ui.global::<Backend>().invoke_pick_follow(rest == "1"),
         "tab" => ui.global::<Backend>().invoke_go_tab(rest.parse().unwrap_or(0)),
@@ -252,6 +261,8 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "toast": b.get_toast().as_str(), "sources": b.get_sources().row_count(), "extensions": b.get_extensions().row_count(),
                 "extLoading": b.get_ext_loading(), "extError": b.get_ext_error().as_str(),
                 "theme": ui.global::<crate::Theme>().get_choice(), "systemDark": ui.global::<crate::Theme>().get_system_dark(), "settingsPage": b.get_settings_page(), "settingsList": b.get_settings_list(), "repoSheet": b.get_repo_sheet(), "repoName": b.get_repo_name().as_str(), "repoKey": b.get_repo_key().as_str(), "repos": b.get_repos().iter().map(|r| r.url.to_string()).collect::<Vec<_>>(), "suggested": b.get_suggested_repos().iter().map(|r| (r.name.to_string(), r.added)).collect::<Vec<_>>(), "repoError": b.get_repo_error().as_str(), "repoBusy": b.get_repo_busy(),
+                "found": b.get_find_rows().iter().map(|r| serde_json::json!([r.name.as_str(), r.note.as_str(), r.busy, r.cards.iter().map(|c| c.title.to_string()).collect::<Vec<_>>()])).collect::<Vec<_>>(),
+                "words": b.get_find_words().as_str(), "sourceNames": b.get_sources().iter().map(|s| s.name.to_string()).collect::<Vec<_>>(), "incognito": b.get_incognito(),
                 "feed": b.get_feed().iter().map(|f| serde_json::json!([f.id, f.chapter, f.title.as_str(), f.line.as_str(), f.note.as_str(), f.fresh, f.ready])).collect::<Vec<_>>(),
                 "libraryPage": b.get_library_page(), "sort": b.get_library_sort(), "up": b.get_library_up(), "news": b.get_updates_new(),
                 "shown": b.get_library().iter().flat_map(|r| r.cells.iter().map(|c| c.title.to_string()).collect::<Vec<_>>()).collect::<Vec<_>>(),

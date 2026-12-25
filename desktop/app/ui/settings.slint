@@ -195,7 +195,7 @@ component Downloads inherits VerticalLayout {
     CardGroup {
         title: "Chapters and episodes";
         ValueRow { title: "At the same time"; hint: "Never more than two from the same source."; options: ["1", "2", "3"]; current: Backend.downloads-together; picked(i) => { Backend.pick-downloads-together(i); } }
-        ValueRow { title: "Quality of videos"; hint: "When a site does not have it, the closest one below."; options: ["Best", "1080p", "720p", "480p"]; current: Backend.downloads-quality; picked(i) => { Backend.pick-downloads-quality(i); } }
+        ValueRow { title: "Quality of videos"; hint: "When a site does not have it, the closest one below."; options: ["Best", "1080p", "720p", "480p", "360p"]; current: Backend.downloads-quality; picked(i) => { Backend.pick-downloads-quality(i); } }
         SwitchRow { title: "Delete after reading"; hint: "Also after watching: when you leave a chapter or an episode you finished."; on: Backend.downloads-after; changed-to(v) => { Backend.pick-downloads-after(v); } }
     }
 }
@@ -208,6 +208,10 @@ component Library inherits VerticalLayout {
         ValueRow { title: "Check automatically"; hint: "Looks for what came out in the series of your library."; options: ["Off", "Every 6 hours", "Every 12 hours", "Every day", "Every 2 days", "Every week"]; current: Backend.check-every; picked(i) => { Backend.pick-check("every", i); } }
         SwitchRow { title: "Check manga and anime"; hint: "Off: only what is chosen in Library, Manga or Anime."; on: Backend.check-both; changed-to(v) => { Backend.pick-check("both", v ? 1 : 0); } }
         SwitchRow { title: "Skip completed series"; hint: "Series marked as completed by the site are not checked."; on: !Backend.check-completed; changed-to(v) => { Backend.pick-check("completed", v ? 0 : 1); } }
+    }
+    CardGroup {
+        title: "Privacy";
+        SwitchRow { title: "Incognito"; hint: "What you read and watch is not remembered nor sent to your accounts, until you turn this off or close Sumika."; on: Backend.incognito; changed-to(v) => { Backend.pick-incognito(v); } }
     }
 }
 
