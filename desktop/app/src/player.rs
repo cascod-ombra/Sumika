@@ -246,10 +246,8 @@ impl App {
             ("volume".to_string(), volume.to_string()),
             ("speed".into(), speed.to_string()),
             ("mute".into(), if muted { "yes" } else { "no" }.into()),
-            ("alang".into(), self.db.get("audio-language").unwrap_or_default()),
-            ("slang".into(), self.db.get("subtitle-language").filter(|l| l != OFF).unwrap_or_default()),
-            ("sid".into(), if self.db.get("subtitle-language").as_deref() == Some(OFF) { "no" } else { "auto" }.into()),
         ];
+        options.extend(self.languages().map(|(k, v)| (k.into(), v)));
         if own.is_some() {
             options.extend(OWN.map(|(k, v)| (k.into(), v.into())));
         }
@@ -368,6 +366,25 @@ impl App {
         if let Some((manga, id)) = seen {
             self.after_saved(manga, id);
         }
+    }
+
+    /// The voice and the subtitles chosen before, as the engine wants them.
+    fn languages(&self) -> [(&'static str, String); 3] {
+        let sub = self.db.get("subtitle-language").unwrap_or_default();
+        let (sid, sub) = if sub == OFF { ("no", String::new()) } else { ("auto", sub) };
+        [("alang", self.db.get("audio-language").unwrap_or_default()), ("slang", sub), ("sid", sid.into())]
+    }
+
+    /// Whether the volume can be changed: not that of a TV before it says how loud it is.
+    fn can_sound(&mut self) -> bool {
+        let Some(p) = &self.player else { return false };
+        let can = !p.tv.on() || p.tv.heard;
+        if !can {
+            let now = p.volume as f32 / 100.0;
+            self.p().set_volume(now);
+            self.note("The volume of the TV is not known yet.");
+        }
+        can
     }
 
     // Servers and videos
@@ -834,6 +851,9 @@ impl App {
 
     fn set_volume(&mut self, v: f64) {
         let v = v.clamp(0.0, 100.0).round();
+        if !self.can_sound() {
+            return;
+        }
         let Some(p) = &mut self.player else { return };
         (p.volume, p.muted) = (v, false);
         if p.tv.on() { return self.sound_tv(tv::Command::Volume(v)) }
@@ -848,6 +868,9 @@ impl App {
     }
 
     fn mute(&mut self) {
+        if !self.can_sound() {
+            return;
+        }
         let Some(p) = &mut self.player else { return };
         p.muted = !p.muted;
         let (on, v) = (p.muted, if p.muted { "yes" } else { "no" });

@@ -32,6 +32,8 @@ pub(crate) struct Link {
     sure: bool,
     moved: Option<Instant>,
     sounded: Option<Instant>,
+    /// Its volume is known: before, one step from the volume of this PC could be very loud there.
+    pub heard: bool,
 }
 
 impl Drop for Link {
@@ -73,7 +75,8 @@ impl Link {
     }
 
     pub fn send(&mut self, c: Command) -> bool {
-        let sent = self.remote.as_ref().is_some_and(|r| r.tx.try_send(c).is_ok());
+        // A full queue is still a TV at work: what it says next puts things right.
+        let sent = self.remote.as_ref().is_some_and(|r| !matches!(r.tx.try_send(c), Err(std::sync::mpsc::TrySendError::Disconnected(_))));
         match c {
             Command::Volume(_) | Command::Mute(_) => self.sounded = Some(Instant::now()),
             Command::Seek(to) => {
@@ -185,6 +188,7 @@ impl App {
         self.save_place(true);
         let remembered = self.db.get("volume").and_then(|v| v.parse::<f64>().ok()).unwrap_or(100.0).clamp(0.0, 100.0);
         let muted = self.db.get("muted").as_deref() == Some("yes");
+        let languages = self.languages();
         let Some(p) = &mut self.player else { return };
         let same = match (&p.tv.device, &tv) {
             (Some(a), Some(b)) => a.same(b) && p.tv.remote.is_some(),
@@ -198,11 +202,16 @@ impl App {
         p.position = p.tv.resume(p.position);
         p.tv.device = tv;
         p.tv.pick = [None; 2];
+        p.tv.heard = false;
+        // A place kept for the TV of before is of no use to this one.
+        p.tv.begin(p.position);
         p.paused = false;
         let (name, waiting, dead) = (p.tv.name().to_string(), !p.active, p.dead);
         if !p.tv.on() {
             // The TV has its own volume: here it is the one from before.
             (p.volume, p.muted) = (remembered, muted);
+            // They may have been changed meanwhile.
+            languages.iter().for_each(|(k, v)| p.mpv.set(k, v));
             let u = self.p();
             u.set_volume(remembered as f32 / 100.0);
             u.set_muted(muted);
@@ -237,6 +246,8 @@ impl App {
         p.paused = std::mem::take(&mut p.tv.hold);
         (p.active, p.ended, p.seeking, p.waiting) = (true, false, false, false);
         (p.cached, p.watched, p.touched) = (0.0, 0.0, false);
+        // Those of the engine here have other numbers.
+        p.tracks = Value::Null;
         p.tv.begin(p.position);
         let episode = Episode {
             video,
@@ -292,17 +303,22 @@ impl App {
                 } else {
                     p.tv.sure = false;
                 }
+                // Not before it is where it was told to start.
+                let there = sure && !busy && p.tv.real(at);
                 let u = self.p();
                 u.set_busy(busy);
                 u.set_paused(paused);
                 self.show_time();
                 self.save_place(false);
+                if there {
+                    self.skip_alone();
+                }
             }
             Event::Volume(v, muted) => {
                 if recent(p.tv.sounded, Duration::from_millis(2500)) {
                     return;
                 }
-                (p.volume, p.muted) = (v.round(), muted);
+                (p.volume, p.muted, p.tv.heard) = (v.round(), muted, true);
                 let u = self.p();
                 u.set_volume(v as f32 / 100.0);
                 u.set_muted(muted);

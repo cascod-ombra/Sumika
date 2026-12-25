@@ -215,7 +215,7 @@ impl Session<'_> {
 }
 
 fn start(device: Device, episode: Episode, tell: impl Fn(Event) + Send + Sync + 'static) -> Remote {
-    let (tx, rx) = mpsc::sync_channel(64);
+    let (tx, rx) = mpsc::sync_channel(1024);
     let cancel = Cancel::default();
     let remote = Remote { tx, cancel: cancel.clone() };
     OPEN.fetch_add(1, Ordering::SeqCst);
