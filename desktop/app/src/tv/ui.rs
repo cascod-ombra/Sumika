@@ -1,6 +1,6 @@
 //! The player with its picture on a TV: which one, what it says of itself, and what the controls send it.
 use super::super::{Pick, Player, text};
-use super::{Command, Device, Episode, Event, Remote, media::FETCH, near_end, network, start};
+use super::{Command, Device, Episode, Event, Remote, Time, media::FETCH, near_end, network, start};
 use crate::PlayerRow;
 use crate::app::{App, post};
 use crate::host::Cancel;
@@ -27,6 +27,9 @@ pub(crate) struct Link {
     hold: bool,
     /// The place to go on from: kept until the TV gets there, as some cannot.
     keep: f64,
+    /// Where it was last told to go, and whether it has said where it is since.
+    aim: f64,
+    sure: bool,
     moved: Option<Instant>,
     sounded: Option<Instant>,
 }
@@ -73,8 +76,8 @@ impl Link {
         let sent = self.remote.as_ref().is_some_and(|r| r.tx.try_send(c).is_ok());
         match c {
             Command::Volume(_) | Command::Mute(_) => self.sounded = Some(Instant::now()),
-            Command::Seek(_) => {
-                self.keep = 0.0;
+            Command::Seek(to) => {
+                (self.aim, self.sure) = (to, false);
                 self.moved = Some(Instant::now());
             }
             _ => self.moved = Some(Instant::now()),
@@ -82,9 +85,29 @@ impl Link {
         sent
     }
 
-    /// Whether this place is only the TV not being where it was told to start.
-    pub fn early(&self, at: f64) -> bool {
-        self.on() && at < self.keep - 5.0
+    /// A new start from here.
+    fn begin(&mut self, at: f64) {
+        (self.keep, self.aim, self.sure) = (at, at, false);
+        (self.moved, self.sounded) = (None, None);
+    }
+
+    /// The TV says where it is. Once it got where it was told to go, the place kept is of no use.
+    fn placed(&mut self, at: f64) {
+        self.sure = true;
+        if at >= self.keep || (at - self.aim).abs() < 15.0 {
+            self.keep = 0.0;
+        }
+    }
+
+    /// Whether this is a place really reached, to remember: not one only asked for, nor the beginning
+    /// on a TV that could not go on from where we were.
+    pub fn real(&self, at: f64) -> bool {
+        !self.on() || self.sure && at >= self.keep - 5.0
+    }
+
+    /// Where to start again when it is here.
+    pub fn resume(&self, at: f64) -> f64 {
+        if self.on() && self.sure && !self.real(at) { self.keep } else { at }
     }
 
     pub fn reset_tracks(&mut self) {
@@ -172,6 +195,7 @@ impl App {
             return;
         }
         p.tv.stop();
+        p.position = p.tv.resume(p.position);
         p.tv.device = tv;
         p.tv.pick = [None; 2];
         p.paused = false;
@@ -213,8 +237,7 @@ impl App {
         p.paused = std::mem::take(&mut p.tv.hold);
         (p.active, p.ended, p.seeking, p.waiting) = (true, false, false, false);
         (p.cached, p.watched, p.touched) = (0.0, 0.0, false);
-        p.tv.keep = p.position;
-        (p.tv.moved, p.tv.sounded) = (None, None);
+        p.tv.begin(p.position);
         let episode = Episode {
             video,
             own: p.own.clone(),
@@ -246,10 +269,12 @@ impl App {
                 }
             }
             Event::Time(..) if recent(p.tv.moved, ECHO) => {}
-            Event::Time(at, length, paused, busy) => {
+            Event::Time(Time { at, length, paused, busy, sure }) => {
                 if !busy {
                     (p.shown, p.live) = (true, true);
                 }
+                // If not, the place asked for stays.
+                let at = if sure { at } else { p.position };
                 if p.live && (0.0..5.0).contains(&(at - p.position)) {
                     p.watched += at - p.position;
                 }
@@ -262,8 +287,10 @@ impl App {
                 if length > 0.0 {
                     p.duration = length;
                 }
-                if p.position >= p.tv.keep {
-                    p.tv.keep = 0.0;
+                if sure {
+                    p.tv.placed(at);
+                } else {
+                    p.tv.sure = false;
                 }
                 let u = self.p();
                 u.set_busy(busy);
@@ -289,6 +316,7 @@ impl App {
                 }
                 if near_end(p.position, p.duration) {
                     p.position = p.duration;
+                    p.tv.placed(p.duration);
                 }
                 self.ended();
                 // Nothing after it: the button plays it again.
@@ -309,10 +337,18 @@ impl App {
 
     pub(in super::super) fn pause_tv(&mut self) {
         let Some(p) = &mut self.player else { return };
-        if p.ended || p.tv.remote.is_none() {
-            // After an error there may be nothing to play yet.
-            return if self.p().get_error().is_empty() { self.play() } else { self.retry_video() };
+        let (asking, idle) = (!p.active, p.ended || p.tv.remote.is_none());
+        if !self.p().get_error().is_empty() {
+            return self.retry_video();
         }
+        if asking {
+            // The video is still being asked for: starting now would throw that away.
+            return self.wake_bars();
+        }
+        if idle {
+            return self.play();
+        }
+        let Some(p) = &mut self.player else { return };
         let paused = !p.paused;
         if p.tv.send(Command::Pause(paused)) {
             p.paused = paused;
@@ -344,9 +380,12 @@ impl App {
         let pick = id.parse().ok();
         let known = chosen(&p.tracks, kind) == pick;
         p.tv.pick[i] = pick;
-        p.tv.hold = p.paused && !p.ended;
+        let again = !known && p.active;
+        if again {
+            p.tv.hold = p.paused && !p.ended;
+        }
         self.open_menu("");
-        if !known && self.player.as_ref().is_some_and(|p| p.active) {
+        if again {
             self.save_place(true);
             self.play();
         }
@@ -368,4 +407,45 @@ pub(super) fn rows_of(found: Vec<Device>) -> Vec<String> {
     link.rows(&mut rows);
     let tv = |p: &Pick| matches!(p, Pick::Tv(_));
     rows.iter().map(|(r, p)| if tv(p) { format!("{} {}", r.text, r.note) } else { r.text.to_string() }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(at: f64) -> Link {
+        let home = super::super::Home { local: [127, 0, 0, 1].into(), peer: [127, 0, 0, 1].into() };
+        let mut l = Link::default();
+        l.device = Some(Device { home, name: "TV".into(), id: "1".into(), protocol: super::super::Protocol::Cast(1) });
+        l.begin(at);
+        l
+    }
+
+    #[test]
+    fn only_a_place_reached_is_remembered() {
+        // Not there yet, then there.
+        let mut l = link(300.0);
+        assert!(!l.real(300.0) && l.resume(300.0) == 300.0);
+        l.placed(0.0);
+        assert!(!l.real(0.0) && l.resume(0.0) == 300.0);
+        l.placed(301.0);
+        assert!(l.real(301.0) && l.resume(301.0) == 301.0);
+        // A TV that does not move: neither the place it was sent to nor the one it is in take the place of the first.
+        let mut l = link(300.0);
+        l.placed(3.0);
+        l.send(Command::Seek(1100.0));
+        assert!(!l.real(1100.0));
+        l.placed(8.0);
+        assert!(!l.real(8.0) && l.resume(8.0) == 300.0);
+        // Going back on purpose counts, once it is there.
+        let mut l = link(300.0);
+        l.placed(300.0);
+        l.send(Command::Seek(20.0));
+        assert!(!l.real(20.0) && l.resume(20.0) == 20.0);
+        l.placed(21.0);
+        assert!(l.real(21.0));
+        // Here nothing of this matters.
+        l.device = None;
+        assert!(l.real(0.0) && l.resume(0.0) == 0.0);
+    }
 }

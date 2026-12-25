@@ -1,6 +1,6 @@
 //! Only the chosen peer, on the interface that found it, for the life of this load.
 use super::{
-    media::{FETCH, Item, Parts, Show, Source},
+    media::{FETCH, Item, PIECE, Parts, Show, Source},
     mixer::Mixer,
     subtitles, *,
 };
@@ -34,6 +34,11 @@ struct Shared {
     clients: Mutex<Vec<Weak<TcpStream>>>,
     closed: Cancel,
     contact: AtomicBool,
+    /// Since when, and how many times in a row, the site of the video has not given it.
+    trouble: Mutex<Option<(Instant, usize)>>,
+    room: Arc<Room>,
+    /// Connections that get the stream made here.
+    streams: Mutex<Vec<Weak<TcpStream>>>,
 }
 pub(super) struct Server {
     shared: Arc<Shared>,
@@ -49,6 +54,8 @@ impl Drop for Server {
         }
     }
 }
+/// Refusals in a row that are not a passing thing.
+const TIMES: usize = 3;
 const BIND: &str = "Sumika could not open a connection for the TV.";
 impl Server {
     pub fn open(s: &Session, show: &Show, pos: f64, first: usize) -> Result<Self> {
@@ -81,6 +88,9 @@ impl Server {
             clients: Mutex::default(),
             closed: Cancel::default(),
             contact: AtomicBool::new(false),
+            trouble: Mutex::default(),
+            room: Arc::default(),
+            streams: Mutex::default(),
         });
         let server = Server { url: format!("{}{}", shared.root, show.main), sub: shared.caption(), base, shared: shared.clone() };
         std::thread::Builder::new().spawn(move || shared.listen(listener, home.peer)).map_err(|_| BIND)?;
@@ -88,7 +98,18 @@ impl Server {
     }
     /// Whether the TV came for the video it was told about at `since`.
     pub fn check(&self, since: Instant) -> Result<()> {
+        if self.shared.trouble.lock().unwrap().is_some_and(|t| t.1 >= TIMES) {
+            return Err(FETCH);
+        }
         if since.elapsed() >= CONTACT && !self.shared.contact.load(Ordering::Relaxed) { Err(FIREWALL) } else { Ok(()) }
+    }
+    /// For a TV that waits: whether it is because of the site of the video.
+    pub fn starved(&self) -> Result<()> {
+        if self.shared.trouble.lock().unwrap().is_some_and(|t| t.0.elapsed() > Duration::from_secs(20)) { Err(FETCH) } else { Ok(()) }
+    }
+    /// What really went wrong: a TV left without its video only says that it stopped.
+    pub fn why(&self, e: &'static str) -> &'static str {
+        if matches!(e, REFUSED | STOPPED) && self.shared.trouble.lock().unwrap().is_some() { FETCH } else { e }
     }
     pub fn owns(&self, uri: &str) -> bool {
         uri.contains(&self.shared.secret)
@@ -162,7 +183,14 @@ impl Shared {
         }
     }
 
-    fn answer(&self, mut out: &TcpStream) -> io::Result<()> {
+    /// Takes note of how the site of the video answered.
+    fn heard(&self, good: bool) {
+        let mut t = self.trouble.lock().unwrap();
+        *t = if good { None } else { Some(t.map_or((Instant::now(), 1), |(since, n)| (since, n + 1))) };
+    }
+
+    fn answer(&self, socket: &Arc<TcpStream>) -> io::Result<()> {
+        let mut out: &TcpStream = socket;
         out.set_nonblocking(false)?;
         out.set_nodelay(true)?;
         out.set_read_timeout(Some(Duration::from_secs(10)))?;
@@ -200,9 +228,24 @@ impl Shared {
         let mut total = item.size;
         let mut upstream = None;
         let clean;
+        let _held;
         let source = match &item.source {
             Source::Hidden(url) => {
-                let Ok(d) = media::uncover(&self.show.web, url) else { return send("502 Bad Gateway", empty) };
+                let start = Instant::now();
+                let mut held = loop {
+                    if let Some(h) = self.room.take(false) {
+                        break h;
+                    }
+                    if self.closed.is_cancelled() || start.elapsed().as_secs() > 20 {
+                        return send("503 Service Unavailable", empty);
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                };
+                let d = media::uncover(&self.show.web, url);
+                self.heard(!matches!(d, Err(FETCH)));
+                let Ok(d) = d else { return send("502 Bad Gateway", empty) };
+                held.fit(d.len());
+                _held = held;
                 total = Some(d.len() as u64);
                 clean = Source::Bytes(d);
                 &clean
@@ -212,7 +255,9 @@ impl Shared {
         if let Source::Web(url) = source
             && total.is_none()
         {
-            let Ok(a) = self.show.web.open(url, None, "") else { return send("502 Bad Gateway", empty) };
+            let a = self.show.web.open(url, None, "");
+            self.heard(a.is_ok());
+            let Ok(a) = a else { return send("502 Bad Gateway", empty) };
             total = a.total;
             upstream = Some(a);
         }
@@ -244,7 +289,20 @@ impl Shared {
                 io::copy(&mut file.take(n.unwrap()), &mut out)?;
                 Ok(())
             }
-            Source::Stream => self.parts(out),
+            Source::Stream => {
+                {
+                    // Each one keeps pieces in memory. A TV that asks once more has left the first.
+                    let mut list = self.streams.lock().unwrap();
+                    list.retain(|w| w.strong_count() > 0);
+                    if list.len() >= 3
+                        && let Some(old) = list.remove(0).upgrade()
+                    {
+                        let _ = old.shutdown(Shutdown::Both);
+                    }
+                    list.push(Arc::downgrade(socket));
+                }
+                self.parts(out)
+            }
             Source::Web(url) => self.copy(url, from, n, upstream, out),
             Source::Cut(p, start) => {
                 let mut file = std::fs::File::open(p)?;
@@ -260,6 +318,7 @@ impl Shared {
         let mut buf = vec![0; 65536];
         while left != Some(0) && !self.closed.is_cancelled() {
             if failures > 4 {
+                self.heard(false);
                 return Err(ErrorKind::UnexpectedEof.into());
             }
             if failures > 0 {
@@ -267,7 +326,14 @@ impl Shared {
             }
             failures += 1;
             let range = (from != 0 || left.is_some()).then_some((from, left.unwrap_or(0)));
-            let Some(mut a) = upstream.take().or_else(|| self.show.web.open(url, range, "").ok()) else { continue };
+            let mut a = match upstream.take().map_or_else(|| self.show.web.open(url, range, ""), Ok) {
+                Ok(a) => a,
+                Err(e) if e.lasting() => {
+                    self.heard(false);
+                    return Err(ErrorKind::UnexpectedEof.into());
+                }
+                Err(_) => continue,
+            };
             let skip = from - a.from;
             if skip > 0 && io::copy(&mut a.body.by_ref().take(skip), &mut io::sink()).ok() != Some(skip) {
                 continue;
@@ -287,6 +353,9 @@ impl Shared {
                         out.write_all(&buf[..n])?;
                         from += n as u64;
                         left = left.map(|l| l - n as u64);
+                        if failures > 0 {
+                            self.heard(true);
+                        }
                         failures = 0
                     }
                 }
@@ -297,15 +366,61 @@ impl Shared {
     fn parts(&self, mut out: &TcpStream) -> io::Result<()> {
         let p = self.show.stream.as_ref().unwrap();
         let video = p.spans(false);
-        let mut pictures = Ahead::new(p, &self.show.web, false, &self.closed);
-        let mut sound = Ahead::new(p, &self.show.web, true, &self.closed);
-        let mut mixer = (!p.audio.pieces.is_empty()).then(|| Mixer::new(p.spans(true), video[self.first].start, |i| sound.get(i)));
+        let mut pictures = Ahead::new(p, &self.show.web, false, &self.closed, &self.room);
+        let mut sound = Ahead::new(p, &self.show.web, true, &self.closed, &self.room);
+        let mut mixer = (!p.audio.pieces.is_empty()).then(|| Mixer::new(p.spans(true), video[self.first].start, |i| sound.get(i).map(|(d, _)| d)));
         for i in self.first..video.len() {
-            let v = pictures.get(i).map_err(io::Error::other)?;
-            let bytes = if let Some(m) = &mut mixer { m.mix(&v, video[i], i + 1 == video.len()).map_err(io::Error::other)? } else { v };
+            let bytes = pictures.get(i).and_then(|(v, held)| Ok((if let Some(m) = &mut mixer { m.mix(&v, video[i], i + 1 == video.len())? } else { v }, held)));
+            if bytes == Err(FETCH) {
+                // Already asked for several times.
+                (0..TIMES).for_each(|_| self.heard(false));
+            }
+            let (bytes, _held) = bytes.map_err(io::Error::other)?;
             out.write_all(&bytes)?;
         }
         Ok(())
+    }
+}
+
+/// The memory for pieces: what a server may keep of them, all connections together. Ten seconds of
+/// video are a few MB: the limit is for what is far from usual.
+#[derive(Debug, Default)]
+struct Room(Mutex<usize>);
+const ROOM: usize = 6 * PIECE;
+
+/// A place in it, given back when dropped.
+#[derive(Debug)]
+struct Held {
+    room: Arc<Room>,
+    n: usize,
+}
+impl PartialEq for Held {
+    fn eq(&self, o: &Self) -> bool {
+        self.n == o.n
+    }
+}
+impl Room {
+    /// For a piece of any size. One needed right now has it in any case, or everything would wait.
+    fn take(self: &Arc<Self>, now: bool) -> Option<Held> {
+        let mut used = self.0.lock().unwrap();
+        if !now && *used + PIECE > ROOM {
+            return None;
+        }
+        *used += PIECE;
+        Some(Held { room: self.clone(), n: PIECE })
+    }
+}
+impl Held {
+    /// Now that its size is known.
+    fn fit(&mut self, n: usize) {
+        let mut used = self.room.0.lock().unwrap();
+        *used = *used - self.n + n;
+        self.n = n;
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        *self.room.0.lock().unwrap() -= self.n;
     }
 }
 
@@ -318,7 +433,8 @@ struct Ahead {
     stop: Cancel,
     slow: Cancel,
     width: usize,
-    pending: std::collections::BTreeMap<usize, Receiver<Result<Vec<u8>>>>,
+    pending: std::collections::BTreeMap<usize, Receiver<Result<(Vec<u8>, Held)>>>,
+    room: Arc<Room>,
 }
 impl Drop for Ahead {
     fn drop(&mut self) {
@@ -326,7 +442,7 @@ impl Drop for Ahead {
     }
 }
 impl Ahead {
-    fn new(parts: &Arc<Parts>, web: &Arc<Web>, audio: bool, closed: &Cancel) -> Self {
+    fn new(parts: &Arc<Parts>, web: &Arc<Web>, audio: bool, closed: &Cancel, room: &Arc<Room>) -> Self {
         Self {
             parts: parts.clone(),
             web: web.clone(),
@@ -336,9 +452,10 @@ impl Ahead {
             slow: Cancel::default(),
             width: 3,
             pending: Default::default(),
+            room: room.clone(),
         }
     }
-    fn get(&mut self, i: usize) -> Result<Vec<u8>> {
+    fn get(&mut self, i: usize) -> Result<(Vec<u8>, Held)> {
         let count = if self.audio { self.parts.audio.pieces.len() } else { self.parts.video.pieces.len() };
         if self.slow.is_cancelled() {
             self.width = 1
@@ -347,6 +464,7 @@ impl Ahead {
             if self.pending.contains_key(&j) {
                 continue;
             }
+            let Some(mut held) = self.room.take(j == i) else { break };
             let (parts, web, audio, closed, stop, slow) = (self.parts.clone(), self.web.clone(), self.audio, self.closed.clone(), self.stop.clone(), self.slow.clone());
             let (tx, rx) = mpsc::sync_channel(1);
             std::thread::Builder::new()
@@ -357,7 +475,10 @@ impl Ahead {
                         }
                         let data = parts.read(&web, audio, j);
                         if !matches!(data, Err(FETCH)) || attempt == 4 {
-                            let _ = tx.send(data);
+                            let _ = tx.send(data.map(|d| {
+                                held.fit(d.len());
+                                (d, held)
+                            }));
                             break;
                         }
                         slow.cancel();
@@ -368,10 +489,40 @@ impl Ahead {
             self.pending.insert(j, rx);
         }
         let d = self.pending.remove(&i).ok_or(FETCH)?.recv().map_err(|_| FETCH)??;
-        if d.len() > 5 << 20 {
+        if d.0.len() > 5 << 20 {
             self.width = self.width.min(2)
         }
         Ok(d)
+    }
+}
+#[test]
+fn memory_has_a_limit() {
+    let room = Arc::new(Room::default());
+    let used = || *room.0.lock().unwrap();
+    let mut held: Vec<Held> = std::iter::from_fn(|| room.take(false)).collect();
+    assert_eq!((held.len() * PIECE, used()), (ROOM, ROOM));
+    // Usual pieces leave room for the others.
+    held.iter_mut().for_each(|h| h.fit(2 << 20));
+    assert!(used() == 12 << 20 && room.take(false).is_some() && used() == 12 << 20);
+
+    // With no room left, a stream still goes on: one piece at a time, the one it needs.
+    let full: Vec<Held> = std::iter::from_fn(|| room.take(false)).collect();
+    let before = used();
+    let show = media::prepare(&super::tests::film_episode(), false, &Cancel::default()).unwrap();
+    let mut ahead = Ahead::new(show.stream.as_ref().unwrap(), &show.web, false, &Cancel::default(), &room);
+    for i in 0..3 {
+        let (piece, held) = ahead.get(i).unwrap();
+        assert!(ahead.pending.is_empty() && held.n == piece.len() && used() == before + piece.len());
+    }
+    drop((full, held));
+    // With room, it reads ahead, and gives everything back.
+    let first = ahead.get(0).unwrap();
+    assert_eq!(ahead.pending.len(), 2);
+    drop((first, ahead));
+    let start = Instant::now();
+    while used() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(10), "{} never given back", used());
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 #[test]

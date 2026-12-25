@@ -11,6 +11,9 @@ struct Tv {
     comes: bool,
     got: Vec<u8>,
     seeks: bool,
+    /// Says yes to a seek, and stays where it is.
+    ignores: bool,
+    length: &'static str,
 }
 
 type Shared = Arc<Mutex<Tv>>;
@@ -20,7 +23,7 @@ fn inside<'a>(s: &'a str, tag: &str) -> &'a str {
 }
 
 fn tv(comes: bool) -> (Shared, Protocol) {
-    let tv = Arc::new(Mutex::new(Tv { log: vec![], uri: String::new(), about: String::new(), state: "NO_MEDIA_PRESENT", at: "0:00:00", comes, got: vec![], seeks: true }));
+    let tv = Arc::new(Mutex::new(Tv { log: vec![], uri: String::new(), about: String::new(), state: "NO_MEDIA_PRESENT", at: "0:00:00", comes, got: vec![], seeks: true, ignores: false, length: "0:20:00" }));
     let state = tv.clone();
     let port = serve(move |mut ask| {
         let action = ask.headers.lines().find_map(|l| l.strip_prefix("soapaction:")).unwrap_or_default().trim_matches(['"', ' ']).rsplit('#').next().unwrap().to_string();
@@ -29,7 +32,7 @@ fn tv(comes: bool) -> (Shared, Protocol) {
         let mut answer = String::new();
         match action.as_str() {
             "gettransportinfo" => answer = format!("<CurrentTransportState>{}</CurrentTransportState>", t.state),
-            "getpositioninfo" => answer = format!("<TrackDuration>0:20:00</TrackDuration><TrackURI>{}</TrackURI><RelTime>{}</RelTime>", t.uri, t.at),
+            "getpositioninfo" => answer = format!("<TrackDuration>{}</TrackDuration><TrackURI>{}</TrackURI><RelTime>{}</RelTime>", t.length, t.uri, t.at),
             "getvolume" => answer = "<CurrentVolume>40</CurrentVolume>".into(),
             "getmute" => answer = "<CurrentMute>1</CurrentMute>".into(),
             "setavtransporturi" => {
@@ -61,6 +64,10 @@ fn tv(comes: bool) -> (Shared, Protocol) {
             "seek" => {
                 if !t.seeks {
                     return ask.reply("500 No", b"<s:Envelope xmlns:s=\"x\"><errorCode>710</errorCode></s:Envelope>");
+                }
+                if t.ignores {
+                    t.log.push("ignored".into());
+                    return ask.reply("200 OK", b"<s:Envelope xmlns:s=\"x\"></s:Envelope>");
                 }
                 t.at = Box::leak(inside(&body, "Target").to_string().into_boxed_str());
                 let to = format!("seek {}", t.at);
@@ -145,7 +152,7 @@ fn a_list_becomes_one_stream() {
 
     // The TV cannot move inside it: it gets another one, from the piece asked for.
     w.send(Command::Seek(9.0));
-    w.until(|e| matches!(e, Event::Time(at, _, false, false) if (8.0..9.5).contains(at)));
+    w.until(|e| matches!(e, Event::Time(Time { at, paused: false, busy: false, .. }) if (8.0..9.5).contains(at)));
     let new = tv.lock().unwrap().uri.clone();
     assert!(new != uri && get(HERE, "GET", &uri, "").is_err());
     let sub = load(&new.replace("video.ts", "video.srt"));
@@ -171,6 +178,65 @@ fn a_saved_episode_with_its_voice_apart() {
     assert!(mixer::has_sound(&tv.lock().unwrap().got));
     drop(w);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_place_only_asked_for_is_not_sure() {
+    let home = site(vec![("/v.mp4", mp4())]);
+    for refuses in [true, false] {
+        let (tv, protocol) = tv(true);
+        (tv.lock().unwrap().seeks, tv.lock().unwrap().ignores) = (!refuses, !refuses);
+        let mut e = episode(json!({ "url": format!("{home}/v.mp4") }));
+        e.position = 300.0;
+        let w = Watch::new(protocol, e);
+        let never = |place: f64| {
+            let e = w.until(|e| matches!(e, Event::Time(Time { sure: true, .. })));
+            assert!(matches!(e, Event::Time(Time { at, .. }) if at < 10.0), "{e:?} for {place}");
+        };
+        never(300.0);
+        tv.lock().unwrap().at = "0:00:05";
+        w.at(5.0, false);
+        w.send(Command::Seek(1100.0));
+        // What it says before it hears of it is about the place before.
+        w.until(|e| matches!(e, Event::Time(Time { at: 1100.0, sure: false, .. })));
+        never(1100.0);
+        // Stopping there is not the end of the video.
+        tv.lock().unwrap().state = "STOPPED";
+        assert_eq!(w.error(), STOPPED);
+    }
+}
+
+#[test]
+fn the_length_of_the_video_before_goes_away() {
+    let home = site(vec![("/v.mp4", mp4())]);
+    let (tv, protocol) = tv(true);
+    tv.lock().unwrap().length = "2:00:00";
+    let w = Watch::new(protocol, episode(json!({ "url": format!("{home}/v.mp4") })));
+    w.until(|e| matches!(e, Event::Time(Time { length: 7200.0, .. })));
+    tv.lock().unwrap().length = "0:20:00";
+    w.until(|e| matches!(e, Event::Time(Time { length: 1200.0, .. })));
+}
+
+#[test]
+fn an_address_that_expires() {
+    // Before the TV comes: it is left without a video, and only says that it stopped.
+    let (e, _) = expiring(before(false));
+    let (tv1, protocol) = tv(true);
+    let w = Watch::new(protocol, e);
+    w.at(0.0, false);
+    wait(|| has(&tv1, "play"));
+    std::thread::sleep(Duration::from_millis(500));
+    tv1.lock().unwrap().state = "STOPPED";
+    assert_eq!(w.error(), media::FETCH);
+    // Later: it goes on asking.
+    let (e, _) = expiring(before(false) + 1);
+    let (tv2, protocol) = tv(true);
+    let w = Watch::new(protocol, e);
+    w.at(0.0, false);
+    wait(|| tv2.lock().unwrap().got == mp4());
+    let uri = tv2.lock().unwrap().uri.clone();
+    (0..3).for_each(|_| drop(get(HERE, "GET", &uri, "Range: bytes=1000-\r\n")));
+    assert_eq!(w.error(), media::FETCH);
 }
 
 #[test]

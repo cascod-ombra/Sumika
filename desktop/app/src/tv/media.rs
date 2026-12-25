@@ -17,6 +17,8 @@ pub(super) const FORMAT: &str = "This video format cannot play on the TV.";
 pub(super) const FETCH: &str = "The video server did not send the video.";
 const TEXT: &str = "The TV cannot show these subtitles.";
 const LIMIT: usize = 8 << 20;
+/// The largest piece: far more than ten seconds of the best pictures.
+pub(super) const PIECE: usize = 32 << 20;
 pub(super) const HLS: &str = "application/vnd.apple.mpegurl";
 
 #[derive(Clone)]
@@ -132,7 +134,7 @@ fn uncovered(mut data: Vec<u8>) -> Result<Vec<u8>> {
     Ok(data)
 }
 pub(super) fn uncover(web: &Web, url: &str) -> Result<Vec<u8>> {
-    uncovered(web.whole(url, None, 64 << 20).map_err(|_| FETCH)?.1)
+    uncovered(web.whole(url, None, PIECE).map_err(|_| FETCH)?.1)
 }
 impl Parts {
     pub fn read(&self, web: &Web, audio: bool, i: usize) -> Result<Vec<u8>> {
@@ -141,14 +143,14 @@ impl Parts {
             let (start, n) = p.at.range.ok_or(FORMAT)?;
             let mut f = File::open(if audio { a } else { v }).map_err(|_| FETCH)?;
             f.seek(SeekFrom::Start(start)).map_err(|_| FETCH)?;
-            if n > 64 << 20 {
+            if n > PIECE as u64 {
                 return Err(FORMAT);
             }
             let mut b = vec![0; n as usize];
             f.read_exact(&mut b).map_err(|_| FETCH)?;
             b
         } else {
-            fetch(web, p, 64 << 20, &self.keys)?
+            fetch(web, p, PIECE, &self.keys)?
         };
         if audio { Ok(data) } else { uncovered(data) }
     }
@@ -381,7 +383,7 @@ pub(super) fn prepare(e: &Episode, cast: bool, cancel: &Cancel) -> Result<Show> 
     } else if audio.is_empty() || audio.iter().any(|t| t.source.is_none()) {
         false
     } else if let Some(m) = &video {
-        m.maps.is_empty() && uncovered(fetch(&web, &m.pieces[0], 64 << 20, &Keys::default())?).is_ok_and(|d| mixer::has_sound(&d))
+        m.maps.is_empty() && uncovered(fetch(&web, &m.pieces[0], PIECE, &Keys::default())?).is_ok_and(|d| mixer::has_sound(&d))
     } else {
         true
     };

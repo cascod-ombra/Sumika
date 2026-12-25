@@ -115,7 +115,7 @@ fn episode(video: Value) -> Episode {
     Episode { video, own: None, title: "A <film> – 1".into(), position: 0.0, duration: 0.0, paused: false, audio: String::new(), sub: String::new(), pick: [None; 2] }
 }
 
-fn film_episode() -> Episode {
+pub(super) fn film_episode() -> Episode {
     let home = film();
     episode(json!({ "title": "V", "url": format!("{home}/all.m3u8"), "subtitles": [{ "url": format!("{home}/s.vtt"), "lang": "en" }] }))
 }
@@ -146,7 +146,7 @@ impl Watch {
         }
     }
     fn at(&self, place: f64, paused: bool) {
-        self.until(|e| matches!(e, Event::Time(at, _, p, false) if (at - place).abs() < 1.0 && *p == paused));
+        self.until(|e| matches!(e, Event::Time(Time { at, paused: p, busy: false, sure: true, .. }) if (at - place).abs() < 1.0 && *p == paused));
     }
     fn error(&self) -> &'static str {
         let Event::Error(e) = self.until(|e| matches!(e, Event::Error(_))) else { unreachable!() };
@@ -222,6 +222,52 @@ fn what_is_not_a_video_is_refused() {
         }
     }
     assert!(media::prepare(&episode(json!({ "url": format!("{home}/list.m3u8") })), false, &Cancel::default()).is_err());
+}
+
+/// The site of a video that gives it `n` times, and then says that the address is too old.
+pub(super) fn expiring(n: usize) -> (Episode, Arc<std::sync::atomic::AtomicUsize>) {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    let port = serve(move |mut ask| {
+        if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= n {
+            return ask.reply("403 Forbidden", b"");
+        }
+        let d = mp4();
+        let from = ask.headers.lines().find_map(|l| l.strip_prefix("range: bytes=")).and_then(|r| r.split_once('-')?.0.parse().ok());
+        match from {
+            Some(from) => ask.reply(&format!("206 Partial Content\r\ncontent-range: bytes {from}-{}/{}", d.len() - 1, d.len()), &d[from..]),
+            None => ask.reply("200 OK", &d),
+        }
+    });
+    (episode(json!({ "url": format!("http://{HERE}:{port}/v.mp4") })), asked)
+}
+
+/// How many times the site is asked before the TV is.
+pub(super) fn before(cast: bool) -> usize {
+    let (e, asked) = expiring(usize::MAX);
+    media::prepare(&e, cast, &Cancel::default()).unwrap();
+    asked.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn slow_devices_do_not_hide_a_tv() {
+    // They send a byte now and then, for ever.
+    let slow = serve(|mut ask| {
+        let _ = ask.socket.write_all(b"HTTP/1.1 200 OK\r\nX: ");
+        while ask.socket.write_all(b"a").is_ok() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    let good = serve(|mut ask| {
+        ask.reply("200 OK", b"<root><device><friendlyName>Good</friendlyName><UDN>1</UDN><serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/c</controlURL></service></serviceList></device></root>")
+    });
+    let mut list: Vec<_> = (0..5).map(|i| (HOME, Url::parse(&format!("http://{HERE}:{slow}/{i}")).unwrap())).collect();
+    list.push((HOME, Url::parse(&format!("http://{HERE}:{good}/")).unwrap()));
+    let (start, found) = (Instant::now(), Mutex::new(vec![]));
+    network::ask_all(list, |d| found.lock().unwrap().push((d.name, start.elapsed())));
+    let found = found.into_inner().unwrap();
+    assert!(found.len() == 1 && found[0].0 == "Good" && found[0].1 < Duration::from_secs(2), "{found:?}");
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
 }
 
 #[test]

@@ -240,6 +240,30 @@ fn letting_go_stops_it() {
 }
 
 #[test]
+fn letting_go_while_the_line_is_down_stops_it() {
+    let (tv, protocol) = tv();
+    let mut w = Watch::new(protocol, file_episode());
+    w.at(0.0, false);
+    tv.lock().unwrap().cut = true;
+    wait(|| !tv.lock().unwrap().cut);
+    w.remote = None;
+    w.over();
+    let t = tv.lock().unwrap();
+    assert_eq!((&t.log[..], t.app, t.lines), (&["LAUNCH", "LOAD", "STOP"].map(String::from)[..], None, 2));
+}
+
+#[test]
+fn an_address_that_expires() {
+    let (e, _) = expiring(before(true));
+    let (tv, protocol) = tv();
+    let w = Watch::new(protocol, e);
+    w.at(0.0, false);
+    std::thread::sleep(Duration::from_millis(500));
+    (tv.lock().unwrap().state, tv.lock().unwrap().why) = ("IDLE", "ERROR");
+    assert_eq!(w.error(), media::FETCH);
+}
+
+#[test]
 fn a_tv_that_never_comes() {
     let (tv, protocol) = tv();
     tv.lock().unwrap().deaf = true;

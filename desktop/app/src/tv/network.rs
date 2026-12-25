@@ -1,10 +1,13 @@
 use super::{Device, Home, dlna, dns};
 use crate::host::Cancel;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::{self, Error, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::os::windows::io::{AsRawSocket, FromRawSocket};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::Scope;
 use std::time::{Duration, Instant};
+use url::Url;
 use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp};
 use windows::Win32::Networking::WinSock::*;
 
@@ -109,7 +112,31 @@ pub(super) fn search(cancel: Cancel, found: impl Fn(Device) + Sync) {
     });
 }
 
-fn scan(local: Ipv4Addr, prefix: u8, stop: &Cancel, found: &impl Fn(Device)) -> io::Result<()> {
+/// Asks a few devices at a time who they are: one that does not answer must not hide the others.
+fn ask_some<'s, 'e, F: Fn(Device) + Sync>(asks: &mut VecDeque<(Home, Url)>, busy: &'e AtomicUsize, scope: &'s Scope<'s, 'e>, stop: &'e Cancel, found: &'e F) {
+    while busy.load(Ordering::SeqCst) < 6
+        && let Some((home, url)) = asks.pop_front()
+    {
+        busy.fetch_add(1, Ordering::SeqCst);
+        scope.spawn(move || {
+            let tv = if stop.is_cancelled() { None } else { dlna::describe(home, &url) };
+            if let Some(tv) = tv
+                && !stop.is_cancelled()
+            {
+                found(tv)
+            }
+            busy.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+}
+
+fn scan(local: Ipv4Addr, prefix: u8, stop: &Cancel, found: &(impl Fn(Device) + Sync)) -> io::Result<()> {
+    let busy = AtomicUsize::new(0);
+    std::thread::scope(|scope| listen(local, prefix, stop, found, &busy, scope))
+}
+
+fn listen<'s, 'e>(local: Ipv4Addr, prefix: u8, stop: &'e Cancel, found: &'e (impl Fn(Device) + Sync), busy: &'e AtomicUsize, scope: &'s Scope<'s, 'e>) -> io::Result<()> {
+    let mut asks = VecDeque::new();
     let s = UdpSocket::bind((local, 0))?;
     s.set_read_timeout(Some(Duration::from_millis(200)))?;
     s.set_multicast_ttl_v4(1)?;
@@ -123,8 +150,10 @@ fn scan(local: Ipv4Addr, prefix: u8, stop: &Cancel, found: &impl Fn(Device)) -> 
     let mut buf = [0; 16384];
     let mut next = Instant::now();
     let end = next + Duration::from_secs(5);
-    while !stop.is_cancelled() && Instant::now() < end {
-        if Instant::now() >= next {
+    // Those who answered still get their turn after the end, for a while.
+    while !stop.is_cancelled() && (Instant::now() < end || !asks.is_empty() && Instant::now() < end + Duration::from_secs(6)) {
+        ask_some(&mut asks, busy, scope, stop, found);
+        if Instant::now() >= next && next < end {
             let _ = s.send_to(dlna::SEARCH.as_bytes(), (Ipv4Addr::new(239, 255, 255, 250), 1900));
             let _ = s.send_to(&dns::query(), (Ipv4Addr::new(224, 0, 0, 251), 5353));
             next = Instant::now() + Duration::from_millis(1200);
@@ -142,7 +171,8 @@ fn scan(local: Ipv4Addr, prefix: u8, stop: &Cancel, found: &impl Fn(Device)) -> 
             && seen.len() < 32
             && seen.insert(url.clone())
         {
-            dlna::describe(home, &url)
+            asks.push_back((home, url));
+            None
         } else {
             None
         };
@@ -153,4 +183,15 @@ fn scan(local: Ipv4Addr, prefix: u8, stop: &Cancel, found: &impl Fn(Device)) -> 
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, debug_assertions))]
+pub(super) fn ask_all(list: Vec<(Home, Url)>, found: impl Fn(Device) + Sync) {
+    let (mut asks, busy, stop) = (VecDeque::from(list), AtomicUsize::new(0), Cancel::default());
+    std::thread::scope(|scope| {
+        while !asks.is_empty() {
+            ask_some(&mut asks, &busy, scope, &stop, &found);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
 }

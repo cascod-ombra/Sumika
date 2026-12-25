@@ -86,12 +86,21 @@ pub(super) enum Command {
 #[derive(Debug, PartialEq)]
 enum Event {
     Tracks(Value),
-    /// Where it is, how long it is, whether it is paused, whether it is still loading.
-    Time(f64, f64, bool, bool),
+    Time(Time),
     Volume(f64, bool),
     Note(&'static str),
     Finished,
     Error(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Time {
+    at: f64,
+    length: f64,
+    paused: bool,
+    busy: bool,
+    /// The TV said it is there; if not, it is only where it was told to go.
+    sure: bool,
 }
 
 type Result<T> = std::result::Result<T, &'static str>;

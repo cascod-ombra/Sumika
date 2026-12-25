@@ -87,6 +87,11 @@ impl Oops {
         Oops { text, again, after }
     }
 
+    /// The site said no: asking again for the same address is of no use.
+    pub(crate) fn lasting(&self) -> bool {
+        !self.again
+    }
+
     fn stop(self) -> Stop {
         let text = friendly(&self.text);
         if is_cancelled(&self.text) {

@@ -364,7 +364,7 @@ impl App {
     /// Lets go of the engine; a saved episode seen to its end may go too, also when the credits are cut
     /// short for the next one.
     fn left_video(&mut self, next: Option<i64>) {
-        let on = |p: &Player| p.duration > 0.0 && p.position >= p.duration * CREDITS && next.is_some() && next == p.next.as_ref().map(|c| c.id);
+        let on = |p: &Player| p.tv.real(p.position) && p.duration > 0.0 && p.position >= p.duration * CREDITS && next.is_some() && next == p.next.as_ref().map(|c| c.id);
         let seen = self.player.take().filter(|p| p.own.is_some() && (p.ended || on(p)) && next != Some(p.chapter.id)).map(|p| (p.manga.id, p.chapter.id));
         if let Some((manga, id)) = seen {
             self.after_saved(manga, id);
@@ -377,6 +377,7 @@ impl App {
     fn let_go(&mut self) {
         let Some(p) = &mut self.player else { return };
         p.tv.stop();
+        p.position = p.tv.resume(p.position);
         p.attempt += 1;
         p.cancel.cancel();
         p.cancel = Cancel::default();
@@ -559,6 +560,7 @@ impl App {
         match next {
             Some(i) => {
                 p.server = i;
+                p.tv.reset_tracks();
                 self.note("That server did not work: trying another");
                 self.ask_videos(None);
             }
@@ -582,6 +584,7 @@ impl App {
             return self.read(m, c); // with a new engine
         }
         p.failed.clear();
+        p.tv.reset_tracks();
         (p.refreshed, p.asked_again, p.server) = (false, false, 0);
         self.p().set_error("".into());
         self.ask_servers(None);
@@ -727,7 +730,7 @@ impl App {
     /// Remembers the place: every few seconds, or at once when leaving.
     fn save_place(&mut self, now: bool) {
         let Some(p) = &mut self.player else { return };
-        if !p.live || p.duration <= 0.0 || p.tv.early(p.position) {
+        if !p.live || p.duration <= 0.0 || !p.tv.real(p.position) {
             return;
         }
         let (at, seen) = (p.position as i64, p.position >= p.duration * SEEN);

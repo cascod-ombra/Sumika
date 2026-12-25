@@ -289,8 +289,13 @@ impl State {
             self.duration = d;
         }
         if let Some(at) = status["currentTime"].as_f64() {
-            self.position = at;
-            tell(Event::Time(at, self.duration, state == "PAUSED", matches!(state, "BUFFERING" | "LOADING")));
+            let sure = matches!(state, "PLAYING" | "PAUSED");
+            if sure {
+                self.position = at;
+            } else {
+                server.starved()?;
+            }
+            tell(Event::Time(Time { at, length: self.duration, paused: state == "PAUSED", busy: matches!(state, "BUFFERING" | "LOADING"), sure }));
         }
         Ok(false)
     }
@@ -309,10 +314,11 @@ impl State {
     /// Stops the video, or the app if the video is not there yet, and waits a moment for the answer: closing
     /// the line with something unread could take the "stop" away with it.
     fn leave(&mut self, w: &mut Wire) -> Result<()> {
-        if !self.joined {
+        if self.session.is_empty() {
             return Ok(());
         }
-        if self.media.is_some() {
+        // Back on a line that dropped, the app may not have answered yet: the TV itself can close it.
+        if self.joined && self.media.is_some() {
             self.command(w, Command::Stop)?;
         } else {
             self.request(w, true, json!({ "type": "STOP", "sessionId": self.session }))?;
@@ -395,14 +401,15 @@ pub(super) fn play(s: &Session, show: &Show, port: u16) -> Result<()> {
             if matches!(r, Err(e) if e == FIREWALL || e == BAD) {
                 let _ = state.leave(&mut w);
             }
-            r
+            r.map_err(|e| server.why(e))
         });
         // The line can drop while the TV plays on: back to the same video, once each time it worked.
         if std::mem::take(&mut state.ready) {
             tries = 0;
         }
         tries += 1;
-        if result != Err(LOST) || state.session.is_empty() || tries > 1 || s.cancel.is_cancelled() {
+        // Also when it was let go meanwhile: someone has to tell the TV to stop.
+        if result != Err(LOST) || state.session.is_empty() || tries > 1 {
             return result;
         }
         std::thread::sleep(Duration::from_millis(500));

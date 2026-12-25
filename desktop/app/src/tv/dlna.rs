@@ -126,16 +126,34 @@ fn response(mut r: impl BufRead) -> io::Result<(u16, String)> {
     }
     Err(bad.into())
 }
+/// Reads until a moment that does not move, however slowly the rest comes.
+struct Timed {
+    stream: std::net::TcpStream,
+    end: Instant,
+}
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left < Duration::from_millis(1) {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
+}
+
+/// `timeout` is for all of it, in seconds.
 fn request(home: Home, url: &Url, action: &str, body: &str, timeout: u64) -> io::Result<(u16, String)> {
     if !valid(url, home.peer) {
         return Err(ErrorKind::PermissionDenied.into());
     }
+    let end = Instant::now() + Duration::from_secs(timeout);
     let port = url.port().unwrap_or(80);
     let mut stream = home.connect(port, timeout)?;
     let method = if action.is_empty() { "GET" } else { "POST" };
     let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
     write!(stream, "{method} {path} HTTP/1.1\r\nHost: {}:{port}\r\nConnection: close\r\nContent-Length: {}\r\n{action}\r\n{body}", home.peer, body.len())?;
-    response(BufReader::new(stream))
+    response(BufReader::new(Timed { stream, end }))
 }
 fn escape(s: &str) -> String {
     s.chars()
@@ -230,6 +248,8 @@ fn control(s: &Session, show: &Show, tv: &Controller, owns: &mut bool) -> Result
     let tell = s.tell;
     let (mut pos, mut length, mut paused) = (s.episode.position, show.duration, s.episode.paused);
     let mut first = 0;
+    // The last place the TV gave, and whether it took a seek since.
+    let (mut real, mut jumped);
     'load: loop {
         if s.cancel.is_cancelled() {
             return Ok(());
@@ -240,9 +260,10 @@ fn control(s: &Session, show: &Show, tv: &Controller, owns: &mut bool) -> Result
         if show.parts() {
             pos = base
         }
-        tv.load(&server, &s.episode.title)?;
+        (real, jumped) = (None, false);
+        tv.load(&server, &s.episode.title).map_err(|e| server.why(e))?;
         if !paused && !s.cancel.is_cancelled() {
-            tv.start()?
+            tv.start().map_err(|e| server.why(e))?
         }
         let mut heard = Instant::now();
         let mut asked = heard;
@@ -259,7 +280,7 @@ fn control(s: &Session, show: &Show, tv: &Controller, owns: &mut bool) -> Result
                         if p {
                             let _ = tv.call("Pause", &[]);
                         } else {
-                            tv.start()?;
+                            tv.start().map_err(|e| server.why(e))?;
                             loaded = Instant::now();
                         }
                         asked = Instant::now();
@@ -281,6 +302,7 @@ fn control(s: &Session, show: &Show, tv: &Controller, owns: &mut bool) -> Result
                         seek = Some(to);
                         tries = 0;
                         pos = to;
+                        (real, jumped) = (None, false);
                         asked = Instant::now();
                         poll = asked;
                     }
@@ -313,22 +335,29 @@ fn control(s: &Session, show: &Show, tv: &Controller, owns: &mut bool) -> Result
             let Ok(at) = tv.call("GetPositionInfo", &[]) else { continue };
             heard = Instant::now();
             let uri = get(&at, "TrackURI");
-            if started && uri.starts_with("http") && !server.owns(&uri) {
+            let foreign = uri.starts_with("http") && !server.owns(&uri);
+            if started && foreign {
                 *owns = false;
                 return Err(REPLACED);
             }
             let settled = asked.elapsed() >= SETTLE;
             let state = get(&state, "CurrentTransportState");
+            let mut sure = false;
             match state.as_str() {
                 // Some are "paused" for a moment while they load.
-                s if s == "PLAYING" || started && s == "PAUSED_PLAYBACK" => {
+                s if !foreign && s == "PLAYING" || started && s == "PAUSED_PLAYBACK" => {
                     started = true;
-                    if !show.parts() {
-                        length = length.max(time(&get(&at, "TrackDuration")).unwrap_or_default())
+                    // At first it can still be the one of the video before.
+                    if !show.parts()
+                        && (settled || length <= 0.0)
+                        && let Some(d) = time(&get(&at, "TrackDuration")).filter(|d| *d > 0.0)
+                    {
+                        length = d
                     }
                     if let Some(to) = seek {
                         if tv.call("Seek", &[("Unit", "REL_TIME"), ("Target", &clock(to))]).is_ok() {
                             seek = None;
+                            jumped = true;
                             asked = Instant::now()
                         } else {
                             tries += 1;
@@ -337,24 +366,32 @@ fn control(s: &Session, show: &Show, tv: &Controller, owns: &mut bool) -> Result
                                 tell(Event::Note("This TV cannot seek in this file."))
                             }
                         }
-                    } else if settled {
-                        paused = state != "PLAYING";
-                        if let Some(t) = time(&get(&at, "RelTime")) {
-                            pos = position(t, base, pos)
+                    } else {
+                        if settled {
+                            paused = state != "PLAYING";
+                        }
+                        // Before that it can be the place it was in; not if it is the one asked for.
+                        if let Some(t) = time(&get(&at, "RelTime")).map(|t| position(t, base, pos))
+                            && (settled || (-2.0..8.0).contains(&(t - pos)))
+                        {
+                            (pos, real, sure, jumped) = (t, Some(t), true, false);
                         }
                     }
                 }
                 "STOPPED" | "NO_MEDIA_PRESENT" if started && settled => {
-                    if near_end(pos, length) {
+                    // Sent close to the end, it can get there before it says so.
+                    if real.or(jumped.then_some(pos)).is_some_and(|at| near_end(at, length)) {
                         tell(Event::Finished);
                         return Ok(());
                     }
-                    return Err(STOPPED);
+                    return Err(server.why(STOPPED));
                 }
-                _ if !started && !paused && loaded.elapsed().as_secs() > 30 => return Err(REFUSED),
+                _ if !started && !paused && loaded.elapsed().as_secs() > 30 => return Err(server.why(REFUSED)),
+                "TRANSITIONING" => server.starved()?,
                 _ => {}
             }
-            tell(Event::Time(pos, length, paused, !paused && (!started || state == "TRANSITIONING" || seek.is_some())));
+            let busy = !paused && (!started || state == "TRANSITIONING" || seek.is_some());
+            tell(Event::Time(Time { at: pos, length, paused, busy, sure }));
             if volume.is_none_or(|t| t.elapsed().as_secs() >= 5) {
                 tv.sound(tell);
                 volume = Some(Instant::now())
