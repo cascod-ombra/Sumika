@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.reader
 
+import io.github.cascodombra.sumika.download.DownloadAhead
 import io.github.cascodombra.sumika.ui.site.RetryAfterVisit
 import io.github.cascodombra.sumika.ui.site.SiteDoor
 import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
@@ -177,6 +178,7 @@ import io.github.cascodombra.sumika.reader.PageState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
@@ -529,6 +531,16 @@ private fun LoadedReader(
         if (!nearEnd || network != NetworkCost.UNMETERED || privateReading) return@LaunchedEffect
         delay(PREPARE_NEXT_DELAY_MS)
         prepared.prepare(context.applicationContext as SumikaApplication, state.manga, next)
+    }
+
+    // "Download ahead": the next chapters, once this one is really being read.
+    val aheadLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(state.chapter.id) {
+        val app = context.applicationContext as SumikaApplication
+        if (privateReading || state.next == null || io.github.cascodombra.sumika.AppPrefs.downloadAhead(app) <= 0) return@LaunchedEffect
+        delay(DownloadAhead.READ_FOR_MS)
+        aheadLifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        app.appScope.launch { DownloadAhead.manga(app, state.manga.id, state.chapter.id) }
     }
 
     // Avanzamento: salvato poco dopo ogni cambio di pagina.

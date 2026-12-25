@@ -79,6 +79,9 @@ object PlayerSettings {
     fun setDownloadWifiOnly(c: Context, v: Boolean) = p(c).edit().putBoolean("anime_download_wifi_only", v).apply().also { AppPrefs.downloadChanges++ }
     fun downloadParallel(c: Context): Int = p(c).getInt("anime_download_parallel", 1).coerceIn(1, 3)
     fun setDownloadParallel(c: Context, v: Int) = p(c).edit().putInt("anime_download_parallel", v.coerceIn(1, 3)).apply()
+    /** While a series of the library is watched, how many of the next episodes are downloaded (0 = off). */
+    fun downloadAhead(c: Context): Int = p(c).getInt("anime_download_ahead", 0).coerceIn(0, 3)
+    fun setDownloadAhead(c: Context, v: Int) = p(c).edit().putInt("anime_download_ahead", v.coerceIn(0, 3)).apply()
     fun deleteAfterWatched(c: Context): Boolean = p(c).getBoolean("anime_delete_after_watched", false)
     fun setDeleteAfterWatched(c: Context, v: Boolean) = p(c).edit().putBoolean("anime_delete_after_watched", v).apply()
 }

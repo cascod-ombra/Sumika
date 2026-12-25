@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.download.DownloadAhead
 import io.github.cascodombra.sumika.ui.site.RetryAfterVisit
 import io.github.cascodombra.sumika.ui.site.SiteDoor
 import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
@@ -757,6 +758,9 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         var lastTick = System.currentTimeMillis()
         var prefetchedNext = false
         var playedWell = 0L
+        // "Download ahead": off, in incognito or at the last episode there is nothing to wait for.
+        var ahead = !privatePlayback && next != null && io.github.cascodombra.sumika.anime.PlayerSettings.downloadAhead(context) > 0
+        var watchedHere = 0L
         while (isActive) {
             // Controls on screen: smooth seek bar. Hidden: one tick a second is enough for skip
             // buttons, prefetch and saving, and halves the screen's recompositions while watching.
@@ -770,6 +774,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             if (playing.isPlaying) {
                 watched += now - lastTick
                 playedWell += now - lastTick
+                watchedHere += now - lastTick
                 // It works again: a problem later on is a new one, with new links and all servers to try.
                 if (playedWell > 30_000) { fallback.reset(); playedWell = 0L }
             }
@@ -780,6 +785,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     prefetchedNext = true
                     engine.prefetchVideos(nextEp.id)
                 }
+            }
+            if (ahead && watchedHere >= DownloadAhead.WATCHED_FOR_MS &&
+                // How much a television has ready is not known: with a stream on it, nothing else takes the network.
+                (playingOffline || tv == null && duration > 0 && playing.bufferedPosition >= minOf(playing.currentPosition + DownloadAhead.STREAM_READY_MS, duration - 1_000))
+            ) {
+                ahead = false
+                val app = context.applicationContext as SumikaApplication
+                app.appScope.launch { DownloadAhead.anime(app, engine, episode.animeId, episode.id) }
             }
             if (now - lastSave > 5_000 && duration > 0) {
                 lastSave = now

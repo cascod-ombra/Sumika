@@ -442,6 +442,10 @@
         <item quantity="one">%1$d chapter</item>
         <item quantity="other">%1$d chapters</item>
     </plurals>
+    <string name="settings_download_ahead">Download ahead</string>
+    <string name="settings_download_ahead_hint">While you read a series of your library, its next unread chapters are downloaded.</string>
+    <string name="settings_anime_download_ahead_hint">While you watch a series of your library, its next unwatched episodes are downloaded.</string>
+    <string name="settings_download_ahead_off">Off</string>
     <string name="settings_delete_after_read">Delete after reading</string>
     <string name="settings_delete_after_read_hint">A downloaded chapter is deleted once you finish it. Bookmarked chapters are kept.</string>
     <string name="settings_cache_covers">Cover cache</string>

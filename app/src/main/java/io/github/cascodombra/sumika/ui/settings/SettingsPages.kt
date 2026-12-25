@@ -84,6 +84,8 @@ fun DownloadSettingsPage() {
     var wifi by remember(AppPrefs.downloadChanges) { mutableStateOf(AppPrefs.downloadWifiOnly(context)) }
     var parallel by remember { mutableIntStateOf(AppPrefs.downloadParallel(context)) }
     var delete by remember { mutableStateOf(AppPrefs.deleteAfterRead(context)) }
+    var ahead by remember { mutableIntStateOf(AppPrefs.downloadAhead(context)) }
+    var animeAhead by remember { mutableIntStateOf(PlayerSettings.downloadAhead(context)) }
     var animeQuality by remember { mutableStateOf(PlayerSettings.downloadQuality(context)) }
     var animeWifi by remember(AppPrefs.downloadChanges) { mutableStateOf(PlayerSettings.downloadWifiOnly(context)) }
     var animeParallel by remember { mutableIntStateOf(PlayerSettings.downloadParallel(context)) }
@@ -103,6 +105,13 @@ fun DownloadSettingsPage() {
             selected = parallel,
             label = { it.toString() },
         ) { parallel = it; AppPrefs.setDownloadParallel(context, it) }
+        ChoiceValueRow(
+            title = stringResource(R.string.settings_download_ahead),
+            hint = stringResource(R.string.settings_download_ahead_hint),
+            options = listOf(0, 1, 3, 5, 10),
+            selected = ahead,
+            label = { if (it == 0) stringResource(R.string.settings_download_ahead_off) else it.toString() },
+        ) { ahead = it; AppPrefs.setDownloadAhead(context, it) }
         SwitchRow(stringResource(R.string.settings_delete_after_read), stringResource(R.string.settings_delete_after_read_hint), delete) {
             delete = it; AppPrefs.setDeleteAfterRead(context, it)
         }
@@ -126,6 +135,13 @@ fun DownloadSettingsPage() {
             selected = animeParallel,
             label = { it.toString() },
         ) { animeParallel = it; PlayerSettings.setDownloadParallel(context, it) }
+        ChoiceValueRow(
+            title = stringResource(R.string.settings_download_ahead),
+            hint = stringResource(R.string.settings_anime_download_ahead_hint),
+            options = listOf(0, 1, 2, 3),
+            selected = animeAhead,
+            label = { if (it == 0) stringResource(R.string.settings_download_ahead_off) else it.toString() },
+        ) { animeAhead = it; PlayerSettings.setDownloadAhead(context, it) }
         SwitchRow(stringResource(R.string.settings_delete_after_watched), stringResource(R.string.settings_delete_after_watched_hint), animeDelete) {
             animeDelete = it; PlayerSettings.setDeleteAfterWatched(context, it)
         }

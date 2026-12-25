@@ -131,6 +131,9 @@ object AppPrefs {
     /** Automatic downloads: how many of a series may wait to be read (0 = no limit). */
     fun autoDownloadKeep(context: Context): Int = prefs(context).getInt("auto_download_keep", 5).coerceAtLeast(0)
     fun setAutoDownloadKeep(context: Context, count: Int) = prefs(context).edit().putInt("auto_download_keep", count).apply()
+    /** While a series of the library is read, how many of the next chapters are downloaded (0 = off). */
+    fun downloadAhead(context: Context): Int = prefs(context).getInt("download_ahead", 0).coerceIn(0, 10)
+    fun setDownloadAhead(context: Context, count: Int) = prefs(context).edit().putInt("download_ahead", count.coerceIn(0, 10)).apply()
     fun deleteAfterRead(context: Context): Boolean = prefs(context).getBoolean("delete_after_read", false)
     fun setDeleteAfterRead(context: Context, on: Boolean) = prefs(context).edit().putBoolean("delete_after_read", on).apply()
 
