@@ -14,6 +14,8 @@ export struct RepoItem { url: string, name: string, info: string }
 export struct ChapterItem { id: int, name: string, info: string, read: bool, progress: string, down: int, part: float }
 // kind: 0 heading, 1 chapter in the queue, 2 series with something saved.
 // state: 0 nothing, 1 waiting, 2 being saved, 3 saved, 4 not saved
+// A row of Updates or History.
+export struct FeedRow { id: int, chapter: int, title: string, letter: string, line: string, note: string, cover: image, ready: bool, fresh: bool }
 export struct DownRow { kind: int, id: int, series: int, title: string, info: string, note: string, state: int, part: float }
 export struct SeriesInfo {
     title: string, author: string, status: string, source: string, description: string, letter: string,
@@ -53,6 +55,26 @@ export global Backend {
     in property <int> library-size;
     in property <int> library-shown;
     callback library-search(string);
+    in property <int> library-filter; // 0 all, 1 reading, 2 unread, 3 downloaded, 4 completed
+    in property <int> library-sort; // 0 last read, 1 title, 2 unread, 3 latest chapter, 4 date added
+    in property <bool> library-up;
+    callback library-pick-filter(int);
+    callback library-pick-sort(int);
+    in-out property <int> library-page; // 0 the series, 1 updates, 2 history
+    callback library-open-page(int);
+    in property <[FeedRow]> feed;
+    in property <int> updates-new;
+    in property <bool> checking;
+    in property <float> check-part;
+    in property <string> check-text;
+    in property <string> check-failed;
+    callback check-library();
+    callback stop-check();
+    callback forget(int);
+    in property <int> check-every;
+    in property <bool> check-both;
+    in property <bool> check-completed;
+    callback pick-check(string, int);
     callback open-manga(int);
 
     // Explore
@@ -73,6 +95,8 @@ export global Backend {
     callback ext-language(int);
     callback install(string);
     callback uninstall(string);
+    in property <int> ext-updates;
+    callback update-all();
 
     // Settings: which page, and in a narrow window whether the list is shown instead
     in-out property <int> settings-page: 0;
@@ -260,5 +284,15 @@ export global Player {
     in property <bool> card-known;
     in property <bool> card-nvidia;
     callback pick-upscaling(int);
+    in property <bool> auto-next;
+    in property <int> seen-at;
+    in property <int> hide-after;
+    in property <int> jump-by;
+    in property <int> quick-by;
+    in property <int> quick-seconds: 85;
+    in property <bool> hold-fast;
+    in property <bool> skip-button;
+    in property <bool> skip-alone;
+    callback pick-watch(string, int);
     callback check-card();
 }

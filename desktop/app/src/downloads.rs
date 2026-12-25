@@ -787,11 +787,11 @@ impl App {
 }
 
 #[cfg(feature = "testkit")]
-fn pretend() -> Option<ExtFile> {
+pub fn pretend() -> Option<ExtFile> {
     std::env::var_os("SUMIKA_FAKE").map(|_| ExtFile::default())
 }
 #[cfg(not(feature = "testkit"))]
-fn pretend() -> Option<ExtFile> {
+pub fn pretend() -> Option<ExtFile> {
     None
 }
 

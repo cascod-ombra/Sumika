@@ -3,7 +3,7 @@ import { TrackUi } from "tracking.slint";
 import { Theme, Icon } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
-import { Backend, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow } from "backend.slint";
+import { Backend, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow } from "backend.slint";
 
 component Header inherits HorizontalLayout {
     in property <string> title;
@@ -90,11 +90,116 @@ export component HomeScreen inherits VerticalLayout {
     }
 }
 
-export component LibraryScreen inherits VerticalLayout {
+// A button that says what is chosen and opens the other choices.
+component Choice inherits Button {
+    in property <[string]> options;
+    in property <int> current;
+    in property <string> mark; // beside the chosen one
+    callback picked(int);
+    small: true;
+    clicked => { menu.show(); }
+    menu := PopupWindow {
+        y: root.height + 6px; width: 230px; height: options-list.preferred-height;
+        Rectangle {
+            border-radius: 18px; background: Theme.elevated; border-width: 1px; border-color: Theme.outline;
+            options-list := VerticalLayout {
+                padding: 6px;
+                for o[i] in root.options: Rectangle {
+                    height: 40px; border-radius: 12px;
+                    background: i == root.current ? Theme.text.with-alpha(10%) : ot.has-hover ? Theme.hover : transparent;
+                    accessible-role: button; accessible-label: o;
+                    accessible-action-default => { root.picked(i); menu.close(); }
+                    HorizontalLayout {
+                        padding-left: 14px; padding-right: 12px;
+                        Text { text: o; color: Theme.text; font-size: 14px; font-weight: i == root.current ? 600 : 400; vertical-alignment: center; horizontal-stretch: 1; }
+                        if i == root.current: Text { text: root.mark; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                    }
+                    ot := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); menu.close(); } }
+                }
+            }
+        }
+    }
+}
+
+component FeedLine inherits Rectangle {
+    in property <FeedRow> item;
+    border-radius: 16px;
+    background: ft.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: item.title + ", " + item.line;
+    accessible-action-default => { Backend.resume(root.item.id, root.item.chapter); }
+    ft := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.resume(root.item.id, root.item.chapter); } }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 10px; spacing: 16px;
+        Mid {
+            horizontal-stretch: 0;
+            Rectangle {
+                width: 52px; height: 78px; border-radius: 9px; background: Theme.elevated; clip: true;
+                if !root.item.ready: Text { text: root.item.letter; color: Theme.muted; font-size: 20px; font-weight: 600; }
+                if root.item.ready: Image { width: 100%; height: 100%; source: root.item.cover; image-fit: cover; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 3px; horizontal-stretch: 1;
+            Label { text: root.item.title; font-size: 16px; font-weight: 600; }
+            Label { text: root.item.line; font-size: 14px; color: root.item.fresh ? Theme.text : Theme.muted; }
+            Label { text: root.item.note; color: Theme.muted; font-size: 13px; }
+        }
+        Mid { horizontal-stretch: 0; IconButton { size: 40px; icon: Icons.info; tint: Theme.muted; label: "Open series"; clicked => { Backend.open-manga(root.item.id); } } }
+        if Backend.library-page == 2: Mid { horizontal-stretch: 0; IconButton { size: 40px; icon: Icons.close; tint: Theme.muted; label: "Remove from history"; clicked => { Backend.forget(root.item.id); } } }
+    }
+}
+
+component FeedScreen inherits VerticalLayout {
+    property <bool> news: Backend.library-page == 1;
+    Header {
+        back: true;
+        title: root.news ? "Updates" : "History";
+        if root.news: Mid { horizontal-stretch: 0; Button { small: true; icon: Backend.checking ? Icons.close : Icons.refresh; text: Backend.checking ? "Stop" : "Check now"; clicked => { if Backend.checking { Backend.stop-check(); } else { Backend.check-library(); } } } }
+    }
+    if root.news: VerticalLayout {
+        padding-left: 32px; padding-right: 32px; padding-bottom: 12px; spacing: 6px;
+        Text { text: Backend.check-text; color: Theme.muted; font-size: 14px; }
+        if Backend.checking: Rectangle {
+            height: 4px; border-radius: 2px; background: Theme.elevated;
+            Rectangle { x: 0; width: parent.width * Backend.check-part; border-radius: 2px; background: Theme.accent; }
+        }
+        if Backend.check-failed != "": Text { text: Backend.check-failed; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+    }
+    if Backend.feed.length == 0: Notice {
+        vertical-stretch: 1;
+        icon: root.news ? Icons.updates : Icons.history;
+        title: root.news ? (Backend.anime ? "No new episodes" : "No new chapters") : Backend.anime ? "Nothing watched yet" : "Nothing read yet";
+        body: root.news ? "What comes out in the series of your library shows up here." : Backend.anime ? "Episodes you watch will show up here." : "Chapters you read will show up here.";
+    }
+    if Backend.feed.length > 0: HorizontalLayout {
+        padding-left: 20px; vertical-stretch: 1;
+        ListView { for f in Backend.feed: Rectangle { height: 98px; FeedLine { x: 0; y: 0; height: 94px; width: parent.width - 24px; item: f; } } }
+    }
+}
+
+component LibraryGrid inherits VerticalLayout {
     Header {
         title: "Library";
         Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } }
         Mid { Field { width: 300px; hint: "Search your library"; edited(t) => { Backend.library-search(t); } } }
+    }
+    HorizontalLayout {
+        padding-left: 32px; padding-right: 32px; padding-bottom: 16px; spacing: 10px;
+        if Backend.library-size > 0: Choice {
+            property <[string]> names: Backend.anime ? ["Everything", "Watching", "Unwatched", "Downloaded", "Completed"] : ["Everything", "Reading", "Unread", "Downloaded", "Completed"];
+            horizontal-stretch: 0; icon: Icons.down; text: self.names[Backend.library-filter]; options: self.names; current: Backend.library-filter;
+            picked(i) => { Backend.library-pick-filter(i); }
+        }
+        if Backend.library-size > 0: Choice {
+            property <[string]> names: [Backend.anime ? "Last watched" : "Last read", "Title", Backend.anime ? "Unwatched episodes" : "Unread chapters", Backend.anime ? "Latest episode" : "Latest chapter", "Date added"];
+            horizontal-stretch: 0; icon: Icons.sort; text: self.names[Backend.library-sort]; options: self.names; current: Backend.library-sort;
+            mark: Backend.library-sort == 1 ? (Backend.library-up ? "A to Z" : "Z to A") : Backend.library-up ? "Lowest first" : "Highest first";
+            picked(i) => { Backend.library-pick-sort(i); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button { small: true; horizontal-stretch: 0; icon: Icons.updates; primary: Backend.updates-new > 0; text: Backend.updates-new > 0 ? "Updates · " + Backend.updates-new : "Updates"; clicked => { Backend.library-open-page(1); } }
+        Button { small: true; horizontal-stretch: 0; icon: Icons.history; text: "History"; clicked => { Backend.library-open-page(2); } }
     }
     if Backend.library-size == 0: Notice {
         vertical-stretch: 1;
@@ -104,7 +209,7 @@ export component LibraryScreen inherits VerticalLayout {
         action: "Open Explore";
         clicked => { Backend.go-tab(1); }
     }
-    if Backend.library-size > 0 && Backend.library-shown == 0: Notice { vertical-stretch: 1; icon: Icons.search; title: "No series match this search"; }
+    if Backend.library-size > 0 && Backend.library-shown == 0: Notice { vertical-stretch: 1; icon: Icons.search; title: Backend.library-filter == 0 ? "No series match this search" : "No series like this"; }
     if Backend.library-shown > 0: HorizontalLayout {
         padding-left: 32px;
         vertical-stretch: 1;
@@ -114,6 +219,11 @@ export component LibraryScreen inherits VerticalLayout {
             opened(id) => { Backend.open-manga(id); }
         }
     }
+}
+
+export component LibraryScreen inherits Rectangle {
+    if Backend.library-page == 0: LibraryGrid { width: 100%; height: 100%; }
+    if Backend.library-page > 0: FeedScreen { width: 100%; height: 100%; }
 }
 
 component SourceRow inherits Rectangle {
@@ -176,6 +286,7 @@ export component ExploreScreen inherits VerticalLayout {
         title: "Explore";
         Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } }
         Mid { Segments { options: ["Sources", "Extensions"]; current: Backend.explore-tab; picked(i) => { Backend.explore-tab = i; if i == 1 { Backend.ext-refresh(); } } } }
+        if Backend.explore-tab == 1 && Backend.ext-updates > 1: Mid { Button { small: true; primary: true; text: "Update all · " + Backend.ext-updates; clicked => { Backend.update-all(); } } }
         if Backend.explore-tab == 1: Mid { IconButton { icon: Icons.add; label: "Add repository"; clicked => { Backend.repo-sheet = 1; } } }
     }
     if Backend.explore-tab == 0 && Backend.sources.length == 0: Notice {

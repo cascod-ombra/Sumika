@@ -46,6 +46,11 @@ pub fn pretend(cmd: &str, what: &serde_json::Value, to: Option<&std::path::Path>
         return Some(Err(e.into()));
     }
     Some(match (cmd, to) {
+        ("manga", _) => {
+            std::thread::sleep(std::time::Duration::from_millis(v["slow"].as_u64().unwrap_or(0)));
+            let m = &v["manga"][what["url"].as_str().unwrap_or_default()];
+            m["error"].as_str().map_or(Ok(m.clone()), |e| Err(e.into()))
+        }
         ("videos", _) => Ok(v["videos"][what["server"].as_u64().unwrap_or(0) as usize].clone()),
         ("image", Some(to)) => ureq::get(what["imageUrl"].as_str().unwrap_or_default())
             .call()
@@ -187,6 +192,15 @@ fn run(ui: &AppWindow, line: &str) -> String {
             ui.global::<Backend>().set_settings_page(rest.parse().unwrap_or(0));
             ui.global::<Backend>().set_settings_list(false);
         }
+        "library" => ui.global::<Backend>().invoke_library_open_page(rest.parse().unwrap_or(0)),
+        "filter" => ui.global::<Backend>().invoke_library_pick_filter(rest.parse().unwrap_or(0)),
+        "sort" => ui.global::<Backend>().invoke_library_pick_sort(rest.parse().unwrap_or(0)),
+        "look" => ui.global::<Backend>().invoke_check_library(),
+        "forget" => ui.global::<Backend>().invoke_forget(rest.parse().unwrap_or(0)),
+        "watch" => {
+            let (k, v) = rest.split_once(' ').unwrap_or_default();
+            ui.global::<Player>().invoke_pick_watch(k.into(), v.parse().unwrap_or(-1));
+        }
         "theme" => ui.global::<Backend>().invoke_pick_theme(rest.parse().unwrap_or(0)),
         "follow" => ui.global::<Backend>().invoke_pick_follow(rest == "1"),
         "tab" => ui.global::<Backend>().invoke_go_tab(rest.parse().unwrap_or(0)),
@@ -238,6 +252,10 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "toast": b.get_toast().as_str(), "sources": b.get_sources().row_count(), "extensions": b.get_extensions().row_count(),
                 "extLoading": b.get_ext_loading(), "extError": b.get_ext_error().as_str(),
                 "theme": ui.global::<crate::Theme>().get_choice(), "systemDark": ui.global::<crate::Theme>().get_system_dark(), "settingsPage": b.get_settings_page(), "settingsList": b.get_settings_list(), "repoSheet": b.get_repo_sheet(), "repoName": b.get_repo_name().as_str(), "repoKey": b.get_repo_key().as_str(), "repos": b.get_repos().iter().map(|r| r.url.to_string()).collect::<Vec<_>>(), "suggested": b.get_suggested_repos().iter().map(|r| (r.name.to_string(), r.added)).collect::<Vec<_>>(), "repoError": b.get_repo_error().as_str(), "repoBusy": b.get_repo_busy(),
+                "feed": b.get_feed().iter().map(|f| serde_json::json!([f.id, f.chapter, f.title.as_str(), f.line.as_str(), f.note.as_str(), f.fresh, f.ready])).collect::<Vec<_>>(),
+                "libraryPage": b.get_library_page(), "sort": b.get_library_sort(), "up": b.get_library_up(), "news": b.get_updates_new(),
+                "shown": b.get_library().iter().flat_map(|r| r.cells.iter().map(|c| c.title.to_string()).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                "checking": b.get_checking(), "checkText": b.get_check_text().as_str(), "checkFailed": b.get_check_failed().as_str(),
                 "library": b.get_library_size(), "reading": b.get_reading().row_count(),
                 "catalogBusy": b.get_catalog_busy(), "catalogRows": b.get_catalog().row_count(), "catalogError": b.get_catalog_error().as_str(),
                 "sheet": sheet,

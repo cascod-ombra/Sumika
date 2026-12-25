@@ -65,6 +65,7 @@ pub fn end() {
     if let Some(mut app) = APP.with(|cell| cell.borrow_mut().take()) {
         app.save_window();
         app.end_downloads();
+        app.end_follow();
         app.end_tracking();
         app.close_player();
         app.close_reader();
@@ -125,6 +126,8 @@ pub struct App {
     pub opening: u64,
     /// Episodes opened by themselves one after the other without being watched.
     pub unwatched: u32,
+    pub watch: crate::watch::Watch,
+    pub follow: crate::follow::Follow,
     pub upscaling: i32,
     /// Name, maker and memory of the graphics card, once needed.
     pub card: Option<(String, u32, u64)>,
@@ -132,15 +135,15 @@ pub struct App {
     pub card_works: Option<bool>,
     pub card_checking: bool,
     pub card_window: Option<mpv::Hidden>,
-    anime: bool,
+    pub anime: bool,
     pub default_mode: Mode,
     pub zoom: f32,
     exts: HashMap<String, ExtFile>,
     sources: Vec<Source>,
-    covers: Rc<RefCell<Covers>>,
+    pub covers: Rc<RefCell<Covers>>,
     cover_busy: HashSet<String>,
     cover_failed: HashSet<String>,
-    library: Vec<Manga>,
+    pub library: Vec<Manga>,
     library_query: String,
     library_grid: Rc<GridModel>,
     catalog_grid: Rc<GridModel>,
@@ -199,6 +202,8 @@ impl App {
             track: Default::default(),
             opening: 0,
             unwatched: 0,
+            watch: Default::default(),
+            follow: Default::default(),
             upscaling: 0,
             card: None,
             card_works: None,
@@ -264,7 +269,10 @@ impl App {
         if let Some(s) = self.db.get("site-session").and_then(|s| serde_json::from_str(&s).ok()) {
             self.host.set_session(s);
         }
+        self.watch = crate::watch::Watch::load(&self.db);
         self.connect();
+        self.show_watch();
+        self.begin_follow();
         // The window told its sizes before anyone was listening.
         let (columns, cell) = (self.b().get_columns() as usize, self.b().get_cell() * self.ui.window().scale_factor());
         self.set_tiles(columns, cell.round() as u32);
@@ -348,6 +356,7 @@ impl App {
             })
         });
         b.on_install(|p| with(move |a| a.install(&p)));
+        b.on_update_all(|| with(|a| a.update_all()));
         b.on_uninstall(|p| with(move |a| a.uninstall(&p)));
         b.on_repo_read(|u| with(move |a| a.read_repo(&u)));
         b.on_repo_add(|| with(|a| a.add_repo()));
@@ -532,6 +541,8 @@ impl App {
         self.close_series();
         self.close_catalog();
         self.b().set_tab(i);
+        self.b().set_library_page(0);
+        self.show_feed();
         self.show_downloads();
         self.track_look();
         match i {
@@ -564,6 +575,12 @@ impl App {
         self.load_library();
     }
 
+    fn update_all(&mut self) {
+        for e in self.b().get_extensions().iter().filter(|e| e.update && !e.busy).collect::<Vec<_>>() {
+            self.install(&e.pkg);
+        }
+    }
+
     fn back(&mut self) {
         if self.player.is_some() {
             self.close_player();
@@ -573,6 +590,9 @@ impl App {
             self.close_series();
         } else if self.catalog.is_some() {
             self.close_catalog();
+        } else if self.b().get_library_page() > 0 {
+            self.b().set_library_page(0);
+            self.show_feed();
         }
     }
 
@@ -738,6 +758,7 @@ impl App {
         let i = &cover.tile;
         self.catalog_grid.cover_ready(url, i);
         self.library_grid.cover_ready(url, i);
+        self.feed_cover(url, &cover.small);
         let b = self.b();
         for (n, m) in self.library_newest().iter().enumerate().filter(|(_, m)| m.cover == url) {
             let _ = m;
@@ -776,6 +797,7 @@ impl App {
     pub(crate) fn present_library(&mut self, library: Vec<Manga>, recent: Vec<(Manga, Chapter)>, newest: Vec<Manga>) {
         self.library = library;
         self.show_library();
+        self.show_feed();
         let covers = self.covers.clone();
         let image = |m: &Manga| {
             let covers = covers.borrow();
@@ -809,12 +831,11 @@ impl App {
         b.set_newest(ModelRc::new(VecModel::from(newest)));
     }
 
-    fn show_library(&self) {
+    pub fn show_library(&self) {
         let q = &self.library_query;
-        let shown: Vec<Entry> = self
-            .library
+        let mine: Vec<Manga> = self.library.iter().filter(|m| m.anime == self.anime).cloned().collect();
+        let shown: Vec<Entry> = crate::follow::arrange(mine, self.follow.filter, self.follow.sort, self.follow.up)
             .iter()
-            .filter(|m| m.anime == self.anime)
             .filter(|m| q.is_empty() || m.title.to_lowercase().contains(q.trim()) || m.author.to_lowercase().contains(q.trim()))
             .map(|m| Entry { badge: if m.unread > 0 { m.unread.to_string() } else { String::new() }, ..entry(m) })
             .collect();
@@ -990,6 +1011,7 @@ impl App {
         }
         rows.sort_by(|a, b| (a.0, &a.1, &a.2.pkg).cmp(&(b.0, &b.1, &b.2.pkg)));
         let rows: Vec<ExtItem> = rows.into_iter().map(|r| r.2).collect();
+        self.b().set_ext_updates(rows.iter().filter(|r| r.update && !r.busy).count() as i32);
         // The same rows in the same order: change them in place, so the list does not move.
         let same = self.ext_rows.row_count() == rows.len() && self.ext_rows.iter().zip(&rows).all(|(a, b)| a.pkg == b.pkg);
         if same {
@@ -1524,15 +1546,19 @@ impl App {
         });
     }
 
+    /// What a source answered about a series, with the chapters an account says were read.
+    pub fn store_series(&mut self, id: i64, v: &Value) -> Result<(), String> {
+        let chapters = v["chapters"].as_array().cloned().unwrap_or_default();
+        let last = last_chapter(self.db.raw(), id);
+        self.db
+            .update_manga(id, &v["manga"], &chapters)
+            .and_then(|_| reached(self.db.raw(), id, last))
+            .map(|_| ())
+            .map_err(|e| format!("Your library could not be saved: {e}"))
+    }
+
     fn got_series(&mut self, id: i64, cancel: Cancel, got: Result<Value, String>) {
-        let saved = got.and_then(|v| {
-            let chapters = v["chapters"].as_array().cloned().unwrap_or_default();
-            let last = last_chapter(self.db.raw(), id);
-            self.db
-                .update_manga(id, &v["manga"], &chapters)
-                .and_then(|_| reached(self.db.raw(), id, last))
-                .map_err(|e| format!("Your library could not be saved: {e}"))
-        });
+        let saved = got.and_then(|v| self.store_series(id, &v));
         // Another series may be on screen by now.
         if cancel.is_cancelled() || self.series.as_ref().is_none_or(|s| s.manga.id != id) {
             return;
@@ -1629,7 +1655,7 @@ fn plain(text: &str) -> String {
 }
 
 /// "3 Dec 2026" from milliseconds since 1970; empty when the source gave no date.
-fn day(ms: i64) -> String {
+pub fn day(ms: i64) -> String {
     if ms <= 0 {
         return String::new();
     }

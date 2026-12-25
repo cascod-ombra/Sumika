@@ -7,6 +7,7 @@ mod browser;
 mod confine;
 mod db;
 mod downloads;
+mod follow;
 mod fonts;
 mod grid;
 mod hls;
@@ -26,6 +27,7 @@ mod sitecheck;
 #[cfg(feature = "testkit")]
 mod testkit;
 mod tracking;
+mod watch;
 
 slint::include_modules!();
 

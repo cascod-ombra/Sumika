@@ -58,8 +58,21 @@ pub struct Manga {
     pub mode: Option<i64>,
     /// Its chapters are episodes: `page` and `pages` count seconds.
     pub anime: bool,
-    /// Unread chapters; filled only by `library`.
+    /// From here on, filled only by `library`.
     pub unread: i64,
+    pub added: i64,
+    pub last_read: i64,
+    /// When the newest chapter came out.
+    pub latest: i64,
+    /// Something of it is on this PC.
+    pub saved: bool,
+}
+
+/// A row of Updates or History: a chapter, and when it was found or read.
+pub struct Feed {
+    pub manga: Manga,
+    pub chapter: Chapter,
+    pub at: i64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -153,7 +166,14 @@ CREATE TABLE track(manga INTEGER NOT NULL REFERENCES manga(id) ON DELETE CASCADE
 -- Their chapters have no numbers yet: asked again when opened.
 UPDATE manga SET fetched=0;
 ";
-const VERSION: i64 = 5;
+/// Since version 6: when a chapter came out in a series already known, 0 for all the others.
+const FOUND: &str = "
+ALTER TABLE chapter ADD COLUMN found INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX chapter_found ON chapter(found) WHERE found > 0;
+";
+/// A chapter this much older than the last look at its series is not new: the site had only left it out.
+const LATE: i64 = 14 * 86_400_000;
+const VERSION: i64 = 6;
 
 const MANGA: &str = "m.id, m.source, m.url, m.title, m.cover, m.author, m.artist, m.description, m.genres, m.status, m.memo, m.favorite, m.fetched, m.mode, m.anime";
 /// The chapters of a series `c`: those the source lists, and those saved here even if it no longer does.
@@ -177,7 +197,7 @@ fn manga(r: &Row) -> R<Manga> {
         fetched: r.get(12)?,
         mode: r.get(13)?,
         anime: r.get(14)?,
-        unread: 0,
+        ..Default::default()
     })
 }
 
@@ -230,7 +250,10 @@ impl Db {
             if version < 4 {
                 t.execute_batch(DOWNLOADS)?;
             }
-            t.execute_batch(TRACKING)?;
+            if version < 5 {
+                t.execute_batch(TRACKING)?;
+            }
+            t.execute_batch(FOUND)?;
             t.pragma_update(None, "user_version", VERSION)?;
             t.commit()?;
             Ok(VERSION)
@@ -331,6 +354,9 @@ impl Db {
     /// Stores what the source answered: details and the whole chapter list, newest first.
     pub fn update_manga(&mut self, id: i64, details: &Value, chapters: &[Value]) -> R<()> {
         let t = self.c.transaction()?;
+        // Everything is new the first time, so nothing is.
+        let known: bool = t.query_row("SELECT EXISTS(SELECT 1 FROM chapter WHERE manga=?1)", [id], |r| r.get(0))?;
+        let looked: i64 = t.query_row("SELECT fetched FROM manga WHERE id=?1", [id], |r| r.get(0)).optional()?.unwrap_or(0);
         let genres: Vec<&str> = details["genres"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         t.execute(
             "UPDATE manga SET title=CASE WHEN ?2='' THEN title ELSE ?2 END, cover=CASE WHEN ?3='' THEN cover ELSE ?3 END,
@@ -373,13 +399,15 @@ impl Db {
                              AND url NOT IN (SELECT url FROM seen) ORDER BY gone, pos LIMIT 1)",
                 )?;
                 let mut up = t.prepare(
-                    "INSERT INTO chapter(manga,url,name,scanlator,date,memo,pos,number) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+                    "INSERT INTO chapter(manga,url,name,scanlator,date,memo,pos,number,found) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
                      ON CONFLICT(manga,url) DO UPDATE SET name=?3, scanlator=?4, date=?5, memo=?6, pos=?7, number=?8, gone=0",
                 )?;
                 for (i, c) in fresh {
                     let (url, name, group) = (text(c, "url"), text(c, "name"), text(c, "scanlator"));
                     moved.execute(params![id, url, name, group])?;
-                    up.execute(params![id, url, name, group, c["date"].as_i64().unwrap_or(0), memo(c), i as i64, c["number"].as_f64().filter(|n| *n >= 0.0).unwrap_or(-1.0)])?;
+                    let date = c["date"].as_i64().unwrap_or(0);
+                    let found = if known && (date <= 0 || date > looked - LATE) { now() } else { 0 };
+                    up.execute(params![id, url, name, group, date, memo(c), i as i64, c["number"].as_f64().filter(|n| *n >= 0.0).unwrap_or(-1.0), found])?;
                 }
             }
             // Sites sometimes answer with half a list: chapters with a history, or saved, are only hidden.
@@ -434,9 +462,56 @@ impl Db {
 
     pub fn library(&self) -> R<Vec<Manga>> {
         let mut s = self.c.prepare(&format!(
-            "SELECT {MANGA}, (SELECT count(*) FROM chapter c WHERE c.manga=m.id AND c.read=0 AND {LISTED}) FROM manga m WHERE favorite=1 ORDER BY title COLLATE NOCASE"
+            "SELECT {MANGA}, ifnull(n.unread,0), m.added, ifnull(n.last_read,0), ifnull(n.latest,0), ifnull(n.saved,0) FROM manga m
+             LEFT JOIN (SELECT c.manga, sum(c.read=0) unread, max(c.read_at) last_read, max(c.date) latest,
+                max(EXISTS(SELECT 1 FROM download d WHERE d.chapter=c.id AND d.state=1)) saved
+                FROM chapter c WHERE c.manga IN (SELECT id FROM manga WHERE favorite=1) AND {LISTED} GROUP BY c.manga) n ON n.manga=m.id
+             WHERE favorite=1 ORDER BY title COLLATE NOCASE"
         ))?;
-        s.query_map([], |r| Ok(Manga { unread: r.get(15)?, ..manga(r)? }))?.collect()
+        s.query_map([], |r| {
+            Ok(Manga { unread: r.get(15)?, added: r.get(16)?, last_read: r.get(17)?, latest: r.get(18)?, saved: r.get(19)?, ..manga(r)? })
+        })?
+        .collect()
+    }
+
+    fn feed(&self, at: &str, rest: &str, anime: bool, limit: i64) -> R<Vec<Feed>> {
+        let mut s = self.c.prepare(&format!("SELECT c.manga, c.id, {at} FROM chapter c JOIN manga m ON m.id=c.manga WHERE m.anime=?1 AND {rest} LIMIT ?2"))?;
+        let ids: Vec<(i64, i64, i64)> = s.query_map(params![anime, limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<R<_>>()?;
+        let mut out = Vec::new();
+        for (m, c, at) in ids {
+            if let (Some(manga), Some(chapter)) = (self.manga(m)?, self.chapter(c)?) {
+                out.push(Feed { manga, chapter, at });
+            }
+        }
+        Ok(out)
+    }
+
+    /// New chapters of the library, the last found first.
+    pub fn updates(&self, anime: bool, limit: i64) -> R<Vec<Feed>> {
+        self.feed("c.found", &format!("m.favorite=1 AND c.found>0 AND {LISTED} ORDER BY c.found DESC, c.manga, c.pos"), anime, limit)
+    }
+
+    /// Every series read, the last one first, with its last chapter.
+    pub fn history(&self, anime: bool, limit: i64) -> R<Vec<Feed>> {
+        self.feed("max(c.read_at)", "c.read_at>0 GROUP BY c.manga ORDER BY max(c.read_at) DESC", anime, limit)
+    }
+
+    /// Out of the history: what is read stays read, and an unfinished chapter keeps its page.
+    pub fn forget(&self, manga: i64) -> R<()> {
+        self.c.execute("UPDATE chapter SET read_at=0 WHERE manga=?1 AND read_at>0", [manga]).map(|_| ())
+    }
+
+    /// New chapters not read yet, found after a moment.
+    pub fn news(&self, anime: bool, after: i64) -> R<i64> {
+        self.c.query_row(
+            &format!("SELECT count(*) FROM chapter c JOIN manga m ON m.id=c.manga WHERE m.favorite=1 AND m.anime=?1 AND c.found>?2 AND c.found>0 AND c.read=0 AND {LISTED}"),
+            params![anime, after],
+            |r| r.get(0),
+        )
+    }
+
+    pub fn found_since(&self, at: i64) -> R<i64> {
+        self.c.query_row("SELECT count(*) FROM chapter c JOIN manga m ON m.id=c.manga WHERE m.favorite=1 AND c.found>=?1 AND c.read=0", [at.max(1)], |r| r.get(0))
     }
 
     /// The last series added to the library.
@@ -770,7 +845,7 @@ mod tests {
 
     #[test]
     fn libraries_of_older_versions_open_with_everything() {
-        for version in 1..=4 {
+        for version in 1..=5 {
             let c = Connection::open_in_memory().unwrap();
             let mut old = SCHEMA.to_string();
             if version < 3 {
@@ -780,8 +855,11 @@ mod tests {
                 old = old.replace(", settings INTEGER NOT NULL DEFAULT 1", "");
             }
             c.execute_batch(&old).unwrap();
-            if version == 4 {
+            if version >= 4 {
                 c.execute_batch(DOWNLOADS).unwrap();
+            }
+            if version == 5 {
+                c.execute_batch(TRACKING).unwrap();
             }
             c.execute_batch(&format!(
                 "PRAGMA user_version={version}; INSERT INTO extension VALUES('p','P','k','1',1,'f',0);
@@ -802,7 +880,8 @@ mod tests {
                 assert!(d.sources().unwrap()[0].settings, "{version}");
                 assert_eq!(d.library().unwrap()[0].title, "A");
                 // Its chapters are asked again, for their numbers.
-                assert_eq!(d.library().unwrap()[0].fetched, 0);
+                assert_eq!(d.library().unwrap()[0].fetched, if version == 5 { 99 } else { 0 });
+                assert!(d.updates(false, 9).unwrap().is_empty());
                 let c = d.chapters(5).unwrap();
                 assert_eq!((c.len(), c[0].read, c[0].page, d.get("theme").as_deref()), (1, true, 3, Some("2")));
                 d.add_downloads(&[c[0].id]).unwrap();
@@ -812,6 +891,37 @@ mod tests {
                 d = Db::init(d.c).unwrap(); // and again
             }
         }
+    }
+
+    #[test]
+    fn updates_and_history() {
+        let mut d = db();
+        let m = d.open_manga("1", false, &json!({"url": "/a", "title": "A"})).unwrap().id;
+        d.set_favorite(m, true).unwrap();
+        let day = 86_400_000;
+        d.update_manga(m, &json!({}), &list(&["2", "1"], "/")).unwrap();
+        assert!(d.updates(false, 9).unwrap().is_empty()); // known only now
+        let mut more = list(&["4", "3", "2", "1", "0"], "/");
+        more[0]["date"] = json!(now() - day);
+        more[4]["date"] = json!(now() - 90 * day); // left out before: not new
+        d.update_manga(m, &json!({}), &more).unwrap();
+        d.update_manga(m, &json!({}), &more).unwrap(); // and only once
+        let names = |f: Vec<Feed>| f.into_iter().map(|f| f.chapter.name).collect::<Vec<_>>();
+        assert_eq!(names(d.updates(false, 9).unwrap()), ["4", "3"]);
+        assert_eq!((d.news(false, 0).unwrap(), d.news(false, now() + 1).unwrap(), d.news(true, 0).unwrap()), (2, 0, 0));
+        assert!(d.updates(true, 9).unwrap().is_empty() && d.history(false, 9).unwrap().is_empty());
+
+        let c = d.chapters(m).unwrap();
+        d.progress(m, c[3].id, 9, 10, true).unwrap();
+        d.c.execute("UPDATE chapter SET read_at=read_at-5 WHERE read_at>0", []).unwrap();
+        d.progress(m, c[2].id, 4, 10, false).unwrap();
+        assert_eq!(names(d.history(false, 9).unwrap()), ["2"]);
+        let l = &d.library().unwrap()[0];
+        assert_eq!((l.unread, l.last_read > 0, l.latest > now() - 2 * day, l.saved), (4, true, true, false));
+        d.forget(m).unwrap();
+        assert!(d.history(false, 9).unwrap().is_empty() && d.chapters(m).unwrap()[3].read);
+        d.set_favorite(m, false).unwrap();
+        assert!(d.updates(false, 9).unwrap().is_empty() && d.library().unwrap().is_empty());
     }
 
     #[test]

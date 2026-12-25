@@ -2,6 +2,7 @@
 //! enlarged. The engine draws in its own window over ours, so the controls are drawn by the interface
 //! underneath and handed to the engine as a picture to put on top.
 
+use crate::watch::{HIDE, JUMP, QUICK, SEEN};
 use crate::app::{App, post, with};
 use crate::db::{Chapter, Manga};
 use crate::host::{Cancel, ExtFile, friendly, is_cancelled};
@@ -17,12 +18,6 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-/// Bars leave this long after the mouse stops.
-const BARS: Duration = Duration::from_millis(3000);
-/// Openings are nearly always this long: for sites that do not say where they are.
-const OPENING: f64 = 85.0;
-/// From here on an episode counts as seen.
-const SEEN: f64 = 0.85;
 /// From here on it is the end.
 const CREDITS: f64 = 0.95;
 const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -111,6 +106,8 @@ pub struct Player {
     note: Timer,
     hold: Timer,
     drawn: [bool; 2],
+    /// Ends of the openings and endings already jumped by themselves: going back to one is on purpose.
+    jumped: Vec<f64>,
 }
 
 impl Drop for Player {
@@ -186,7 +183,7 @@ pub fn card_mode(vendor: u32) -> Option<&'static str> {
 }
 
 impl App {
-    fn p(&self) -> Ui<'_> {
+    pub fn p(&self) -> Ui<'_> {
         self.ui.global::<Ui>()
     }
 
@@ -212,6 +209,7 @@ impl App {
         p.on_retry(|| with(|a| a.retry_video()));
         p.on_pressing(|on| with(move |a| a.press_video(on)));
         p.on_key(|k| player_key(&k));
+        p.on_pick_watch(|k, v| with(move |a| a.pick_watch(&k, v)));
     }
 
     pub fn window_id(&self) -> Option<isize> {
@@ -318,7 +316,7 @@ impl App {
             picks: Vec::new(),
             saved: (-1, false),
             held: false,
-            bars_until: Instant::now() + BARS,
+            bars_until: Instant::now() + Duration::from_secs(HIDE[self.watch.hide]),
             cursor: POINT::default(),
             watch: Timer::default(),
             draw: Timer::default(),
@@ -326,6 +324,7 @@ impl App {
             note: Timer::default(),
             hold: Timer::default(),
             drawn: [false; 2],
+            jumped: Vec::new(),
         });
         self.show_time();
         self.player_resized();
@@ -618,6 +617,7 @@ impl App {
                             p.failed.clear();
                         }
                         p.position = v;
+                        self.skip_alone();
                         self.show_time();
                         self.save_place(false);
                     }
@@ -700,7 +700,7 @@ impl App {
         let really = p.watched >= WATCHED || p.touched;
         self.save_place(true);
         self.unwatched = if really { 0 } else { self.unwatched + 1 };
-        if self.unwatched <= UNWATCHED && self.player.as_ref().is_some_and(|p| p.next.is_some()) {
+        if self.watch.next && self.unwatched <= UNWATCHED && self.player.as_ref().is_some_and(|p| p.next.is_some()) {
             self.step_episode(1);
         } else {
             self.show_time();
@@ -714,7 +714,7 @@ impl App {
         if !p.live || p.duration <= 0.0 {
             return;
         }
-        let (at, seen) = (p.position as i64, p.position >= p.duration * SEEN);
+        let (at, seen) = (p.position as i64, p.position >= p.duration * SEEN[self.watch.seen] - 0.5);
         if (at, seen) == p.saved || (!now && seen == p.saved.1 && p.saved.0 >= 0 && (at - p.saved.0).abs() < 5) {
             return;
         }
@@ -738,7 +738,7 @@ impl App {
         u.set_length(if p.duration > 0.0 { clock(p.duration) } else { String::new() }.into());
         u.set_part(part(p.position));
         u.set_cached(part(p.cached.max(p.position)));
-        u.set_skip_label(mark.map_or("", |m| m.0).into());
+        u.set_skip_label(mark.filter(|_| self.watch.button).map_or("", |m| m.0).into());
         self.redraw();
     }
 
@@ -774,11 +774,28 @@ impl App {
         self.note(&format!("{}{} s", if by < 0.0 { "−" } else { "+" }, by.abs()));
     }
 
+    /// Openings, endings and recaps, when they are to be jumped without asking.
+    fn skip_alone(&mut self) {
+        let Some(p) = self.player.as_mut().filter(|p| self.watch.alone && p.shown) else { return };
+        let Some((label, end)) = p.videos.get(p.video).and_then(|v| skip_mark(&v["marks"], p.position)) else { return };
+        if p.jumped.contains(&end) {
+            return;
+        }
+        p.jumped.push(end);
+        // Nobody touched anything: episodes left running alone must still stop.
+        let touched = p.touched;
+        self.seek_to(end);
+        if let Some(p) = &mut self.player {
+            p.touched = touched;
+        }
+        self.note(&label.replace("Skip", "Skipped"));
+    }
+
     fn skip(&mut self) {
         let Some(p) = &self.player else { return };
         match p.videos.get(p.video).and_then(|v| skip_mark(&v["marks"], p.position)) {
             Some((_, end)) => self.seek_to(end),
-            None => self.jump(OPENING),
+            None => self.jump(QUICK[self.watch.quick]),
         }
     }
 
@@ -818,6 +835,9 @@ impl App {
         let Some(p) = &mut self.player else { return };
         let turn = p.turn;
         if on {
+            if !self.watch.hold {
+                return;
+            }
             p.hold.start(TimerMode::SingleShot, Duration::from_millis(450), move || {
                 with(move |a| {
                     let Some(p) = a.player.as_mut().filter(|p| p.turn == turn && !p.paused && p.shown) else { return };
@@ -961,7 +981,7 @@ impl App {
 
     pub fn wake_bars(&mut self) {
         let Some(p) = &mut self.player else { return };
-        p.bars_until = Instant::now() + BARS;
+        p.bars_until = Instant::now() + Duration::from_secs(HIDE[self.watch.hide]);
         let turn = p.turn;
         if !p.watch.running() {
             // The engine's window hides ours: while the bars are up, whatever moves is drawn again.
@@ -1230,8 +1250,8 @@ fn player_key(k: &str) -> bool {
         with(move |a| {
             let volume = a.player.as_ref().map_or(0.0, |p| p.volume);
             match k.as_str() {
-                "left" | "j" => a.jump(-10.0),
-                "right" | "l" => a.jump(10.0),
+                "left" | "j" => a.jump(-JUMP[a.watch.jump]),
+                "right" | "l" => a.jump(JUMP[a.watch.jump]),
                 "up" => a.set_volume(volume + 5.0),
                 "down" => a.set_volume(volume - 5.0),
                 " " | "k" => a.toggle_pause(),

@@ -200,6 +200,35 @@ component Downloads inherits VerticalLayout {
     }
 }
 
+component Library inherits VerticalLayout {
+    spacing: 22px;
+    CardGroup {
+        title: "New chapters and episodes";
+        note: "Checks run only while Sumika is open, and wait while you read or watch.";
+        ValueRow { title: "Check automatically"; hint: "Looks for what came out in the series of your library."; options: ["Off", "Every 6 hours", "Every 12 hours", "Every day", "Every 2 days", "Every week"]; current: Backend.check-every; picked(i) => { Backend.pick-check("every", i); } }
+        SwitchRow { title: "Check manga and anime"; hint: "Off: only what is chosen in Library, Manga or Anime."; on: Backend.check-both; changed-to(v) => { Backend.pick-check("both", v ? 1 : 0); } }
+        SwitchRow { title: "Skip completed series"; hint: "Series marked as completed by the site are not checked."; on: !Backend.check-completed; changed-to(v) => { Backend.pick-check("completed", v ? 0 : 1); } }
+    }
+}
+
+component Watching inherits VerticalLayout {
+    spacing: 22px;
+    CardGroup {
+        title: "Playback";
+        SwitchRow { title: "Play the next episode"; hint: "By itself, when one ends."; on: Player.auto-next; changed-to(v) => { Player.pick-watch("next", v ? 1 : 0); } }
+        ValueRow { title: "Mark as watched at"; options: ["70%", "80%", "85%", "90%", "95%", "The end"]; current: Player.seen-at; picked(i) => { Player.pick-watch("seen", i); } }
+        ValueRow { title: "Hide the controls after"; options: ["2 seconds", "3 seconds", "4 seconds", "6 seconds", "10 seconds"]; current: Player.hide-after; picked(i) => { Player.pick-watch("hide", i); } }
+        ValueRow { title: "Jump with the arrows"; hint: "Left and right, or J and L."; options: ["5 seconds", "10 seconds", "15 seconds", "30 seconds"]; current: Player.jump-by; picked(i) => { Player.pick-watch("jump", i); } }
+        SwitchRow { title: "Hold for 2× speed"; hint: "Keep the mouse button pressed on the picture."; on: Player.hold-fast; changed-to(v) => { Player.pick-watch("hold", v ? 1 : 0); } }
+    }
+    CardGroup {
+        title: "Openings and endings";
+        SwitchRow { title: "Skip button"; hint: "When the site says where they are."; on: Player.skip-button; changed-to(v) => { Player.pick-watch("button", v ? 1 : 0); } }
+        SwitchRow { title: "Skip automatically"; hint: "Jumps over openings, endings and recaps without asking."; on: Player.skip-alone; changed-to(v) => { Player.pick-watch("alone", v ? 1 : 0); } }
+        ValueRow { title: "Quick skip button"; hint: "For sites that do not say it."; options: ["60 seconds", "75 seconds", "85 seconds", "90 seconds", "120 seconds"]; current: Player.quick-by; picked(i) => { Player.pick-watch("quick", i); } }
+    }
+}
+
 component Extensions inherits VerticalLayout {
     spacing: 22px;
     CardGroup {
@@ -254,6 +283,7 @@ component PageList inherits VerticalLayout {
     }
     CardGroup {
         title: "Library and data";
+        LinkRow { page: 9; icon: Icons.updates; title: "Library"; }
         LinkRow { page: 3; icon: Icons.tracking; title: "Tracking"; }
         LinkRow { page: 4; icon: Icons.backup; title: "Backup and restore"; }
         LinkRow { page: 5; icon: Icons.storage; title: "Data and storage"; }
@@ -288,7 +318,7 @@ export component SettingsScreen inherits HorizontalLayout {
         HorizontalLayout {
             height: 72px; padding-left: Backend.narrow ? 18px : 28px; spacing: 12px;
             if Backend.narrow: Mid { IconButton { icon: Icons.back; label: "Back"; clicked => { Backend.settings-list = true; } } }
-            Text { text: ["Reader", "Video player", "Downloads", "Tracking", "Backup and restore", "Data and storage", "Appearance", "Extensions", "About"][root.page]; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
+            Text { text: ["Reader", "Video player", "Downloads", "Tracking", "Backup and restore", "Data and storage", "Appearance", "Extensions", "About", "Library"][root.page]; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
         }
         HorizontalLayout {
             padding-left: Backend.narrow ? 32px : 28px;
@@ -302,6 +332,8 @@ export component SettingsScreen inherits HorizontalLayout {
                     if root.page == 0: CardGroup {
                         ValueRow { title: "Reading mode"; hint: "For series where you have not chosen one."; options: ["Right to left", "Left to right", "Long strip"]; current: Backend.default-mode; picked(i) => { Backend.pick-default-mode(i); } }
                     }
+                    if root.page == 1: Watching { }
+                    if root.page == 1: Rectangle { height: 22px; }
                     if root.page == 1: CardGroup {
                         title: "Picture";
                         ValueRow { title: "Upscaling"; hint: "For videos smaller than the window. Automatic uses the graphics card when its own upscaler works, and Anime4K otherwise."; options: ["Automatic", "Graphics card", "Anime4K", "Off"]; current: Player.upscaling; picked(i) => { Player.pick-upscaling(i); } }
@@ -317,6 +349,7 @@ export component SettingsScreen inherits HorizontalLayout {
                     if root.page == 6: Appearance { }
                     if root.page == 7: Extensions { }
                     if root.page == 8: About { }
+                    if root.page == 9: Library { }
                 }
             }
         }
