@@ -217,6 +217,7 @@ export global Backend {
 export struct PlayerRow { text: string, note: string, on: bool, heading: bool }
 
 export global Player {
+    in property <string> tv;
     in property <bool> open;
     in property <bool> video; // its pictures are on screen, over ours
     in property <string> title;

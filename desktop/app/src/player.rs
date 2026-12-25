@@ -2,6 +2,10 @@
 //! enlarged. The engine draws in its own window over ours, so the controls are drawn by the interface
 //! underneath and handed to the engine as a picture to put on top.
 
+#[path = "tv/mod.rs"]
+mod tv;
+pub(crate) use tv::{LOCAL, settle};
+
 use crate::app::{App, post, with};
 use crate::db::{Chapter, Manga};
 use crate::host::{Cancel, ExtFile, friendly, is_cancelled};
@@ -45,6 +49,7 @@ pub const SHADERS: i32 = 2;
 #[derive(Clone)]
 enum Pick {
     Nothing,
+    Tv(Option<tv::Device>),
     Server(usize),
     Video(usize),
     /// Kind of track, its number in the engine and its language; "no" turns it off.
@@ -63,6 +68,7 @@ pub struct Player {
     next: Option<Chapter>,
     previous: Option<Chapter>,
     mpv: Mpv,
+    tv: tv::Link,
     cancel: Cancel,
     servers: Vec<String>,
     server: usize,
@@ -252,6 +258,7 @@ impl App {
         #[cfg(feature = "testkit")]
         options.push(("ao".into(), "null".into()));
         // The old engine goes before the new one comes: one sound, one window.
+        let tv = tv::Link::next(self.player.as_ref());
         self.left_video(Some(c.id));
         let made = Mpv::new(&self.paths.video.join("libmpv-2.dll"), parent, options, move |e| post(move |a| a.video_event(turn, e)));
         let mpv = match made {
@@ -259,6 +266,7 @@ impl App {
             Err(e) => return self.toast(&e),
         };
         let p = self.p();
+        p.set_tv(tv.name().into());
         p.set_title(m.title.as_str().into());
         p.set_episode(c.name.as_str().into());
         p.set_has_next(next.is_some());
@@ -285,6 +293,7 @@ impl App {
             next,
             previous,
             mpv,
+            tv,
             cancel: Cancel::default(),
             servers: Vec::new(),
             server: 0,
@@ -367,6 +376,7 @@ impl App {
     /// Leaves what is playing or being asked, before something else.
     fn let_go(&mut self) {
         let Some(p) = &mut self.player else { return };
+        p.tv.stop();
         p.attempt += 1;
         p.cancel.cancel();
         p.cancel = Cancel::default();
@@ -449,10 +459,11 @@ impl App {
     }
 
     fn play(&mut self) {
-        if self.player.as_ref().is_none_or(|p| p.dead) {
+        if self.player.as_ref().is_none_or(|p| p.dead && !p.tv.on()) {
             return;
         }
         self.let_go();
+        if self.play_on_tv() { return }
         if self.look_around() {
             return;
         }
@@ -580,6 +591,10 @@ impl App {
 
     fn video_event(&mut self, turn: u64, e: Event) {
         let Some(p) = self.player.as_mut().filter(|p| p.turn == turn) else { return };
+        if p.tv.on() {
+            p.dead |= matches!(e, Event::Dead(_));
+            return;
+        }
         match e {
             Event::Loaded if p.active => self.add_tracks(),
             Event::Shown if p.active => {
@@ -691,6 +706,7 @@ impl App {
         if p.watched < 0.5 && !p.touched {
             // Shorter than the place remembered: from the beginning.
             (p.position, p.touched) = (0.0, true);
+            if p.tv.on() { return self.play() }
             p.mpv.command(&["seek", "0", "absolute"]);
             p.mpv.set("pause", "no");
             return;
@@ -711,7 +727,7 @@ impl App {
     /// Remembers the place: every few seconds, or at once when leaving.
     fn save_place(&mut self, now: bool) {
         let Some(p) = &mut self.player else { return };
-        if !p.live || p.duration <= 0.0 {
+        if !p.live || p.duration <= 0.0 || p.tv.early(p.position) {
             return;
         }
         let (at, seen) = (p.position as i64, p.position >= p.duration * SEEN);
@@ -744,6 +760,7 @@ impl App {
 
     fn toggle_pause(&mut self) {
         let Some(p) = &mut self.player else { return };
+        if p.tv.on() { return self.pause_tv() }
         if p.ended {
             p.ended = false;
             p.position = 0.0;
@@ -764,7 +781,11 @@ impl App {
         // Not the very end: it would start the next episode by mistake.
         p.position = to.clamp(0.0, (p.duration - 1.0).max(0.0));
         p.ended = false;
-        p.mpv.command(&["seek", &format!("{:.2}", p.position), "absolute"]);
+        if p.tv.on() {
+            if !p.tv.send(tv::Command::Seek(p.position)) { return self.play() }
+        } else {
+            p.mpv.command(&["seek", &format!("{:.2}", p.position), "absolute"]);
+        }
         self.show_time();
     }
 
@@ -793,6 +814,7 @@ impl App {
         let v = v.clamp(0.0, 100.0).round();
         let Some(p) = &mut self.player else { return };
         (p.volume, p.muted) = (v, false);
+        if p.tv.on() { return self.sound_tv(tv::Command::Volume(v)) }
         p.mpv.set("volume", &v.to_string());
         p.mpv.set("mute", "no");
         let u = self.p();
@@ -807,6 +829,7 @@ impl App {
         let Some(p) = &mut self.player else { return };
         p.muted = !p.muted;
         let (on, v) = (p.muted, if p.muted { "yes" } else { "no" });
+        if p.tv.on() { return self.sound_tv(tv::Command::Mute(on)) }
         p.mpv.set("mute", v);
         self.p().set_muted(on);
         let _ = self.db.set("muted", v);
@@ -820,7 +843,7 @@ impl App {
         if on {
             p.hold.start(TimerMode::SingleShot, Duration::from_millis(450), move || {
                 with(move |a| {
-                    let Some(p) = a.player.as_mut().filter(|p| p.turn == turn && !p.paused && p.shown) else { return };
+                    let Some(p) = a.player.as_mut().filter(|p| p.turn == turn && !p.tv.on() && !p.paused && p.shown) else { return };
                     p.held = true;
                     p.mpv.set("speed", "2");
                     a.note("2×");
@@ -857,6 +880,7 @@ impl App {
 
     fn open_menu(&mut self, which: &str) {
         let same = self.p().get_menu() == which;
+        self.search_tv(!same && which == "tv");
         self.p().set_menu(if same { "" } else { which }.into());
         self.fill_menu();
         self.wake_bars();
@@ -870,6 +894,7 @@ impl App {
         let head = |t: &str| (PlayerRow { text: t.into(), heading: true, ..Default::default() }, Pick::Nothing);
         let row = |t: &str, note: &str, on: bool, pick: Pick| (PlayerRow { text: t.into(), note: note.into(), on, heading: false }, pick);
         match menu.as_str() {
+            "tv" => p.tv.rows(&mut rows),
             "server" => {
                 if p.servers.iter().any(|s| !s.is_empty()) {
                     rows.push(head("Server"));
@@ -929,18 +954,22 @@ impl App {
         let Some(p) = &mut self.player else { return };
         match p.picks.get(i).cloned().unwrap_or(Pick::Nothing) {
             Pick::Nothing => return,
+            Pick::Tv(tv) => return self.choose_tv(tv),
             Pick::Server(i) => {
                 p.failed.remove(&i);
                 p.server = i;
+                p.tv.reset_tracks();
                 self.open_menu("");
                 self.ask_videos(None);
             }
             Pick::Video(i) => {
+                p.tv.reset_tracks();
                 p.video = i;
                 self.open_menu("");
                 self.play();
             }
             Pick::Track(prop, id, lang) => {
+                if p.tv.on() { return self.track_tv(prop, id, lang) }
                 p.mpv.set(prop, &id);
                 for t in p.tracks.as_array_mut().into_iter().flatten().filter(|t| t["type"] == if prop == "sid" { "sub" } else { "audio" }) {
                     t["selected"] = json!(t["id"].to_string() == id);
@@ -984,6 +1013,10 @@ impl App {
         let u = self.p();
         let keep = u.get_held() || !u.get_menu().is_empty() || !u.get_error().is_empty() || !u.get_video();
         let Some(p) = self.player.as_mut().filter(|p| p.turn == turn) else { return };
+        // With the picture on a TV nothing covers our window: it draws itself.
+        if p.tv.on() {
+            return p.watch.stop();
+        }
         let mut at = POINT::default();
         // SAFETY: writes the place of the mouse in `at`.
         let _ = unsafe { GetCursorPos(&mut at) };
@@ -1166,6 +1199,11 @@ impl App {
             (p.videos, p.video, p.position) = (videos, 0, start);
             self.play();
         }
+    }
+
+    /// A TV on this PC, by its port, in place of the ones at home; 0 is this PC again.
+    pub fn fake_tv(&mut self, port: u16) {
+        self.choose_tv(tv::Link::pretend(port));
     }
 
     pub fn inside(&self) -> String {

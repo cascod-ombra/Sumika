@@ -85,7 +85,7 @@ pub fn address(base: &str, to: &str) -> Result<String, String> {
 }
 
 /// `KEY=value,OTHER="a, b"`.
-fn attributes(s: &str) -> BTreeMap<String, String> {
+pub(crate) fn attributes(s: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let mut rest = s;
     while let Some((k, after)) = rest.split_once('=') {
@@ -227,7 +227,7 @@ fn media(lines: &[&str], base: &str) -> Result<Media, String> {
                     return Err("The list of this video is too long.".into());
                 }
                 start += s;
-                number += 1;
+                number = number.checked_add(1).ok_or(BROKEN)?;
             }
         }
     }
@@ -315,7 +315,7 @@ pub fn container(head: &[u8]) -> Option<&'static str> {
 const PACKET: usize = 188;
 
 /// Where the packets of a broadcast stream begin: some sites put a small picture before them.
-fn packets(d: &[u8]) -> Option<usize> {
+pub(crate) fn packets(d: &[u8]) -> Option<usize> {
     let far = d.len().min(1 << 20);
     (0..far).find(|i| d[*i] == 0x47 && (1..5).all(|k| d.get(i + k * PACKET).is_none_or(|b| *b == 0x47)) && d.len() - i >= PACKET)
 }
@@ -593,7 +593,7 @@ fn blank(d: &mut [u8], kinds: &[&[u8; 4]]) {
 
 const ROUND: i64 = 1 << 33;
 
-fn stamp(b: &[u8]) -> i64 {
+pub(crate) fn stamp(b: &[u8]) -> i64 {
     ((b[0] as i64 >> 1) & 7) << 30 | (b[1] as i64) << 22 | (b[2] as i64 >> 1) << 15 | (b[3] as i64) << 7 | b[4] as i64 >> 1
 }
 
@@ -644,7 +644,7 @@ fn clocks(d: &mut [u8], shift: i64) -> Option<i64> {
 const RATES: [u32; 13] = [96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000, 7_350];
 
 /// Where the frames begin, after a possible tag, and the clock written in it.
-fn adts(d: &[u8]) -> Option<(usize, Option<i64>)> {
+pub(crate) fn adts(d: &[u8]) -> Option<(usize, Option<i64>)> {
     let (mut at, mut clock) = (0, None);
     while d.get(at..at + 3) == Some(b"ID3") {
         let n = d.get(at + 6..at + 10)?.iter().fold(0usize, |v, b| v << 7 | (*b & 0x7F) as usize);
@@ -667,11 +667,15 @@ fn frame(d: &[u8]) -> Option<(usize, u32)> {
     (n >= 7 && n <= d.len()).then_some((n, *RATES.get(d[2] as usize >> 2 & 15)?))
 }
 
-fn checksum(d: &[u8]) -> [u8; 4] {
+pub(crate) fn checksum(d: &[u8]) -> [u8; 4] {
     d.iter().fold(!0u32, |c, b| (0..8).fold(c ^ (*b as u32) << 24, |c, _| if c >> 31 != 0 { c << 1 ^ 0x04C1_1DB7 } else { c << 1 })).to_be_bytes()
 }
 
-fn wrap(mut d: &[u8], start: i64) -> Option<Vec<u8>> {
+fn wrap(d: &[u8], start: i64) -> Option<Vec<u8>> {
+    packetize(d, start, usize::MAX)
+}
+
+pub(crate) fn packetize(mut d: &[u8], start: i64, limit: usize) -> Option<Vec<u8>> {
     const SOUND: u16 = 0x101;
     let mut out = Vec::with_capacity(d.len() + d.len() / 8 + 376);
     // Two tables: which program there is, and that it is one track of AAC.
@@ -690,7 +694,7 @@ fn wrap(mut d: &[u8], start: i64) -> Option<Vec<u8>> {
     while let Some((_, rate)) = frame(d) {
         // A few frames together: one a packet would nearly double the size.
         let (mut n, mut frames) = (0, 0);
-        while let Some((k, _)) = frame(&d[n..]).filter(|_| n < 2400) {
+        while let Some((k, _)) = frame(&d[n..]).filter(|_| n < 2400 && frames < limit as u64) {
             n += k;
             frames += 1;
         }

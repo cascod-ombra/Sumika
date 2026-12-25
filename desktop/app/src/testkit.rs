@@ -129,6 +129,10 @@ fn run(ui: &AppWindow, line: &str) -> String {
             let v: serde_json::Value = serde_json::from_str(rest).unwrap_or_default();
             crate::app::with(move |a| a.fake_videos(v["videos"].as_array().cloned().unwrap_or_default(), v["start"].as_f64().unwrap_or(0.0)));
         }
+        "tv" => {
+            let port = rest.parse().unwrap_or(0);
+            crate::app::with(move |a| a.fake_tv(port));
+        }
         "inside" => {
             let (tx, rx) = std::sync::mpsc::channel();
             crate::app::with(move |a| drop(tx.send(a.inside())));
@@ -219,7 +223,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
             });
             let p = ui.global::<Player>();
             let player = serde_json::json!({
-                "open": p.get_open(), "video": p.get_video(), "busy": p.get_busy(), "error": p.get_error().as_str(), "note": p.get_note().as_str(),
+                "open": p.get_open(), "tv": p.get_tv().as_str(), "video": p.get_video(), "busy": p.get_busy(), "error": p.get_error().as_str(), "note": p.get_note().as_str(),
                 "episode": p.get_episode().as_str(), "paused": p.get_paused(), "position": p.get_position().as_str(), "length": p.get_length().as_str(),
                 "part": p.get_part(), "volume": p.get_volume(), "muted": p.get_muted(), "next": p.get_has_next(), "previous": p.get_has_previous(),
                 "skip": p.get_skip_label().as_str(), "bars": p.get_bars(), "menu": p.get_menu().as_str(), "upscaling": p.get_upscaling(),

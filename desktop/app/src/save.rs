@@ -71,7 +71,7 @@ pub struct Job {
 }
 
 /// What went wrong once, and whether it is worth trying again.
-struct Oops {
+pub(crate) struct Oops {
     text: String,
     again: bool,
     after: Option<Duration>,
@@ -978,12 +978,12 @@ impl Journal {
     }
 }
 
-fn is_list(d: &[u8]) -> bool {
+pub(crate) fn is_list(d: &[u8]) -> bool {
     d.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(d).trim_ascii_start().starts_with(b"#EXTM3U")
 }
 
 /// AES-128 in CBC, made by Windows. Nothing if the size cannot be right.
-fn unlock(mut d: Vec<u8>, key: &[u8; 16], mut iv: [u8; 16]) -> Option<Vec<u8>> {
+pub(crate) fn unlock(mut d: Vec<u8>, key: &[u8; 16], mut iv: [u8; 16]) -> Option<Vec<u8>> {
     if d.is_empty() || d.len() % 16 != 0 {
         return None;
     }
@@ -1009,12 +1009,12 @@ fn unlock(mut d: Vec<u8>, key: &[u8; 16], mut iv: [u8; 16]) -> Option<Vec<u8>> {
 
 // The network, for videos: extensions say which headers go with them
 
-struct Web<'a> {
+pub(crate) struct Web {
     agent: ureq::Agent,
     headers: Vec<(String, String)>,
     /// The address the headers were given for.
     home: String,
-    cancel: &'a Cancel,
+    cancel: Cancel,
 }
 
 /// Headers that are like a password: only for the site they were given for, not for others named by a
@@ -1053,20 +1053,42 @@ pub fn at_home(home: &str, url: &str) -> bool {
     a.host_str().is_some() && a.host_str() == b.host_str() && port(&a) == port(&b) && (a.scheme() == b.scheme() || b.scheme() == "https")
 }
 
-struct Answer {
+pub(crate) struct Answer {
     /// After the redirects.
-    url: String,
+    pub(crate) url: String,
     /// The first byte sent, and the size of the whole.
-    from: u64,
-    total: Option<u64>,
+    pub(crate) from: u64,
+    pub(crate) total: Option<u64>,
     partial: bool,
     tag: String,
     cancel: Cancel,
-    body: ureq::BodyReader<'static>,
+    pub(crate) body: ureq::BodyReader<'static>,
 }
 
-impl Web<'_> {
-    fn new<'a>(headers: &Value, home: &str, cancel: &'a Cancel) -> Web<'a> {
+/// Resolve once and check the addresses actually handed to the connector.
+#[derive(Debug)]
+struct Public;
+
+impl ureq::unversioned::resolver::Resolver for Public {
+    fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: ureq::unversioned::transport::NextTimeout)
+        -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        use ureq::unversioned::resolver::DefaultResolver;
+        let addresses = DefaultResolver::default().resolve(uri, config, timeout)?;
+        // The tests have their sites on this PC.
+        let ours = |a: &std::net::SocketAddr| crate::player::LOCAL && a.ip().is_loopback();
+        if addresses.iter().any(|a| !ours(a) && (!crate::proxy::public(a.ip()) || crate::proxy::neighbour(a))) {
+            return Err(ureq::Error::HostNotFound);
+        }
+        Ok(addresses)
+    }
+}
+
+impl Web {
+    fn new(headers: &Value, home: &str, cancel: &Cancel) -> Web {
+        Self::client(headers, home, cancel, false)
+    }
+
+    pub(crate) fn client(headers: &Value, home: &str, cancel: &Cancel, tv: bool) -> Web {
         let agent = ureq::Agent::config_builder()
             .timeout_resolve(Some(Duration::from_secs(15)))
             .timeout_connect(Some(Duration::from_secs(15)))
@@ -1076,8 +1098,11 @@ impl Web<'_> {
             .max_redirects(0)
             .http_status_as_error(false)
             .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-            .build()
-            .into();
+            ;
+        let agent = if tv {
+            let config = agent.proxy(None).build();
+            ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), Public)
+        } else { agent.build().into() };
         let mut list: Vec<(String, String)> = Vec::new();
         for (k, v) in headers.as_object().into_iter().flatten() {
             let (name, v) = (k.to_ascii_lowercase(), v.as_str().unwrap_or_default());
@@ -1090,11 +1115,11 @@ impl Web<'_> {
         if !list.iter().any(|(k, _)| k == "user-agent") {
             list.push(("user-agent".into(), "Sumika".into()));
         }
-        Web { agent, headers: list, home: home.into(), cancel }
+        Web { agent, headers: list, home: home.into(), cancel: cancel.clone() }
     }
 
     /// `range` is the first byte and how many, 0 for all the rest.
-    fn open(&self, url: &str, range: Option<(u64, u64)>, tag: &str) -> Result<Answer, Oops> {
+    pub(crate) fn open(&self, url: &str, range: Option<(u64, u64)>, tag: &str) -> Result<Answer, Oops> {
         let refuse = |text: String| Oops { text, again: false, after: None };
         let mut at = hls::address(url, url).map_err(refuse)?;
         for _ in 0..10 {
@@ -1151,7 +1176,7 @@ impl Web<'_> {
     }
 
     /// A small file, or a part of one, in memory; also the address it came from in the end.
-    fn whole(&self, url: &str, range: Option<(u64, u64)>, max: usize) -> Result<(String, Vec<u8>), Oops> {
+    pub(crate) fn whole(&self, url: &str, range: Option<(u64, u64)>, max: usize) -> Result<(String, Vec<u8>), Oops> {
         let mut a = self.open(url, range, "")?;
         let mut out = Vec::new();
         if let Some((from, n)) = range {
@@ -1198,13 +1223,13 @@ impl Answer {
         Ok(true)
     }
 
-    fn start(&mut self, n: usize) -> Result<Vec<u8>, Oops> {
+    pub(crate) fn start(&mut self, n: usize) -> Result<Vec<u8>, Oops> {
         let mut out = Vec::new();
         self.read(&mut out, n)?;
         Ok(out)
     }
 
-    fn rest(&mut self, out: &mut Vec<u8>, max: usize) -> Result<(), Oops> {
+    pub(crate) fn rest(&mut self, out: &mut Vec<u8>, max: usize) -> Result<(), Oops> {
         self.read(out, max + 1)?;
         let cut = self.total.is_some_and(|t| (out.len() as u64) < t.min(max as u64));
         if out.len() > max || cut {
