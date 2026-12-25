@@ -48,7 +48,7 @@ export component PlayerScreen inherits Rectangle {
     changed width => { Player.resized(); }
     changed height => { Player.resized(); }
     property <bool> held: top.has-hover || bottom.has-hover || seek.hovered || sound.hovered
-        || b1.hovered || b2.hovered || b3.hovered || b4.hovered || b5.hovered || b6.hovered || b7.hovered || b8.hovered || b10.hovered || b11.hovered;
+        || tv.hovered || b1.hovered || b2.hovered || b3.hovered || b4.hovered || b5.hovered || b6.hovered || b7.hovered || b8.hovered || b10.hovered || b11.hovered;
     changed held => { Player.held = self.held; }
 
     pad := TouchArea {
@@ -64,6 +64,11 @@ export component PlayerScreen inherits Rectangle {
         scroll-event(e) => { Player.set-volume(clamp(Player.volume + (e.delta-y > 0px ? 0.05 : -0.05), 0, 1)); accept }
     }
 
+    if Player.tv != "" && Player.error == "" && !Player.busy: VerticalLayout {
+        alignment: center; spacing: 16px;
+        HorizontalLayout { alignment: center; Icon { icon: Icons.tv; size: 52px; tint: #aeaeb5; } }
+        Text { text: "Playing on " + Player.tv; horizontal-alignment: center; overflow: elide; color: white; font-size: 19px; font-weight: 600; }
+    }
     if Player.busy && Player.error == "" && !Player.video: Busy { tint: #a5a5ad; }
     if Player.busy && Player.error == "" && Player.video && Player.note == "": Rectangle {
         width: 120px; height: 40px; border-radius: 20px; background: root.glass;
@@ -97,9 +102,10 @@ export component PlayerScreen inherits Rectangle {
                 Text { text: Player.title; color: white; font-size: 15px; font-weight: 600; overflow: elide; }
                 Text { text: Player.episode; color: #aeaeb5; font-size: 13px; overflow: elide; }
             }
+            VerticalLayout { alignment: center; tv := IconButton { icon: Icons.tv; label: "Play on a TV"; tint: white; clicked => { Player.open-menu("tv"); } } }
             VerticalLayout { alignment: center; b2 := IconButton { icon: Icons.globe; label: "Server and video"; tint: white; clicked => { Player.open-menu("server"); } } }
             VerticalLayout { alignment: center; b3 := IconButton { icon: Icons.subtitles; label: "Subtitles and audio"; tint: white; clicked => { Player.open-menu("tracks"); } } }
-            VerticalLayout { alignment: center; b4 := IconButton { icon: Icons.settings; label: "Speed and upscaling"; tint: white; clicked => { Player.open-menu("more"); } } }
+            VerticalLayout { alignment: center; b4 := IconButton { icon: Icons.settings; label: "Speed and upscaling"; enabled: Player.tv == ""; tint: white; clicked => { Player.open-menu("more"); } } }
         }
     }
     Rectangle {

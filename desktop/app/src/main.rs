@@ -99,6 +99,7 @@ fn run() -> Result<(), String> {
     let r = ui.run().map_err(|e| e.to_string());
     app::end();
     browser::settle();
+    player::settle();
     tracking::settle();
     r
 }

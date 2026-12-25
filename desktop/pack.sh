@@ -1,10 +1,11 @@
 #!/bin/sh
 # Builds the folder of Sumika for Windows: dist/Sumika with the EXE, a small Java runtime and the extension host.
+# Another folder can be given, for when that one is in use: sh pack.sh dist/next
 # Needs JAVA_HOME (JDK 17) and, on the PATH, cargo, the MinGW tools and Python 3.10 or later.
 set -e
 cd "$(dirname "$0")"
 [ -f video/libmpv-2.dll ] && [ -f video/LICENSE.mpv.txt ] || { echo "video/libmpv-2.dll or its licence is missing: see the README"; exit 1; }
-out=dist/Sumika
+out=${1:-dist/Sumika}
 # The compiler writes the place of every source file into the program: without this, the folders and name of who builds it.
 w() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 us=$(printf '\037')

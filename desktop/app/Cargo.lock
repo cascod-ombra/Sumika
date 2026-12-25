@@ -4394,6 +4394,7 @@ dependencies = [
  "flate2",
  "image",
  "imagesize",
+ "native-tls",
  "raw-window-handle",
  "rusqlite",
  "serde",

@@ -192,7 +192,7 @@ fn allowed(a: &SocketAddr) -> bool {
 }
 
 /// Addresses of the internet, and not of this computer or of a home network.
-fn public(ip: IpAddr) -> bool {
+pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(a) => public4(a),
         IpAddr::V6(a) => {
@@ -220,7 +220,7 @@ fn public4(a: Ipv4Addr) -> bool {
 }
 
 /// With IPv6 the devices at home have addresses of the internet too: those that begin like ours.
-fn neighbour(a: &SocketAddr) -> bool {
+pub(crate) fn neighbour(a: &SocketAddr) -> bool {
     let IpAddr::V6(to) = a.ip() else { return false };
     // Only asks Windows which address it would use: nothing is sent.
     let ours = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).and_then(|s| s.connect(a).and_then(|_| s.local_addr()));
