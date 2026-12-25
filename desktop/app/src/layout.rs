@@ -10,25 +10,29 @@ const END: f32 = 260.0;
 pub enum Mode {
     RightToLeft,
     LeftToRight,
+    Vertical,
     Strip,
 }
 
 impl Mode {
-    /// Stored with the numbers of the Android app (2, one page above the other, is not here yet).
+    /// Same numbers as Android, including the default for unknown values.
     pub fn from_stored(n: i64) -> Mode {
         match n {
             0 => Mode::RightToLeft,
             1 => Mode::LeftToRight,
+            2 => Mode::Vertical,
             _ => Mode::Strip,
         }
     }
+
     pub fn stored(self) -> i64 {
-        match self {
-            Mode::RightToLeft => 0,
-            Mode::LeftToRight => 1,
-            Mode::Strip => 3,
-        }
+        self as i64
     }
+
+    pub fn pairs(self, layout: i32, view: (f32, f32)) -> bool {
+        matches!(self, Self::LeftToRight | Self::RightToLeft) && (layout == 1 || (layout == 2 && view.0 > view.1 && view.1 > 0.0))
+    }
+
     pub fn index(self) -> i32 {
         self as i32
     }
@@ -51,14 +55,17 @@ pub struct Layout {
 }
 
 /// `sizes` has the pixels of each page, when known. `view` is the window, `scale` its pixel density.
-pub fn strip(sizes: &[Option<(u32, u32)>], view: (f32, f32), zoom: f32, scale: f32) -> Layout {
+pub fn strip(sizes: &[Option<(u32, u32)>], view: (f32, f32), zoom: f32, scale: f32, gap: i32, margin: i32) -> Layout {
     // Whole physical pixels everywhere, or thin lines would show between the pieces of a page.
     let snap = |v: f32| (v * scale).round() / scale;
-    let w = snap((STRIP * zoom).min(view.0.max(100.0) * zoom.max(1.0)));
+    let w = snap((STRIP * zoom).min(view.0.max(100.0) * zoom.max(1.0)) * (1.0 - margin as f32 / 50.0));
     let x = snap(((view.0 - w) / 2.0).max(0.0));
     let mut y = 0.0;
     let mut rects = Vec::with_capacity(sizes.len() + 1);
     for s in sizes {
+        if !rects.is_empty() {
+            y = snap(y + gap as f32);
+        }
         let shape = s.map_or(GUESS, |(pw, ph)| ph as f32 / pw as f32);
         let h = snap((w * shape).max(1.0));
         rects.push(Rect { x, y, w, h });
@@ -68,14 +75,61 @@ pub fn strip(sizes: &[Option<(u32, u32)>], view: (f32, f32), zoom: f32, scale: f
     Layout { rects, width: w.max(view.0), height: y + END }
 }
 
-/// One page at a time, as large as it fits.
-pub fn single(size: Option<(u32, u32)>, view: (f32, f32), zoom: f32, scale: f32) -> Layout {
+/// Page numbers stay in reading order. An unknown page is portrait until its header arrives.
+pub fn spread(page: usize, n: usize, pairs: bool, cover: bool, wide: impl Fn(usize) -> bool) -> std::ops::Range<usize> {
+    if page >= n {
+        return n..n;
+    }
+    if !pairs || (cover && page == 0) || wide(page) {
+        return page..page + 1;
+    }
+    let start = usize::from(cover);
+    let run = (start..page).rev().find(|&i| wide(i)).map_or(start, |i| i + 1);
+    let first = page - (page - run) % 2;
+    let pair = first + 1 < n && !wide(first + 1);
+    first..first + 1 + usize::from(pair)
+}
+
+/// Fit the two pages together. Only original size keeps different scan heights.
+pub fn paged(sizes: &[Option<(u32, u32)>], view: (f32, f32), zoom: f32, scale: f32, fit: i32, reverse: bool) -> Layout {
+    if sizes.is_empty() {
+        return Layout { width: view.0, height: view.1, ..Default::default() };
+    }
     let snap = |v: f32| (v * scale).round() / scale;
-    let (pw, ph) = size.map_or((1.0, GUESS), |(w, h)| (w as f32, h as f32));
-    let k = (view.0 / pw).min(view.1 / ph) * zoom;
-    let (w, h) = (snap((pw * k).max(1.0)), snap((ph * k).max(1.0)));
-    let r = Rect { x: snap(((view.0 - w) / 2.0).max(0.0)), y: snap(((view.1 - h) / 2.0).max(0.0)), w, h };
-    Layout { rects: vec![r], width: w.max(view.0), height: h.max(view.1) }
+    let mut rects: Vec<_> = sizes
+        .iter()
+        .map(|size| {
+            let (w, h) = size.map_or((800.0, 800.0 * GUESS), |(w, h)| (w as f32, h as f32));
+            let (w, h) = if fit == 3 { (w, h) } else { (w / h, 1.0) };
+            Rect { w, h, ..Default::default() }
+        })
+        .collect();
+    let width = rects.iter().map(|r| r.w).sum::<f32>();
+    let k = zoom
+        * match fit {
+            1 => view.0 / width,
+            2 => view.1,
+            3 => 1.0 / scale,
+            _ => (view.0 / width).min(view.1),
+        };
+    let (mut width, mut height) = (0.0, view.1);
+    for r in &mut rects {
+        r.w = snap((r.w * k).max(1.0));
+        r.h = snap((r.h * k).max(1.0));
+        width += r.w;
+        height = height.max(r.h);
+    }
+    let mut x = snap(((view.0 - width) / 2.0).max(0.0));
+    for r in &mut rects {
+        r.x = x;
+        r.y = snap((height - r.h) / 2.0);
+        x += r.w;
+    }
+    if reverse && rects.len() == 2 {
+        rects[1].x = rects[0].x;
+        rects[0].x += rects[1].w;
+    }
+    Layout { rects, width: width.max(view.0), height }
 }
 
 impl Layout {
@@ -116,6 +170,73 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn single(size: Option<(u32, u32)>, view: (f32, f32), zoom: f32, scale: f32) -> Layout {
+        paged(&[size], view, zoom, scale, 0, false)
+    }
+
+    fn strip(sizes: &[Option<(u32, u32)>], view: (f32, f32), zoom: f32, scale: f32) -> Layout {
+        super::strip(sizes, view, zoom, scale, 0, 0)
+    }
+
+    #[test]
+    fn pairs_are_stable_from_either_page() {
+        for (n, cover, wide, expected) in [
+            (0, false, vec![], vec![]),
+            (1, true, vec![], vec![0..1]),
+            (1, false, vec![], vec![0..1]),
+            (5, false, vec![], vec![0..2, 2..4, 4..5]),
+            (5, true, vec![], vec![0..1, 1..3, 3..5]),
+            (8, false, vec![1, 4, 5], vec![0..1, 1..2, 2..4, 4..5, 5..6, 6..8]),
+            (7, true, vec![2], vec![0..1, 1..2, 2..3, 3..5, 5..7]),
+        ] {
+            let at = |i| spread(i, n, true, cover, |p| wide.contains(&p));
+            assert_eq!(at(n), n..n);
+            let mut cursor = n;
+            for r in expected.iter().rev() {
+                assert_eq!(&at(cursor - 1), r);
+                assert_eq!(&at(r.start), r);
+                cursor = r.start;
+            }
+            assert_eq!(cursor, 0);
+        }
+    }
+
+    #[test]
+    fn direction_and_swap_only_change_positions() {
+        for mode in [Mode::RightToLeft, Mode::LeftToRight] {
+            assert!(mode.pairs(2, V));
+            assert!(!mode.pairs(2, (800.0, 900.0)));
+            assert!(!mode.pairs(0, V));
+            for swap in [true, false] {
+                let rtl = mode == Mode::RightToLeft;
+                let l = paged(&[Some((500, 1000)), Some((600, 900))], V, 1.0, 1.25, 0, rtl != swap);
+                let (a, b) = (l.rects[0], l.rects[1]);
+                assert_eq!(a.x > b.x, rtl != swap);
+                assert_eq!(a.h, b.h);
+                assert!(((a.x + a.w - b.x).abs().min((b.x + b.w - a.x).abs())) < 0.01);
+            }
+        }
+        assert!(!Mode::Vertical.pairs(1, V));
+        assert!(!Mode::Strip.pairs(1, V));
+        for n in 0..4 {
+            assert_eq!(Mode::from_stored(n).stored(), n);
+        }
+        assert_eq!(Mode::from_stored(99), Mode::Strip);
+    }
+
+    #[test]
+    fn fit_uses_physical_pixels_only_at_original_size() {
+        let sizes = [Some((900, 1800)); 2];
+        let fit = |i| paged(&sizes, V, 1.0, 1.5, i, false);
+        assert_eq!(fit(1).rects[0].w, 600.0);
+        assert_eq!(fit(2).rects[0].h, 800.0);
+        assert_eq!(fit(3).rects[0].h, 1200.0);
+        let l = super::strip(&sizes, V, 1.0, 1.5, 12, 10);
+        assert_eq!(l.rects[0].w, 640.0);
+        assert_eq!(l.rects[1].y, 1292.0);
+        assert_eq!(l.rects[2].y, 2572.0);
+    }
 
     const V: (f32, f32) = (1200.0, 800.0);
 

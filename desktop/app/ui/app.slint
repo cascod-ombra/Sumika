@@ -73,6 +73,11 @@ export component AppWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            if Backend.reader-auto { Backend.reader-advance(false); return accept; }
+            if Backend.reader-panel != 0 {
+                if e.text == Key.Escape { Backend.reader-panel = 0; }
+                return accept;
+            }
             if BackupUi.title != "" {
                 if e.text == Key.Escape { BackupUi.dismiss(); }
                 return accept;

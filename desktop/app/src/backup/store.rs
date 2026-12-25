@@ -5,7 +5,7 @@ use serde_json::json;
 use std::collections::HashMap;
 
 const THEMES: [&str; 6] = ["dark", "indigo", "plum", "white", "pink", "green"];
-const MODES: [(i64, &str); 3] = [(0, "RIGHT_TO_LEFT"), (1, "LEFT_TO_RIGHT"), (3, "LONG_STRIP")];
+const MODES: [(i64, &str); 4] = [(0, "RIGHT_TO_LEFT"), (1, "LEFT_TO_RIGHT"), (2, "VERTICAL"), (3, "LONG_STRIP")];
 
 pub(super) fn mode(name: &str) -> Option<i64> {
     MODES.iter().find(|(_, s)| *s == name).map(|p| p.0)

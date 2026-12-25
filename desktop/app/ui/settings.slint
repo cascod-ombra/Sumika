@@ -200,6 +200,78 @@ component AutoBackups inherits VerticalLayout {
     }
 }
 
+component ReaderSlider inherits Row {
+    in property <string> option;
+    in property <string> unit;
+    in property <int> value;
+    in property <int> low;
+    in property <int> high;
+    in property <int> step: 1;
+    property <int> at: root.low + root.step * round(clamp(touch.mouse-x / touch.width, 0, 1) * (root.high - root.low) / root.step);
+    property <int> shown: touch.pressed ? root.at : root.value;
+    accessible-role: slider; accessible-label: root.title; accessible-value: root.shown;
+    Mid { Text { text: root.shown + root.unit; color: Theme.muted; font-size: 15px; } }
+    Rectangle {
+        width: min(164px, root.width * 0.28);
+        property <float> part: (root.shown - root.low) / (root.high - root.low);
+        Rectangle { height: 4px; background: Theme.elevated; border-radius: 2px; }
+        Rectangle { x: 0; height: 4px; width: parent.width * parent.part; background: Theme.accent; border-radius: 2px; }
+        Rectangle { x: (parent.width - self.width) * parent.part; width: 14px; height: 14px; border-radius: 7px; background: Theme.accent; }
+        touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { Backend.reader-option(root.option, root.at); }
+            }
+        }
+    }
+}
+
+export component ReaderSettings inherits VerticalLayout {
+    in property <bool> series;
+    spacing: 22px;
+    CardGroup {
+        title: "Display";
+        ValueRow {
+            title: "Reading mode";
+            hint: root.series ? "For this series." : "For series where you have not chosen one.";
+            options: ["Right to left", "Left to right", "Vertical pages", "Long strip"];
+            current: root.series ? Backend.reader-mode : Backend.default-mode;
+            picked(i) => { if root.series { Backend.reader-pick-mode(i); } else { Backend.pick-default-mode(i); } }
+        }
+        ValueRow {
+            title: "Page layout"; hint: "In horizontal modes, Automatic pairs pages when the window is wider than it is tall.";
+            options: ["Single page", "Double pages", "Automatic"]; current: Backend.reader-options.layout;
+            picked(i) => { Backend.reader-option("layout", i); }
+        }
+        if Backend.reader-options.layout != 0: SwitchRow { title: "First page alone"; on: Backend.reader-options.cover; changed-to(v) => { Backend.reader-option("cover", v ? 1 : 0); } }
+        if Backend.reader-options.layout != 0: SwitchRow { title: "Swap the two pages"; on: Backend.reader-options.swap; changed-to(v) => { Backend.reader-option("swap", v ? 1 : 0); } }
+        ValueRow {
+            title: "Page scale"; hint: "Applies outside the long strip.";
+            options: ["Fit screen", "Fit width", "Fit height", "Original size"]; current: Backend.reader-options.fit;
+            picked(i) => { Backend.reader-option("fit", i); }
+        }
+        ValueRow { title: "Background"; options: ["Black", "Grey", "White", "Auto"]; current: Backend.reader-options.background; picked(i) => { Backend.reader-option("background", i); } }
+        SwitchRow { title: "Crop borders"; hint: "Remove light or dark edges."; on: Backend.reader-options.crop; changed-to(v) => { Backend.reader-option("crop", v ? 1 : 0); } }
+    }
+    CardGroup {
+        title: "Colours";
+        ReaderSlider { title: "Dim pages"; option: "dim"; value: Backend.reader-options.dim; high: 80; unit: "%"; }
+        SwitchRow { title: "Greyscale"; on: Backend.reader-options.grey; changed-to(v) => { Backend.reader-option("grey", v ? 1 : 0); } }
+        SwitchRow { title: "Invert colours"; on: Backend.reader-options.invert; changed-to(v) => { Backend.reader-option("invert", v ? 1 : 0); } }
+    }
+    CardGroup {
+        title: "Long strip";
+        ReaderSlider { title: "Space between pages"; option: "gap"; value: Backend.reader-options.gap; high: 32; unit: " px"; }
+        ReaderSlider { title: "Side margins"; option: "margin"; value: Backend.reader-options.margin; high: 25; unit: "%"; }
+    }
+    CardGroup {
+        title: "Auto-advance";
+        note: "Start with the play button in the reader. Click or press any key to stop.";
+        ReaderSlider { title: "Long strip speed"; option: "speed"; value: Backend.reader-options.speed; low: 20; high: 400; step: 10; unit: " px/s"; }
+        ReaderSlider { title: "Seconds per page"; option: "seconds"; value: Backend.reader-options.seconds; low: 2; high: 60; unit: " s"; }
+    }
+}
+
 component Downloads inherits VerticalLayout {
     spacing: 22px;
     CardGroup {
@@ -350,9 +422,7 @@ export component SettingsScreen inherits HorizontalLayout {
                     x: 0; y: 0;
                     width: min(720px, right.visible-width - 32px);
                     alignment: start; padding-bottom: 32px;
-                    if root.page == 0: CardGroup {
-                        ValueRow { title: "Reading mode"; hint: "For series where you have not chosen one."; options: ["Right to left", "Left to right", "Long strip"]; current: Backend.default-mode; picked(i) => { Backend.pick-default-mode(i); } }
-                    }
+                    if root.page == 0: ReaderSettings { }
                     if root.page == 1: Watching { }
                     if root.page == 1: Rectangle { height: 22px; }
                     if root.page == 1: CardGroup {

@@ -81,7 +81,7 @@ fn only_compatible_settings_and_media_types_change() {
     let (_dir, mut c) = db();
     store::restore(&mut c, &fixture(), |_| {}).unwrap();
     let json=br#"{"format":"sumika-backup","anime":[{"source":9223372036854775807,"url":"/series","title":"Wrong kind"}],
-        "settings":{"theme_picked":{"s":"unknown"},"reader_mode":{"s":"VERTICAL"},"player_speed":{"f":999},"player_audio_lang":{"s":"file:///bad"}}}"#;
+        "settings":{"theme_picked":{"s":"unknown"},"reader_mode":{"s":"UNKNOWN"},"player_speed":{"f":999},"player_audio_lang":{"s":"file:///bad"}}}"#;
     let b = read(json.as_slice(), LIMIT).unwrap();
     assert!(b.ignored);
     let changes = store::restore(&mut c, &b, |_| {}).unwrap();
@@ -443,4 +443,16 @@ fn categories_have_the_same_limit_in_files_and_in_the_library() {
     assert_eq!((changes.categories, changes.left_out), (MOST - 1, 1));
     assert!(changes.summary().contains("left out"));
     store::snapshot(&mut c, false, |_| {}).unwrap().validate(false).unwrap();
+}
+
+#[test]
+fn vertical_round_trips_for_series_and_default() {
+    let (_dir, mut c) = db();
+    let mut b = fixture();
+    b.manga[0].reader_mode = Some("VERTICAL".into());
+    b.settings = serde_json::from_str(r#"{"reader_mode":{"s":"VERTICAL"}}"#).unwrap();
+    store::restore(&mut c, &b, |_| {}).unwrap();
+    let saved = store::snapshot(&mut c, false, |_| {}).unwrap();
+    assert_eq!(saved.manga[0].reader_mode.as_deref(), Some("VERTICAL"));
+    assert_eq!(serde_json::to_value(saved.settings).unwrap()["reader_mode"]["s"], "VERTICAL");
 }
