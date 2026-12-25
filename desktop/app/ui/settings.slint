@@ -1,6 +1,7 @@
 // Settings, as on Android: a list of pages in three groups, each with its own page. A wide window shows both.
 import { ScrollView } from "std-widgets.slint";
 import { BackupActions } from "backup.slint";
+import { AutoUi } from "autobackup.slint";
 import { TrackSettings, TrackUi } from "tracking.slint";
 import { Theme, Icon, Mark } from "theme.slint";
 import { Icons, Drawing } from "icons.slint";
@@ -183,6 +184,22 @@ component Appearance inherits VerticalLayout {
     }
 }
 
+component AutoBackups inherits VerticalLayout {
+    padding-top: 22px;
+    CardGroup {
+        title: "Automatic backup";
+        note: "Made while Sumika is open. Only the oldest automatic backups are deleted, never other files.";
+        ValueRow { title: "How often"; options: ["Off", "Every day", "Every week"]; current: AutoUi.every; picked(i) => { AutoUi.pick-every(i); } }
+        ValueRow { title: "Backups to keep"; options: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]; current: AutoUi.keep - 1; picked(i) => { AutoUi.pick-keep(i); } }
+        Row {
+            title: "Folder"; hint: AutoUi.folder;
+            if !AutoUi.usual: Mid { Button { small: true; text: "Use the usual one"; clicked => { AutoUi.usual-folder(); } } }
+            Mid { Button { small: true; icon: Icons.folder; text: "Change"; clicked => { AutoUi.change-folder(); } } }
+        }
+        Row { title: "Last backup"; hint: AutoUi.busy ? "Backing up…" : AutoUi.error != "" ? AutoUi.last + " · " + AutoUi.error : AutoUi.last; hint-ink: AutoUi.error != "" && !AutoUi.busy ? Theme.danger : Theme.muted; }
+    }
+}
+
 component Downloads inherits VerticalLayout {
     spacing: 22px;
     CardGroup {
@@ -349,6 +366,7 @@ export component SettingsScreen inherits HorizontalLayout {
                     if root.page == 2: Downloads { }
                     if root.page == 3: Rectangle { border-radius: 20px; background: Theme.card; VerticalLayout { padding: 16px; TrackSettings { } } }
                     if root.page == 4: CardGroup { Row { title: "Library and progress"; hint: "Share a backup with Sumika on Android."; Mid { BackupActions { } } } }
+                    if root.page == 4: AutoBackups { }
                     if root.page == 5: CardGroup { title: "Cache"; note: "It fills again as you read. Downloads are only deleted from their page or from each series."; Row { title: "Page cache"; hint: Backend.cache-size; Mid { Button { small: true; text: "Clear"; clicked => { Backend.clear-cache(); } } } } }
                     if root.page == 6: Appearance { }
                     if root.page == 7: Extensions { }

@@ -5,6 +5,7 @@ mod tachibk;
 #[cfg(test)]
 mod tests;
 
+use crate::categories::MOST;
 use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -32,6 +33,10 @@ pub struct Backup {
     manga: Vec<Series>,
     #[serde(default)]
     anime: Vec<Series>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    categories: Vec<Category>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    anime_categories: Vec<Category>,
     #[serde(default)]
     settings: store::Settings,
     #[serde(skip)]
@@ -74,10 +79,23 @@ struct Series {
     last_read_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_watched_at: Option<i64>,
+    /// The names of its categories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    categories: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     chapters: Vec<Chapter>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     episodes: Vec<Episode>,
+}
+
+/// Android's BCategory.
+#[derive(Default, Deserialize, Serialize)]
+struct Category {
+    name: String,
+    #[serde(default)]
+    order: i32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hidden: bool,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -147,6 +165,11 @@ impl Backup {
         if episodes > 0 {
             counts.push(format!("{episodes} episode{}", if episodes == 1 { "" } else { "s" }));
         }
+        match self.categories.len() + self.anime_categories.len() {
+            0 => {}
+            1 => counts.push("1 category".into()),
+            n => counts.push(format!("{n} categories")),
+        }
         if !counts.is_empty() {
             lines.push(counts.join(" · "));
         }
@@ -189,6 +212,17 @@ impl Backup {
             > MAX_ITEMS
         {
             return Err(COUNT);
+        }
+        if [&self.categories, &self.anime_categories].into_iter().any(|c| c.len() > MOST)
+            || self.manga.iter().chain(&self.anime).any(|m| m.categories.len() > MOST)
+            || self.manga.iter().chain(&self.anime).map(|m| m.categories.len()).sum::<usize>() > MAX_ITEMS
+        {
+            return Err(COUNT);
+        }
+        if self.categories.iter().chain(&self.anime_categories).map(|c| &c.name).any(|s| s.len() > 65536)
+            || self.manga.iter().chain(&self.anime).flat_map(|m| &m.categories).any(|s| s.len() > 65536)
+        {
+            return Err("A category has too much text.");
         }
         for (anime, list) in [(false, &mut self.manga), (true, &mut self.anime)] {
             if restoring {
@@ -266,7 +300,7 @@ fn address(s: &str, skipped: &mut usize) -> bool {
 // Bound containers even inside unknown fields, before allocating the model.
 fn check_json(raw: &[u8]) -> Result<()> {
     let (mut depth, mut containers, mut string, mut escaped) = (0usize, 0usize, false, false);
-    // At depth three every object could be a series. Allow room for settings and categories too.
+    // At depth three every object could be a series or a category. Allow room for settings too.
     let mut candidates = 0;
     for &c in raw {
         if string {
@@ -291,7 +325,7 @@ fn check_json(raw: &[u8]) -> Result<()> {
                     }
                     if c == b'{' && depth == 3 {
                         candidates += 1;
-                        if candidates > 2 * MAX_SERIES {
+                        if candidates > 2 * (MAX_SERIES + MOST) {
                             return Err(COUNT);
                         }
                     }
@@ -337,6 +371,19 @@ fn read(file: impl Read, limit: usize) -> Result<Backup> {
     };
     b.validate(true)?;
     Ok(b)
+}
+
+/// The library and the shared settings in one file, for the automatic backups.
+pub(crate) fn write_library(library: &Path, to: &Path) -> Result<()> {
+    let mut b = store::snapshot(&mut dialog::open_db(library)?, false, |_| {})
+        .map_err(|_| "Could not read the library or it exceeds the backup limits.")?;
+    b.validate(false)?;
+    save(to, &b, false)
+}
+
+/// "3 Dec 2026" in the time of this PC; nothing for 0.
+pub(crate) fn day(ms: i64) -> Option<String> {
+    dialog::local_day(ms)
 }
 
 fn save(path: &Path, b: &Backup, other: bool) -> Result<()> {

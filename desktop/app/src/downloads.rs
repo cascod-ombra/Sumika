@@ -14,7 +14,7 @@ use std::rc::Rc;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
 use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
-use windows::core::w;
+use windows::core::HSTRING;
 
 /// Whatever the setting, one source works on two at most: each makes one request at a time.
 const SAME_SOURCE: usize = 2;
@@ -766,7 +766,7 @@ impl App {
         let data = self.paths.data.clone();
         // Its own thread: the window keeps drawing under the dialog.
         std::thread::spawn(move || {
-            let got = choose_folder(parent).map(|f| f.map(|f| usable(&f, &data).map(|_| f)));
+            let got = choose_folder(parent, "Folder for downloads").map(|f| f.map(|f| usable(&f, &data).map(|_| f)));
             post(move |a| {
                 a.downs.picking = false;
                 match got {
@@ -818,7 +818,7 @@ pub fn usable(dir: &Path, data: &Path) -> Result<(), String> {
 }
 
 /// The dialog of Windows. Nothing when it is closed without choosing.
-fn choose_folder(parent: isize) -> Result<Option<PathBuf>, String> {
+pub(crate) fn choose_folder(parent: isize, title: &str) -> Result<Option<PathBuf>, String> {
     let err = |e: windows::core::Error| format!("The dialog to choose a folder did not open. {}", e.message());
     // SAFETY: COM is started and ended on this thread, and everything made of it goes in between.
     unsafe {
@@ -826,7 +826,7 @@ fn choose_folder(parent: isize) -> Result<Option<PathBuf>, String> {
         let r = (|| {
             let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(err)?;
             d.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR).map_err(err)?;
-            d.SetTitle(w!("Folder for downloads")).map_err(err)?;
+            d.SetTitle(&HSTRING::from(title)).map_err(err)?;
             if d.Show(Some(HWND(parent as *mut _))).is_err() {
                 return Ok(None);
             }

@@ -1,6 +1,7 @@
 use super::*;
 use rusqlite::Connection;
 use serde_json::json;
+use std::io::Read;
 
 fn db() -> (tempfile::TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
@@ -227,7 +228,7 @@ fn sheets_omit_zero_counts_and_describe_changes() {
         updated: 1,
         unchanged: 3,
         settings: 5,
-        conflicts: 0,
+        ..Default::default()
     };
     assert_eq!(changed.summary(), "2 series added\n1 updated\n3 already up to date\n5 settings changed");
     assert_eq!(
@@ -331,4 +332,115 @@ fn accounts_and_links_stay_out() {
     store::restore(&mut c, &fixture(), |_| {}).unwrap();
     let a = track::account(&c, track::Service::Mal).unwrap();
     assert_eq!(track::link_of(&c, id, &a).unwrap().remote, 88_002);
+}
+
+/// A library with categories of both kinds, one of them hidden on the phone, and one empty.
+fn shelved() -> (tempfile::TempDir, Connection) {
+    let (dir, mut c) = db();
+    store::restore(&mut c, &fixture(), |_| {}).unwrap();
+    c.execute_batch(
+        "INSERT INTO category(anime,name,sort,hidden) VALUES(0,'Later',1,0),(0,'Favourites',0,1),(0,'Empty',2,0),(1,'Later',0,0);
+         INSERT INTO manga_category SELECT m.id,k.id FROM manga m JOIN category k ON k.anime=m.anime WHERE k.name!='Empty';",
+    )
+    .unwrap();
+    (dir, c)
+}
+
+fn links(c: &Connection) -> Vec<String> {
+    c.prepare("SELECT m.url||' '||k.anime||' '||k.name FROM manga_category l JOIN manga m ON m.id=l.manga JOIN category k ON k.id=l.category ORDER BY 1")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+#[test]
+fn categories_go_to_a_file_and_back() {
+    let (dir, mut c) = shelved();
+    let file = dir.path().join("copy.sumika");
+    save(&file, &store::snapshot(&mut c, false, |_| {}).unwrap(), false).unwrap();
+    // The names Android's Backup.kt reads.
+    let mut raw = String::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(&file).unwrap()).read_to_string(&mut raw).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(v["categories"], json!([{"name":"Favourites","order":0,"hidden":true},{"name":"Later","order":1},{"name":"Empty","order":2}]));
+    assert_eq!(v["animeCategories"], json!([{"name":"Later","order":0}]));
+    assert_eq!(v["manga"][0]["categories"], json!(["Favourites", "Later"]));
+    assert_eq!(v["anime"][0]["categories"], json!(["Later"]));
+    let b = read(std::fs::File::open(&file).unwrap(), LIMIT).unwrap();
+    assert!(!b.ignored && b.summary().contains("4 categories"));
+    let (_dir, mut other) = db();
+    let changes = store::restore(&mut other, &b, |_| {}).unwrap();
+    assert_eq!((changes.added, changes.categories, changes.left_out), (2, 4, 0));
+    assert_eq!(links(&other), links(&c));
+    let hidden: String = other.query_row("SELECT name FROM category WHERE hidden", [], |r| r.get(0)).unwrap();
+    assert_eq!(hidden, "Favourites");
+    let before = other.total_changes();
+    assert_eq!(store::restore(&mut other, &b, |_| {}).unwrap().summary(), "Everything was already here.");
+    assert_eq!(before, other.total_changes());
+}
+
+#[test]
+fn restoring_merges_categories_by_name_and_removes_nothing() {
+    let (_dir, mut c) = shelved();
+    let before = links(&c);
+    // As Android writes it: hidden left out, names as typed there.
+    let raw = json!({"format": FORMAT,
+        "categories":[{"name":" favourites ","order":5},{"name":"New","order":1},{"name":"NEW","order":2},{"name":"  ","order":3}],
+        "manga":[{"source":i64::MAX,"url":"/series","title":"A","categories":["FAVOURITES","new","Nowhere",""]}]});
+    let b = read(raw.to_string().as_bytes(), LIMIT).unwrap();
+    assert!(!b.ignored);
+    let changes = store::restore(&mut c, &b, |_| {}).unwrap();
+    assert_eq!((changes.categories, changes.updated), (1, 1));
+    assert_eq!(changes.summary(), "1 updated\n1 category added");
+    let mut want = before;
+    want.push("/series 0 New".into());
+    want.sort();
+    assert_eq!(links(&c), want);
+}
+
+#[test]
+fn a_backup_from_before_categories_still_loads_and_leaves_them() {
+    let (_dir, mut c) = shelved();
+    let before = links(&c);
+    let b = read(serde_json::to_vec(&fixture()).unwrap().as_slice(), LIMIT).unwrap();
+    assert!(b.categories.is_empty() && b.manga[0].categories.is_empty());
+    assert!(!String::from_utf8(serde_json::to_vec(&b).unwrap()).unwrap().contains("ategories"));
+    let changes = store::restore(&mut c, &b, |_| {}).unwrap();
+    assert_eq!((changes.categories, changes.unchanged), (0, 2));
+    assert_eq!(links(&c), before);
+}
+
+#[test]
+fn categories_go_through_the_other_apps_file() {
+    let (dir, mut c) = shelved();
+    let file = dir.path().join("copy.tachibk");
+    let b = store::snapshot(&mut c, true, |_| {}).unwrap();
+    assert!(b.anime_categories.is_empty());
+    save(&file, &b, true).unwrap();
+    let back = read(std::fs::File::open(&file).unwrap(), LIMIT).unwrap();
+    assert_eq!(back.categories.iter().map(|k| (k.name.as_str(), k.order)).collect::<Vec<_>>(), [("Favourites", 0), ("Later", 1), ("Empty", 2)]);
+    assert_eq!(back.manga[0].categories, ["Favourites", "Later"]);
+    // Places written one after the other are read too.
+    let pb = [10, 9, 8, 2, 18, 1, b'x', 138, 1, 1, 0, 18, 3, 10, 1, b'K'];
+    let b = read(pb.as_slice(), LIMIT).unwrap();
+    assert_eq!((b.manga[0].categories.clone(), b.categories.len()), (vec!["K".to_string()], 1));
+}
+
+#[test]
+fn categories_have_the_same_limit_in_files_and_in_the_library() {
+    let many = |n: usize| {
+        let all: Vec<_> = (0..n).map(|i| json!({"name": i.to_string(), "order": i})).collect();
+        read(json!({"format": FORMAT, "categories": all}).to_string().as_bytes(), LIMIT)
+    };
+    assert_eq!(many(MOST + 1).err(), Some(COUNT));
+    let b = many(MOST).unwrap();
+    // Those there is no room for are said, the rest is restored.
+    let (_dir, mut c) = db();
+    c.execute_batch("INSERT INTO category(anime,name,sort) VALUES(0,'Mine',0)").unwrap();
+    let changes = store::restore(&mut c, &b, |_| {}).unwrap();
+    assert_eq!((changes.categories, changes.left_out), (MOST - 1, 1));
+    assert!(changes.summary().contains("left out"));
+    store::snapshot(&mut c, false, |_| {}).unwrap().validate(false).unwrap();
 }

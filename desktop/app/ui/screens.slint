@@ -1,3 +1,4 @@
+import { ShelfUi, CategoryChips } from "categories.slint";
 import { ListView } from "std-widgets.slint";
 import { TrackUi } from "tracking.slint";
 import { Theme, Icon } from "theme.slint";
@@ -197,10 +198,16 @@ component LibraryGrid inherits VerticalLayout {
             mark: Backend.library-sort == 1 ? (Backend.library-up ? "A to Z" : "Z to A") : Backend.library-up ? "Lowest first" : "Highest first";
             picked(i) => { Backend.library-pick-sort(i); }
         }
+        if Backend.library-size > 0: Button {
+            small: true; horizontal-stretch: 0; icon: Icons.tag; accessible-label: "Categories";
+            text: root.width > 860px ? "Categories" : "";
+            clicked => { ShelfUi.manage(); }
+        }
         Rectangle { horizontal-stretch: 1; }
         Button { small: true; horizontal-stretch: 0; icon: Icons.updates; primary: Backend.updates-new > 0; text: Backend.updates-new > 0 ? "Updates · " + Backend.updates-new : "Updates"; clicked => { Backend.library-open-page(1); } }
         Button { small: true; horizontal-stretch: 0; icon: Icons.history; text: "History"; clicked => { Backend.library-open-page(2); } }
     }
+    if Backend.library-size > 0 && ShelfUi.chips.length > 0: CategoryChips { }
     if Backend.library-size == 0: Notice {
         vertical-stretch: 1;
         icon: Icons.library;
@@ -209,7 +216,7 @@ component LibraryGrid inherits VerticalLayout {
         action: "Open Explore";
         clicked => { Backend.go-tab(1); }
     }
-    if Backend.library-size > 0 && Backend.library-shown == 0: Notice { vertical-stretch: 1; icon: Icons.search; title: Backend.library-filter == 0 ? "No series match this search" : "No series like this"; }
+    if Backend.library-size > 0 && Backend.library-shown == 0: Notice { vertical-stretch: 1; icon: Icons.search; title: ShelfUi.chosen != 0 && Backend.library-words == "" && Backend.library-filter == 0 ? "No series in this category" : Backend.library-filter == 0 ? "No series match this search" : "No series like this"; }
     if Backend.library-shown > 0: HorizontalLayout {
         padding-left: 32px;
         vertical-stretch: 1;
@@ -619,6 +626,10 @@ export component SeriesScreen inherits Rectangle {
                                 label: Backend.series.favorite ? "Remove from library" : "Add to library";
                                 clicked => { Backend.series-favorite(); }
                             }
+                        }
+                        if Backend.series.favorite: Rectangle {
+                            width: 44px; border-radius: 18px; background: Theme.elevated;
+                            IconButton { icon: Icons.tag; label: "Categories"; clicked => { ShelfUi.pick(); } }
                         }
                     }
                     if Backend.series.description != "": Text { text: Backend.series.description; color: Theme.muted; font-size: 14px; wrap: word-wrap; }

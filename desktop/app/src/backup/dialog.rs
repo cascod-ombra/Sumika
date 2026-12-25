@@ -83,7 +83,7 @@ fn choose(owner: isize, save: bool) -> windows::core::Result<Option<PathBuf>> {
     }
 }
 
-fn open_db(path: &Path) -> Result<Connection> {
+pub(super) fn open_db(path: &Path) -> Result<Connection> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_| "Could not open the library.")?;
     c.busy_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| "Could not open the library.")?;

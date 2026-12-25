@@ -39,7 +39,7 @@ export component Button inherits Rectangle {
             alignment: center;
             Icon { icon: root.icon; size: root.small ? 16px : 20px; tint: root.ink; }
         }
-        Text {
+        if root.text != "": Text {
             text: root.text;
             color: root.ink;
             font-size: root.small ? 13px : 15px;

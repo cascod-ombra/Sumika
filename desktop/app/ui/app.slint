@@ -9,7 +9,9 @@ import { Button } from "parts.slint";
 import { AboutSheet } from "about.slint";
 import { BackupUi, BackupSheet } from "backup.slint";
 import { TrackUi, TrackSheet, LeaveSheet } from "tracking.slint";
-export { Theme, Backend, Player, BackupUi, TrackUi }
+import { ShelfUi, CategorySheet } from "categories.slint";
+import { AutoUi } from "autobackup.slint";
+export { Theme, Backend, Player, BackupUi, TrackUi, ShelfUi, AutoUi }
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -64,6 +66,10 @@ export component AppWindow inherits Window {
     changed repo-step => { if self.repo-step != 1 { keys.focus(); } }
     property <bool> finding: TrackUi.open && !TrackUi.linked && TrackUi.tabs.length > 0;
     changed finding => { if !self.finding { keys.focus(); } }
+    property <int> shelf-sheet: ShelfUi.sheet;
+    changed shelf-sheet => { keys.focus(); }
+    property <bool> renaming: ShelfUi.renaming != 0;
+    changed renaming => { if !self.renaming { keys.focus(); } }
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -77,6 +83,7 @@ export component AppWindow inherits Window {
                 else if Backend.about { Backend.about = false; }
                 else if TrackUi.leaving >= 0 { TrackUi.leaving = -1; }
                 else if TrackUi.open { TrackUi.close(); }
+                else if ShelfUi.sheet > 0 { ShelfUi.close(); }
                 else if Backend.settings-sheet { Backend.close-settings(); }
                 else if Backend.filter-sheet { Backend.filter-sheet = false; }
                 else if Backend.repo-sheet > 0 { Backend.repo-sheet = 0; }
@@ -106,7 +113,7 @@ export component AppWindow inherits Window {
                 if e.text == " " { return Backend.reader-key(e.modifiers.shift ? "pageup" : "pagedown") ? accept : reject; }
                 return Backend.reader-key(e.text) ? accept : reject;
             }
-            if e.text == Key.Backspace && !Backend.filter-sheet && !Backend.settings-sheet && Backend.repo-sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { if root.in-page { Backend.settings-list = true; } else { Backend.back(); } return accept; }
+            if e.text == Key.Backspace && !Backend.filter-sheet && !Backend.settings-sheet && Backend.repo-sheet == 0 && ShelfUi.sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { if root.in-page { Backend.settings-list = true; } else { Backend.back(); } return accept; }
             reject
         }
         if !Backend.reader-open && !Player.open: HorizontalLayout {
@@ -157,6 +164,7 @@ export component AppWindow inherits Window {
         if Backend.settings-sheet: SourceSheet { width: 100%; height: 100%; }
         if Backend.filter-sheet: FilterSheet { width: 100%; height: 100%; }
         if Backend.about: AboutSheet { width: 100%; height: 100%; }
+        if ShelfUi.sheet > 0: CategorySheet { width: 100%; height: 100%; }
         if TrackUi.open: TrackSheet { width: 100%; height: 100%; }
         if TrackUi.leaving >= 0: LeaveSheet { width: 100%; height: 100%; }
         if BackupUi.title != "": BackupSheet { width: 100%; height: 100%; }

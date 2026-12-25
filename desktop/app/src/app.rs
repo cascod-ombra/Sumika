@@ -104,6 +104,8 @@ struct Series {
 }
 
 pub struct App {
+    pub shelves: crate::categories::Shelves,
+    pub auto: crate::autobackup::AutoBackup,
     pub pending_backup: Option<crate::backup::Backup>,
     pub ui: AppWindow,
     pub paths: Arc<Paths>,
@@ -184,6 +186,8 @@ impl App {
         let covers: Rc<RefCell<Covers>> = Default::default();
         App {
             pending_backup: None,
+            shelves: Default::default(),
+            auto: Default::default(),
             host: Host::new(paths.clone()),
             library_grid: GridModel::new(covers.clone()),
             catalog_grid: GridModel::new(covers.clone()),
@@ -279,6 +283,8 @@ impl App {
         self.begin_follow();
         self.begin_find();
         self.begin_filters();
+        self.begin_categories();
+        self.begin_auto_backup();
         // The window told its sizes before anyone was listening.
         let (columns, cell) = (self.b().get_columns() as usize, self.b().get_cell() * self.ui.window().scale_factor());
         self.set_tiles(columns, cell.round() as u32);
@@ -867,7 +873,8 @@ impl App {
 
     pub fn show_library(&self) {
         let q = &self.library_query;
-        let mine: Vec<Manga> = self.library.iter().filter(|m| m.anime == self.anime).cloned().collect();
+        let mut mine: Vec<Manga> = self.library.iter().filter(|m| m.anime == self.anime).cloned().collect();
+        self.shelve(&mut mine);
         let shown: Vec<Entry> = crate::follow::arrange(mine, self.follow.filter, self.follow.sort, self.follow.up)
             .iter()
             .filter(|m| q.is_empty() || m.title.to_lowercase().contains(q.trim()) || m.author.to_lowercase().contains(q.trim()))
@@ -1650,6 +1657,9 @@ impl App {
         }
         self.found_kept(&m.source, &m.url, !m.favorite);
         self.toast(if m.favorite { "Removed from your library" } else { "Added to your library" });
+        if !m.favorite {
+            self.offer_shelves(m.anime);
+        }
     }
 }
 

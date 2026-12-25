@@ -1,0 +1,15 @@
+/// Backups made by themselves while the app is open: what Settings shows of them.
+export global AutoUi {
+    /// Off, every day, every week.
+    in property <int> every;
+    in property <int> keep: 3;
+    in property <string> folder;
+    in property <bool> usual: true;
+    in property <string> last;
+    in property <string> error;
+    in property <bool> busy;
+    callback pick-every(int);
+    callback pick-keep(int);
+    callback change-folder();
+    callback usual-folder();
+}

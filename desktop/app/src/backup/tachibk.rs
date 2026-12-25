@@ -7,7 +7,7 @@ fn text(bytes: &[u8]) -> Result<String> {
     std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| INVALID)
 }
 
-// Categories, sources and tracking are not imported, but a truncated record still invalidates the file.
+// Sources and tracking are not imported, but a truncated record still invalidates the file.
 fn skip_record(bytes: &[u8], count: &mut usize) -> Result<()> {
     *count += 1;
     if *count > MAX_ITEMS {
@@ -17,6 +17,42 @@ fn skip_record(bytes: &[u8], count: &mut usize) -> Result<()> {
         f.map_err(|_| INVALID)?;
     }
     Ok(())
+}
+
+/// OCategory: a name and a place; series point at the place.
+fn category(bytes: &[u8]) -> Result<Category> {
+    let mut c = Category::default();
+    for field in fields(bytes) {
+        match field.map_err(|_| INVALID)? {
+            (1, Wire::Bytes(v)) => c.name = text(v)?,
+            (2, Wire::Int(n)) => c.order = i32::try_from(n as i64).map_err(|_| INVALID)?,
+            (1 | 2, _) => return Err(INVALID),
+            // Flags of the other apps' library screen.
+            _ => {}
+        }
+    }
+    Ok(c)
+}
+
+/// Numbers written one after the other in one field.
+fn packed(bytes: &[u8]) -> Result<Vec<u64>> {
+    let (mut all, mut n, mut shift) = (Vec::new(), 0u64, 0);
+    for &b in bytes {
+        if shift > 63 {
+            return Err(INVALID);
+        }
+        n |= u64::from(b & 127) << shift;
+        if b < 128 {
+            all.push(n);
+            (n, shift) = (0, 0);
+        } else {
+            shift += 7;
+        }
+    }
+    if shift > 0 {
+        return Err(INVALID);
+    }
+    Ok(all)
 }
 
 fn chapter(bytes: &[u8], ignored: &mut bool) -> Result<Chapter> {
@@ -53,14 +89,22 @@ fn history(bytes: &[u8], ignored: &mut bool) -> Result<(String, i64)> {
 pub(super) fn decode(raw: &[u8]) -> Result<Backup> {
     let mut b = Backup::new();
     let (mut chapters, mut histories, mut series) = (0, 0, 0);
-    let mut categories = false;
     let mut skipped_records = 0;
+    // The places of the categories of each series: their names may come later in the file.
+    let mut shelved: Vec<Vec<u64>> = Vec::new();
+    let mut links = 0;
     for field in fields(raw) {
         let bytes = match field.map_err(|_| INVALID)? {
             (1, Wire::Bytes(v)) => v,
-            (tag @ (2 | 101), Wire::Bytes(v)) => {
+            (2, Wire::Bytes(v)) => {
+                if b.categories.len() >= MOST {
+                    return Err(COUNT);
+                }
+                b.categories.push(category(v)?);
+                continue;
+            }
+            (101, Wire::Bytes(v)) => {
                 skip_record(v, &mut skipped_records)?;
-                categories |= tag == 2;
                 b.ignored = true;
                 continue;
             }
@@ -80,6 +124,7 @@ pub(super) fn decode(raw: &[u8]) -> Result<Backup> {
         };
         let mut dates = HashMap::new();
         let mut genres = Vec::new();
+        let mut places = Vec::new();
         for f in fields(bytes) {
             match f.map_err(|_| INVALID)? {
                 (1, Wire::Int(n)) => m.source = n as i64,
@@ -103,6 +148,8 @@ pub(super) fn decode(raw: &[u8]) -> Result<Backup> {
                     }
                     m.chapters.push(chapter(v, &mut b.ignored)?);
                 }
+                (17, Wire::Int(n)) => places.push(n),
+                (17, Wire::Bytes(v)) => places.extend(packed(v)?),
                 (18, Wire::Bytes(v)) => {
                     skip_record(v, &mut skipped_records)?;
                     b.ignored = true;
@@ -117,7 +164,7 @@ pub(super) fn decode(raw: &[u8]) -> Result<Backup> {
                     m.last_read_at = Some(m.last_read_at.unwrap_or(0).max(at));
                     dates.insert(url, at);
                 }
-                (1..=9 | 13 | 16 | 18 | 100 | 104, _) => return Err(INVALID),
+                (1..=9 | 13 | 16..=18 | 100 | 104, _) => return Err(INVALID),
                 _ => b.ignored = true,
             }
         }
@@ -127,9 +174,18 @@ pub(super) fn decode(raw: &[u8]) -> Result<Backup> {
         for c in &mut m.chapters {
             c.last_read_at = dates.get(&c.url).copied().unwrap_or(0);
         }
+        links += places.len();
+        if places.len() > MOST || links > MAX_ITEMS {
+            return Err(COUNT);
+        }
+        shelved.push(places);
         b.manga.push(m);
     }
-    if series == 0 && !categories {
+    let names: HashMap<u64, &str> = b.categories.iter().map(|c| (c.order as u64, c.name.as_str())).collect();
+    for (m, places) in b.manga.iter_mut().zip(shelved) {
+        m.categories = places.iter().filter_map(|p| names.get(p).map(|n| n.to_string())).collect();
+    }
+    if series == 0 && b.categories.is_empty() {
         return Err("This file is empty or is not a supported backup.");
     }
     Ok(b)
@@ -164,6 +220,18 @@ pub(super) fn write(mut out: impl Write, b: &Backup) -> Result<()> {
         return Err("Add manga to your library before exporting a manga backup.");
     }
     let mut size = 0;
+    // Each category gets a place of its own, as the other apps want, in the order shown here.
+    let mut shelves: Vec<&Category> = b.categories.iter().collect();
+    shelves.sort_by_cached_key(|c| (c.order, c.name.to_lowercase()));
+    for (place, c) in shelves.iter().enumerate() {
+        let mut row = Message::default();
+        row.bytes(1, &c.name);
+        row.int(2, place as i64);
+        let mut record = Message::default();
+        record.bytes(2, row.0);
+        size += record.0.len();
+        out.write_all(&record.0).map_err(|_| SAVE)?;
+    }
     for m in &b.manga {
         let mut row = Message::default();
         row.int(1, m.source);
@@ -179,6 +247,11 @@ pub(super) fn write(mut out: impl Write, b: &Backup) -> Result<()> {
         }
         row.int(8, m.status.into());
         row.int(13, m.date_added);
+        for name in &m.categories {
+            if let Some(place) = shelves.iter().position(|c| c.name == *name) {
+                row.int(17, place as i64);
+            }
+        }
         row.int(100, 1);
         for c in &m.chapters {
             let mut item = Message::default();

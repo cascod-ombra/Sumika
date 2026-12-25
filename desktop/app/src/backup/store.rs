@@ -1,6 +1,8 @@
 use super::*;
+use crate::categories::tidy;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::json;
+use std::collections::HashMap;
 
 const THEMES: [&str; 6] = ["dark", "indigo", "plum", "white", "pink", "green"];
 const MODES: [(i64, &str); 3] = [(0, "RIGHT_TO_LEFT"), (1, "LEFT_TO_RIGHT"), (3, "LONG_STRIP")];
@@ -90,6 +92,21 @@ pub(super) fn snapshot(db: &mut Connection, other: bool, progress: impl Fn(usize
     if !other {
         b.settings = Settings::load(&tx)?;
     }
+    let mut shelves = tx.prepare("SELECT name,sort,hidden,anime FROM category ORDER BY sort, name COLLATE NOCASE, id")?;
+    let mut rows = shelves.query([])?;
+    while let Some(r) = rows.next()? {
+        let shelf = Category { name: r.get(0)?, order: r.get::<_, i64>(1)?.clamp(0, i32::MAX.into()) as i32, hidden: r.get(2)? };
+        match r.get::<_, bool>(3)? {
+            false => b.categories.push(shelf),
+            // The other apps' file is for manga only.
+            true if !other => b.anime_categories.push(shelf),
+            true => {}
+        }
+    }
+    let mut shelved = tx.prepare(
+        "SELECT c.name FROM manga_category l JOIN category c ON c.id=l.category
+         WHERE l.manga=?1 AND c.anime=?2 ORDER BY c.sort, c.name COLLATE NOCASE, c.id",
+    )?;
     let mut series = tx.prepare(
         "SELECT id,source,url,title,cover,author,artist,description,genres,status,favorite,added,mode,anime
          FROM manga m WHERE favorite OR EXISTS(SELECT 1 FROM chapter WHERE manga=m.id AND (read OR read_at>0 OR page>0))
@@ -127,6 +144,7 @@ pub(super) fn snapshot(db: &mut Connection, other: bool, progress: impl Fn(usize
             favorite,
             date_added: r.get(11)?,
             reader_mode: if anime { None } else { r.get::<_, Option<i64>>(12)?.and_then(mode_name) },
+            categories: shelved.query_map(params![r.get::<_, i64>(0)?, anime], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?,
             ..Series::default()
         };
         let mut children = items.query(params![r.get::<_, i64>(0)?, other])?;
@@ -192,13 +210,16 @@ pub(super) struct Changes {
     pub unchanged: usize,
     pub settings: usize,
     pub conflicts: usize,
+    /// Categories made, and those there was no room for.
+    pub categories: usize,
+    pub left_out: usize,
 }
 
 impl Changes {
     pub(super) fn summary(&self) -> String {
         let mut lines = Vec::new();
-        if self.added == 0 && self.updated == 0 && self.settings == 0 {
-            if self.conflicts == 0 {
+        if self.added == 0 && self.updated == 0 && self.settings == 0 && self.categories == 0 {
+            if self.conflicts == 0 && self.left_out == 0 {
                 return "Everything was already here.".into();
             }
             lines.push("Nothing was restored.".into());
@@ -207,6 +228,7 @@ impl Changes {
             (self.added, "series added"),
             (self.updated, "updated"),
             (self.unchanged, "already up to date"),
+            (self.categories, if self.categories == 1 { "category added" } else { "categories added" }),
             (self.settings, if self.settings == 1 { "setting changed" } else { "settings changed" }),
         ] {
             if n > 0 {
@@ -216,8 +238,39 @@ impl Changes {
         if self.conflicts > 0 {
             lines.push(format!("Skipped {} series with a conflicting media type.", self.conflicts));
         }
+        if self.left_out > 0 {
+            lines.push(format!("Some categories were left out: there can be at most {MOST}."));
+        }
         lines.join("\n")
     }
+}
+
+/// The categories of one kind, by name without case: those here, and those of the file that are not. Android
+/// matches them by their exact name; here names differing only in case are one category, as when they are typed.
+fn shelve(tx: &Connection, anime: bool, file: &[Category], changes: &mut Changes) -> rusqlite::Result<HashMap<String, i64>> {
+    let mut all = HashMap::new();
+    let mut here = tx.prepare("SELECT id,name FROM category WHERE anime=?1")?;
+    let mut rows = here.query([anime])?;
+    while let Some(r) = rows.next()? {
+        all.insert(r.get::<_, String>(1)?.to_lowercase(), r.get(0)?);
+    }
+    let mut new: Vec<&Category> = file.iter().collect();
+    new.sort_by_key(|c| c.order);
+    for c in new {
+        let Some(name) = tidy(&c.name) else { continue };
+        let key = name.to_lowercase();
+        if all.contains_key(&key) {
+            continue;
+        }
+        if all.len() >= MOST {
+            changes.left_out += 1;
+            continue;
+        }
+        tx.execute("INSERT INTO category(anime,name,sort,hidden) VALUES(?1,?2,?3,?4)", params![anime, name, c.order.max(0), c.hidden])?;
+        all.insert(key, tx.last_insert_rowid());
+        changes.categories += 1;
+    }
+    Ok(all)
 }
 
 pub(super) fn restore(db: &mut Connection, b: &Backup, progress: impl Fn(usize)) -> rusqlite::Result<Changes> {
@@ -242,8 +295,11 @@ pub(super) fn restore(db: &mut Connection, b: &Backup, progress: impl Fn(usize))
                 page=CASE WHEN ?10>read_at THEN ?8 ELSE page END, pages=max(pages,?9), read_at=max(read_at,?10)
              WHERE read<?7 OR pages<?9 OR read_at<?10",
         )?;
+        // Links are only ever added: what is here stays where it is.
+        let mut link = tx.prepare("INSERT OR IGNORE INTO manga_category VALUES(?1,?2)")?;
         let mut done = 0;
-        for (anime, list) in [(false, &b.manga), (true, &b.anime)] {
+        for (anime, list, shelves) in [(false, &b.manga, &b.categories), (true, &b.anime, &b.anime_categories)] {
+            let shelves = shelve(&tx, anime, shelves, &mut changes)?;
             for m in list {
                 let source = m.source.to_string();
                 let existing: Option<(i64, bool)> = lookup.query_row(params![source, m.url], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -311,6 +367,11 @@ pub(super) fn restore(db: &mut Connection, b: &Backup, progress: impl Fn(usize))
                     done += 1;
                     if done % 5000 == 0 {
                         progress(done);
+                    }
+                }
+                for name in m.categories.iter().filter_map(|n| tidy(n)) {
+                    if let Some(shelf) = shelves.get(&name.to_lowercase()) {
+                        changed |= link.execute(params![id, shelf])? > 0;
                     }
                 }
                 if existing.is_none() {

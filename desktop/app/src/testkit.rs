@@ -266,6 +266,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "chapters": b.get_chapters().iter().map(|c| serde_json::json!([c.id, c.name.as_str(), c.down, c.part, c.read])).collect::<Vec<_>>(),
             });
             return serde_json::json!({
+                "shelves": crate::categories::state(ui), "auto": crate::autobackup::state(ui),
                 "downs": downs, "player": player, "anime": b.get_anime(), "tab": b.get_tab(), "catalog": b.get_catalog_open(), "series": b.get_series_open(), "reader": b.get_reader_open(),
                 "toast": b.get_toast().as_str(), "sources": b.get_sources().row_count(), "extensions": b.get_extensions().row_count(),
                 "extLoading": b.get_ext_loading(), "extError": b.get_ext_error().as_str(),
@@ -294,7 +295,11 @@ fn run(ui: &AppWindow, line: &str) -> String {
             })
             .to_string();
         }
-        _ => return "unknown command".into(),
+        _ => {
+            return crate::categories::testkit(ui, cmd, rest)
+                .or_else(|| crate::autobackup::testkit(ui, cmd, rest))
+                .unwrap_or_else(|| "unknown command".into());
+        }
     }
     "ok".into()
 }

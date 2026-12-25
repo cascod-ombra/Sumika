@@ -173,9 +173,18 @@ const FOUND: &str = "
 ALTER TABLE chapter ADD COLUMN found INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX chapter_found ON chapter(found) WHERE found > 0;
 ";
+/// Since version 7: categories, apart for manga and anime as on Android. A number is never given again, so what
+/// was chosen cannot turn into something else. `hidden` is only carried for backups: nothing is hidden here.
+const CATEGORIES: &str = "
+CREATE TABLE category(id INTEGER PRIMARY KEY AUTOINCREMENT, anime INTEGER NOT NULL, name TEXT NOT NULL,
+  sort INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE manga_category(manga INTEGER NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+  category INTEGER NOT NULL REFERENCES category(id) ON DELETE CASCADE, PRIMARY KEY(manga, category));
+CREATE INDEX manga_category_category ON manga_category(category);
+";
 /// A chapter this much older than the last look at its series is not new: the site had only left it out.
 const LATE: i64 = 14 * 86_400_000;
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 
 const MANGA: &str = "m.id, m.source, m.url, m.title, m.cover, m.author, m.artist, m.description, m.genres, m.status, m.memo, m.favorite, m.fetched, m.mode, m.anime";
 /// The chapters of a series `c`: those the source lists, and those saved here even if it no longer does.
@@ -255,7 +264,10 @@ impl Db {
             if version < 5 {
                 t.execute_batch(TRACKING)?;
             }
-            t.execute_batch(FOUND)?;
+            if version < 6 {
+                t.execute_batch(FOUND)?;
+            }
+            t.execute_batch(CATEGORIES)?;
             t.pragma_update(None, "user_version", VERSION)?;
             t.commit()?;
             Ok(VERSION)
@@ -407,12 +419,13 @@ impl Db {
                 let mut there = t.prepare("SELECT EXISTS(SELECT 1 FROM chapter WHERE manga=?1 AND url=?2)")?;
                 // They come newest first: with no date, only those above the ones already known are new.
                 let mut above = true;
+                let time = now();
                 for (i, c) in fresh {
                     let (url, name, group) = (text(c, "url"), text(c, "name"), text(c, "scanlator"));
                     moved.execute(params![id, url, name, group])?;
                     let date = c["date"].as_i64().unwrap_or(0);
                     above &= !there.query_row(params![id, url], |r| r.get::<_, bool>(0))?;
-                    let found = if looked > 0 && if date > 0 { date > looked - LATE } else { above } { now() } else { 0 };
+                    let found = if looked > 0 && if date > 0 { date > looked - LATE } else { above } { time } else { 0 };
                     up.execute(params![id, url, name, group, date, memo(c), i as i64, c["number"].as_f64().filter(|n| *n >= 0.0).unwrap_or(-1.0), found])?;
                 }
             }
@@ -861,7 +874,7 @@ mod tests {
 
     #[test]
     fn libraries_of_older_versions_open_with_everything() {
-        for version in 1..=5 {
+        for version in 1..=6 {
             let c = Connection::open_in_memory().unwrap();
             let mut old = SCHEMA.to_string();
             if version < 3 {
@@ -874,8 +887,11 @@ mod tests {
             if version >= 4 {
                 c.execute_batch(DOWNLOADS).unwrap();
             }
-            if version == 5 {
+            if version >= 5 {
                 c.execute_batch(TRACKING).unwrap();
+            }
+            if version == 6 {
+                c.execute_batch(FOUND).unwrap();
             }
             c.execute_batch(&format!(
                 "PRAGMA user_version={version}; INSERT INTO extension VALUES('p','P','k','1',1,'f',0);
@@ -885,6 +901,14 @@ mod tests {
                  INSERT INTO setting VALUES('theme','2');"
             ))
             .unwrap();
+            if version == 6 {
+                c.execute_batch(
+                    "UPDATE chapter SET number=4.5, found=77; INSERT INTO download(chapter,pos,state,dir) VALUES(1,1,1,'d');
+                     INSERT INTO tracker(service,owner,name) VALUES('s',1,'me');
+                     INSERT INTO track(manga,service,owner,remote,title,status,progress,score,total) VALUES(5,'s',1,9,'A','r',1,0,2);",
+                )
+                .unwrap();
+            }
             if version == 4 {
                 c.execute_batch("INSERT INTO download(chapter,pos,state,dir) VALUES(1,1,1,'d')").unwrap();
             }
@@ -892,11 +916,26 @@ mod tests {
             if version == 4 {
                 assert_eq!(d.downloads().unwrap()[0].dir, "d");
             }
+            if version == 6 {
+                // Everything a library of the last version held is still there.
+                let kept = d.c.query_row(
+                    "SELECT (SELECT count(*) FROM download)+(SELECT count(*) FROM track)+(SELECT count(*) FROM tracker),
+                     number, found FROM chapter",
+                    [],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, i64>(2)?)),
+                );
+                assert_eq!(kept.unwrap(), (3, 4.5, 77));
+                d.c.execute_batch("DELETE FROM download; DELETE FROM track; DELETE FROM tracker; UPDATE chapter SET number=-1, found=0").unwrap();
+            }
+            let shelf = d.add_category(false, "Kept").unwrap();
+            d.set_categories(5, &[shelf].into()).unwrap();
             for _ in 0..2 {
+                assert_eq!(d.categories_of(5).unwrap(), [shelf].into());
+                assert_eq!(d.categories(false).unwrap()[0].name, "Kept");
                 assert!(d.sources().unwrap()[0].settings, "{version}");
                 assert_eq!(d.library().unwrap()[0].title, "A");
                 // Its chapters are asked again, for their numbers.
-                assert_eq!(d.library().unwrap()[0].fetched, if version == 5 { 99 } else { 0 });
+                assert_eq!(d.library().unwrap()[0].fetched, if version >= 5 { 99 } else { 0 });
                 assert!(d.updates(false, 9).unwrap().is_empty());
                 let c = d.chapters(5).unwrap();
                 assert_eq!((c.len(), c[0].read, c[0].page, d.get("theme").as_deref()), (1, true, 3, Some("2")));

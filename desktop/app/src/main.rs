@@ -2,8 +2,10 @@
 #![cfg_attr(not(feature = "testkit"), windows_subsystem = "windows")]
 
 mod app;
+mod autobackup;
 mod backup;
 mod browser;
+mod categories;
 mod confine;
 mod db;
 mod downloads;
