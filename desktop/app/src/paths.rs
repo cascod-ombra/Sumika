@@ -63,6 +63,23 @@ pub fn open(file: &Path) -> bool {
     file.is_file() && unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(file), None, None, SW_SHOWNORMAL) }.0 as usize > 32
 }
 
+/// Opens one of the app's own links in the browser.
+pub fn open_site(url: &str) -> bool {
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    use windows::core::{HSTRING, w};
+    url.starts_with("https://") && unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL) }.0 as usize > 32
+}
+
+/// Whether Windows shows apps in dark mode; light when it does not say.
+pub fn system_dark() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let (mut light, mut size) = (1u32, 4u32);
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some((&raw mut light).cast()), Some(&mut size)) };
+    r.is_ok() && light == 0
+}
+
 pub fn short_hash(s: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(s.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()

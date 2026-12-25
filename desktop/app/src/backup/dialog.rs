@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Backend, BackupUi, Theme,
+    Backend, BackupUi,
     app::{App, post, with},
     db::Db,
     layout::Mode,
@@ -157,10 +157,9 @@ fn merge(db: PathBuf, b: Backup, anime: bool) -> Result<()> {
     let library = db.library().map_err(|_| reload)?;
     let recent = db.reading(anime, 8).map_err(|_| reload)?;
     let newest = db.newest(anime, 12).map_err(|_| reload)?;
-    let theme = db.get("theme").and_then(|s| s.parse::<i32>().ok()).unwrap_or(0).clamp(0, 5);
     let mode = Mode::from_stored(db.get("mode").and_then(|s| s.parse().ok()).unwrap_or(3));
     post(move |a| {
-        a.ui.global::<Theme>().set_choice(theme);
+        a.load_theme();
         a.default_mode = mode;
         a.ui.global::<Backend>().set_default_mode(mode.index());
         a.present_library(library, recent, newest);

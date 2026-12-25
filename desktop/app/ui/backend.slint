@@ -8,6 +8,8 @@ export struct SettingItem {
     secret: bool, hint: string, message: string, entries: [string], chosen: [bool],
 }
 export struct ExtItem { pkg: string, name: string, info: string, letter: string, installed: bool, update: bool, busy: bool, nsfw: bool }
+// A community repository offered in the Add sheet; never added on its own.
+export struct SuggestedRepo { name: string, kind: string, url: string, added: bool }
 export struct RepoItem { url: string, name: string, info: string }
 export struct ChapterItem { id: int, name: string, info: string, read: bool, progress: string, down: int, part: float }
 // kind: 0 heading, 1 chapter in the queue, 2 series with something saved.
@@ -72,6 +74,13 @@ export global Backend {
     callback install(string);
     callback uninstall(string);
 
+    // Settings: which page, and in a narrow window whether the list is shown instead
+    in-out property <int> settings-page: 0;
+    in-out property <bool> settings-list: true;
+    in-out property <bool> narrow;
+    callback pick-follow(bool);
+    callback support();
+
     // Repositories
     in-out property <int> repo-sheet; // 0 closed, 1 link, 2 confirm
     in property <bool> repo-busy;
@@ -79,6 +88,7 @@ export global Backend {
     in property <string> repo-name;
     in property <string> repo-key;
     in property <[RepoItem]> repos;
+    in property <[SuggestedRepo]> suggested-repos;
     callback repo-read(string);
     callback repo-add();
     callback repo-remove(string);

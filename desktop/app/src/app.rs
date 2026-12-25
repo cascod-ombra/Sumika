@@ -15,7 +15,7 @@ use crate::settings;
 use crate::tracking::store::{last_chapter, reached};
 use crate::mpv;
 use crate::player::Player;
-use crate::{AppWindow, Backend, Card, ChapterItem, ExtItem, Player as PlayerUi, ReadingCard, RepoItem, SeriesInfo, SettingItem, SourceItem, Theme};
+use crate::{AppWindow, Backend, Card, ChapterItem, ExtItem, Player as PlayerUi, ReadingCard, RepoItem, SeriesInfo, SettingItem, SourceItem, SuggestedRepo, Theme};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
@@ -151,6 +151,7 @@ pub struct App {
     available_at: Option<Instant>,
     /// Changes with the repositories: a list asked before that is asked again.
     repos_turn: u64,
+    system_theme: Option<Timer>,
     ext_loading: bool,
     ext_query: String,
     ext_rows: Rc<VecModel<ExtItem>>,
@@ -218,6 +219,7 @@ impl App {
             available: Vec::new(),
             available_at: None,
             repos_turn: 0,
+            system_theme: None,
             ext_loading: false,
             ext_query: String::new(),
             ext_rows: Default::default(),
@@ -243,6 +245,7 @@ impl App {
     }
 
     fn begin(&mut self) {
+        self.load_theme();
         let b = self.b();
         b.set_version(env!("CARGO_PKG_VERSION").into());
         b.set_library(ModelRc::from(self.library_grid.clone()));
@@ -252,7 +255,6 @@ impl App {
         b.set_settings(ModelRc::from(self.prefs_rows.clone()));
         let number = |k: &str| self.db.get(k).and_then(|v| v.parse::<i64>().ok());
         let mode = Mode::from_stored(number("mode").unwrap_or(3));
-        self.ui.global::<Theme>().set_choice(number("theme").unwrap_or(0).clamp(0, 5) as i32);
         b.set_default_mode(mode.index());
         self.lang = self.db.get("language").unwrap_or_default();
         self.upscaling = number("upscaling").unwrap_or(0).clamp(0, 3) as i32;
@@ -433,10 +435,18 @@ impl App {
         b.on_reader_retry(|p| with(move |a| a.retry(p)));
         b.on_reader_chapter_step(|s| with(move |a| a.step_chapter(s)));
         b.on_pick_theme(|i| {
+            with(move |a| a.pick_theme(i));
+        });
+        b.on_pick_follow(|on| {
             with(move |a| {
-                a.ui.global::<Theme>().set_choice(i);
-                let _ = a.db.set("theme", &i.to_string());
+                a.follow_system(on);
+                let _ = a.db.set("theme-follow", if on { "1" } else { "0" });
             })
+        });
+        b.on_support(|| {
+            if !crate::paths::open_site("https://ko-fi.com/cascodombra") {
+                with(|a| a.toast("Windows could not open the browser"));
+            }
         });
         b.on_pick_default_mode(|i| {
             with(move |a| {
@@ -842,6 +852,37 @@ impl App {
         self.b().set_sources(ModelRc::new(VecModel::from(rows)));
     }
 
+    pub fn load_theme(&mut self) {
+        let number = |k: &str| self.db.get(k).and_then(|v| v.parse::<i32>().ok());
+        let picked = number("theme").unwrap_or(0).clamp(0, 5);
+        let theme = self.ui.global::<Theme>();
+        theme.set_picked(picked);
+        theme.set_dark_pick(number("theme-dark").unwrap_or(if picked < 3 { picked } else { 0 }).clamp(0, 2));
+        theme.set_light_pick(number("theme-light").unwrap_or(if picked < 3 { 3 } else { picked }).clamp(3, 5));
+        let follow = number("theme-follow") == Some(1);
+        self.follow_system(follow);
+    }
+
+    /// Always the one for its half of the day too, as on Android.
+    fn pick_theme(&mut self, i: i32) {
+        let i = i.clamp(0, 5).to_string();
+        let _ = self.db.set("theme", &i);
+        let _ = self.db.set(if i.as_str() < "3" { "theme-dark" } else { "theme-light" }, &i);
+        self.load_theme();
+    }
+
+    /// Looks at what Windows says every few seconds, only while the theme follows it.
+    fn follow_system(&mut self, on: bool) {
+        let theme = self.ui.global::<Theme>();
+        theme.set_follow(on);
+        self.system_theme = on.then(|| {
+            theme.set_system_dark(crate::paths::system_dark());
+            let t = Timer::default();
+            t.start(TimerMode::Repeated, Duration::from_secs(3), || with(|a| a.ui.global::<Theme>().set_system_dark(crate::paths::system_dark())));
+            t
+        });
+    }
+
     fn load_repos(&self) {
         let repos = self.db.repos().unwrap_or_default();
         let rows: Vec<RepoItem> = repos
@@ -852,6 +893,11 @@ impl App {
                 info: (if r.website.is_empty() { &r.url } else { &r.website }).as_str().into(),
             })
             .collect();
+        let suggested: Vec<SuggestedRepo> = repo::SUGGESTED
+            .iter()
+            .map(|s| SuggestedRepo { name: s.name.into(), kind: s.kind.into(), url: s.url.into(), added: repos.iter().any(|r| s.is(&r.url)) })
+            .collect();
+        self.b().set_suggested_repos(ModelRc::new(VecModel::from(suggested)));
         self.b().set_repo_count(rows.len() as i32);
         self.b().set_repos(ModelRc::new(VecModel::from(rows)));
     }

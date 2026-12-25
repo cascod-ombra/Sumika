@@ -2,7 +2,13 @@ import { Drawing } from "icons.slint";
 
 // The six palettes of the Android app (SumikaTheme.kt), by hand and not computed from an accent.
 export global Theme {
-    in-out property <int> choice: 0;
+    in-out property <int> picked: 0;
+    // Dark theme at night and light theme by day, as Windows says: the two are chosen together.
+    in-out property <bool> follow: false;
+    in-out property <int> dark-pick: 0;
+    in-out property <int> light-pick: 3;
+    in property <bool> system-dark: true;
+    out property <int> choice: !follow ? picked : system-dark ? dark-pick : light-pick;
     out property <bool> light: choice >= 3;
     out property <color> background: [#18181a, #0b1220, #160f1b, #ffffff, #f8dfe0, #ddebdd][choice];
     out property <color> card: [#262629, #141f33, #231829, #f1f1f4, #fdefef, #eff7ee][choice];

@@ -183,6 +183,12 @@ fn run(ui: &AppWindow, line: &str) -> String {
             return serde_json::json!({ "ui": screen, "in": rx.recv().unwrap_or_default() }).to_string();
         }
         "yes" => ui.global::<Backend>().invoke_question_yes(),
+        "page" => {
+            ui.global::<Backend>().set_settings_page(rest.parse().unwrap_or(0));
+            ui.global::<Backend>().set_settings_list(false);
+        }
+        "theme" => ui.global::<Backend>().invoke_pick_theme(rest.parse().unwrap_or(0)),
+        "follow" => ui.global::<Backend>().invoke_pick_follow(rest == "1"),
         "tab" => ui.global::<Backend>().invoke_go_tab(rest.parse().unwrap_or(0)),
         "open" => ui.global::<Backend>().invoke_open_manga(rest.parse().unwrap_or(0)),
         "kind" => ui.global::<Backend>().invoke_pick_kind(rest.parse().unwrap_or(0)),
@@ -231,7 +237,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "downs": downs, "player": player, "anime": b.get_anime(), "tab": b.get_tab(), "catalog": b.get_catalog_open(), "series": b.get_series_open(), "reader": b.get_reader_open(),
                 "toast": b.get_toast().as_str(), "sources": b.get_sources().row_count(), "extensions": b.get_extensions().row_count(),
                 "extLoading": b.get_ext_loading(), "extError": b.get_ext_error().as_str(),
-                "repoSheet": b.get_repo_sheet(), "repoError": b.get_repo_error().as_str(), "repoBusy": b.get_repo_busy(),
+                "theme": ui.global::<crate::Theme>().get_choice(), "systemDark": ui.global::<crate::Theme>().get_system_dark(), "settingsPage": b.get_settings_page(), "settingsList": b.get_settings_list(), "repoSheet": b.get_repo_sheet(), "repoName": b.get_repo_name().as_str(), "repoKey": b.get_repo_key().as_str(), "repos": b.get_repos().iter().map(|r| r.url.to_string()).collect::<Vec<_>>(), "suggested": b.get_suggested_repos().iter().map(|r| (r.name.to_string(), r.added)).collect::<Vec<_>>(), "repoError": b.get_repo_error().as_str(), "repoBusy": b.get_repo_busy(),
                 "library": b.get_library_size(), "reading": b.get_reading().row_count(),
                 "catalogBusy": b.get_catalog_busy(), "catalogRows": b.get_catalog().row_count(), "catalogError": b.get_catalog_error().as_str(),
                 "sheet": sheet,

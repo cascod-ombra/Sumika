@@ -1,7 +1,8 @@
 import { Theme, Icon, Mark } from "theme.slint";
 import { Icons, Drawing } from "icons.slint";
 import { Backend, Player } from "backend.slint";
-import { HomeScreen, LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, SettingsScreen, DownloadsScreen, RepoSheet, SourceSheet, QuestionSheet } from "screens.slint";
+import { SettingsScreen } from "settings.slint";
+import { HomeScreen, LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, DownloadsScreen, RepoSheet, SourceSheet, QuestionSheet } from "screens.slint";
 import { ReaderScreen } from "reader.slint";
 import { PlayerScreen } from "player.slint";
 import { Button } from "parts.slint";
@@ -42,14 +43,17 @@ export component AppWindow inherits Window {
     property <int> columns: max(2, floor((self.page - 44px) / 184px));
     property <length> cell: floor(((self.page - 44px) / self.columns - 20px) / 2phx) * 2phx;
     property <int> cell-pixels: round(self.cell / 1phx);
+    property <bool> stacked: self.width < 1060px;
+    changed stacked => { Backend.narrow = self.stacked; }
     changed cell => { self.tiles(); }
     changed cell-pixels => { self.tiles(); }
-    init => { self.tiles(); }
+    init => { self.tiles(); Backend.narrow = self.stacked; }
     function tiles() {
         Backend.columns = self.columns;
         Backend.cell = self.cell;
         Backend.tiles(self.columns, self.cell-pixels);
     }
+    property <bool> in-page: Backend.tab == 3 && Backend.narrow && !Backend.settings-list && !Backend.series-open && !Backend.reader-open && !Player.open;
     public function take-focus() { keys.focus(); }
     forward-focus: keys;
     changed background => { keys.focus(); }
@@ -77,6 +81,7 @@ export component AppWindow inherits Window {
                 else if Backend.repo-sheet > 0 { Backend.repo-sheet = 0; }
                 else if Player.menu != "" { Player.open-menu(""); }
                 else if Backend.fullscreen { Backend.fullscreen-off(); }
+                else if root.in-page { Backend.settings-list = true; }
                 else { Backend.back(); }
                 return accept;
             }
@@ -100,7 +105,7 @@ export component AppWindow inherits Window {
                 if e.text == " " { return Backend.reader-key(e.modifiers.shift ? "pageup" : "pagedown") ? accept : reject; }
                 return Backend.reader-key(e.text) ? accept : reject;
             }
-            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { Backend.back(); return accept; }
+            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { if root.in-page { Backend.settings-list = true; } else { Backend.back(); } return accept; }
             reject
         }
         if !Backend.reader-open && !Player.open: HorizontalLayout {
@@ -119,17 +124,6 @@ export component AppWindow inherits Window {
                     NavItem { index: 2; narrow: root.narrow; text: "Library"; icon: Icons.library; solid: Icons.library-solid; }
                     NavItem { index: 4; narrow: root.narrow; text: "Downloads"; icon: Icons.download; solid: Icons.download; }
                     NavItem { index: 3; narrow: root.narrow; text: "Settings"; icon: Icons.settings; solid: Icons.settings-solid; }
-                }
-                about := Rectangle {
-                    x: 14px; y: parent.height - self.height - 14px;
-                    width: parent.width - 28px; height: 34px;
-                    border-radius: 12px;
-                    background: about-touch.has-hover ? Theme.hover : transparent;
-                    accessible-role: button;
-                    accessible-label: "About Sumika";
-                    accessible-action-default => { Backend.about = true; }
-                    Text { x: root.narrow ? (parent.width - self.width) / 2 : 15px; text: "About"; color: Theme.muted; font-size: 13px; }
-                    about-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.about = true; } }
                 }
             }
             Rectangle {

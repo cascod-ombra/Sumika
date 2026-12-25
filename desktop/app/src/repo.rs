@@ -63,6 +63,40 @@ pub fn normalize(input: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+/// Community repositories offered in the Add sheet, the same as on Android.
+/// Never added on their own: the user picks one, then checks its key.
+pub struct Suggested {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub url: &'static str,
+    /// Whose repository it is: the address kept may be another file than the one offered.
+    owner: &'static str,
+}
+
+pub const SUGGESTED: [Suggested; 2] = [
+    Suggested {
+        name: "Keiyoushi",
+        kind: "Manga · the most used community repository",
+        url: "https://github.com/keiyoushi/extensions/raw/repo/index.pb",
+        owner: "keiyoushi",
+    },
+    Suggested {
+        name: "Yuzono",
+        kind: "Anime · many sources in many languages",
+        url: "https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json",
+        owner: "yuzono/anime-repo",
+    },
+];
+
+impl Suggested {
+    /// Whether the repository kept at `url` is this one.
+    pub fn is(&self, url: &str) -> bool {
+        ["https://github.com/", "https://raw.githubusercontent.com/"]
+            .iter()
+            .any(|h| url.strip_prefix(h).and_then(|r| r.strip_prefix(self.owner)).is_some_and(|r| r.starts_with('/')))
+    }
+}
+
 pub fn fetch_repo(input: &str) -> Result<Repo, String> {
     let mut url = normalize(input)?;
     for _ in 0..3 {
@@ -381,6 +415,19 @@ mod tests {
     use super::*;
 
     const KEY: &str = "9ADD655A78E96C4EC7A53EF89DCCB557CB5D767489FAC5E785D671A5A75D4DA2";
+
+    #[test]
+    fn suggested_repositories_are_known_once_added() {
+        let of = |url: &str| SUGGESTED.iter().filter(|s| s.is(url)).map(|s| s.name).collect::<Vec<_>>();
+        for s in &SUGGESTED {
+            assert_eq!(normalize(s.url).unwrap(), s.url);
+            assert_eq!(of(s.url), [s.name]);
+        }
+        assert_eq!(of("https://raw.githubusercontent.com/yuzono/anime-repo/repo/repo.json"), ["Yuzono"]);
+        for other in ["https://raw.githubusercontent.com/yuzono/manga-repo/repo/repo.json", "https://github.com/keiyoushi-fake/x/index.pb", "https://example.com/keiyoushi/index.pb"] {
+            assert!(of(other).is_empty(), "{other}");
+        }
+    }
 
     fn put(n: u32, b: &[u8]) -> Vec<u8> {
         let mut o = vec![];

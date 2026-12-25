@@ -1,10 +1,9 @@
-import { ListView, ScrollView } from "std-widgets.slint";
-import { BackupActions } from "backup.slint";
-import { TrackUi, TrackSettings } from "tracking.slint";
-import { Theme, Icon, Mark } from "theme.slint";
+import { ListView } from "std-widgets.slint";
+import { TrackUi } from "tracking.slint";
+import { Theme, Icon } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
-import { Backend, Player, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow } from "backend.slint";
+import { Backend, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow } from "backend.slint";
 
 component Header inherits HorizontalLayout {
     in property <string> title;
@@ -539,13 +538,6 @@ export component QuestionSheet inherits Sheet {
     }
 }
 
-component Group inherits VerticalLayout {
-    in property <string> title;
-    spacing: 10px;
-    Text { text: root.title; color: Theme.text; font-size: 14px; font-weight: 600; }
-    Rectangle { border-radius: 20px; background: Theme.card; VerticalLayout { padding: 18px; spacing: 14px; @children } }
-}
-
 component Line inherits HorizontalLayout {
     in property <string> title;
     in property <string> hint;
@@ -556,123 +548,6 @@ component Line inherits HorizontalLayout {
         if root.hint != "": Text { text: root.hint; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
     }
     @children
-}
-
-export component SettingsScreen inherits VerticalLayout {
-    Header { title: "Settings"; }
-    HorizontalLayout {
-        vertical-stretch: 1;
-        padding-left: 32px;
-        page := ScrollView {
-            content-height: body.preferred-height;
-            content-width: self.visible-width;
-            body := VerticalLayout {
-                x: 0; y: 0;
-                width: min(760px, page.width - 32px);
-                alignment: start; spacing: 26px; padding-bottom: 32px;
-                Group {
-                    title: "Theme";
-                    HorizontalLayout {
-                        spacing: 14px; alignment: start;
-                        for n[i] in ["Dark", "Indigo", "Plum", "White", "Pink", "Green"]: VerticalLayout {
-                            spacing: 8px;
-                            Rectangle {
-                                width: 84px; height: 56px; border-radius: 14px;
-                                background: [#18181a, #0b1220, #160f1b, #ffffff, #f8dfe0, #ddebdd][i];
-                                border-width: i == Theme.choice ? 2.5px : 1px;
-                                border-color: i == Theme.choice ? Theme.accent : Theme.outline;
-                                accessible-role: button; accessible-label: n;
-                                accessible-action-default => { Backend.pick-theme(i); }
-                                Rectangle { width: 40px; height: 10px; border-radius: 5px; background: [#ffffff, #8fb8ff, #e3a6f5, #111114, #a3183f, #1c613c][i]; }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.pick-theme(i); } }
-                            }
-                            Text { text: n; color: i == Theme.choice ? Theme.text : Theme.muted; font-size: 13px; horizontal-alignment: center; }
-                        }
-                    }
-                }
-                Group {
-                    title: "Reading";
-                    Line {
-                        title: "Reading mode"; hint: "For series where you have not chosen one";
-                        Mid { Segments { options: ["Right to left", "Left to right", "Long strip"]; current: Backend.default-mode; picked(i) => { Backend.pick-default-mode(i); } } }
-                    }
-                }
-                Group {
-                    title: "Watching";
-                    Line {
-                        title: "Upscaling"; hint: "For videos smaller than the window. Automatic uses the graphics card when its own upscaler works, and Anime4K otherwise.";
-                        Mid { Segments { options: ["Automatic", "Graphics card", "Anime4K", "Off"]; current: Player.upscaling; picked(i) => { Player.pick-upscaling(i); } } }
-                    }
-                    Line {
-                        title: Player.card-nvidia ? "Is RTX Video working?" : "Graphics card"; hint: Player.card-state;
-                        if Player.card-known: Mid { Button { small: true; text: Player.card-checking ? "Checking…" : "Check now"; enabled: !Player.card-checking; clicked => { Player.check-card(); } } }
-                    }
-                }
-                Group { title: "Tracking"; TrackSettings { } }
-                Group {
-                    title: "Backup";
-                    Line {
-                        title: "Library and progress"; hint: "Share a backup with Sumika on Android.";
-                        Mid { BackupActions {} }
-                    }
-                }
-                Group {
-                    title: "Repositories";
-                    for r in Backend.repos: Line {
-                        title: r.name; hint: r.info;
-                        Mid { Button { small: true; danger: true; text: "Remove"; clicked => { Backend.repo-remove(r.url); } } }
-                    }
-                    if Backend.repos.length == 0: Text { text: "No repositories yet. Sumika ships without sources: add one you trust."; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
-                    HorizontalLayout { alignment: start; Button { small: true; text: "Add repository"; clicked => { Backend.repo-sheet = 1; } } }
-                }
-                Group {
-                    title: "Downloads";
-                    Line {
-                        title: "Folder"; hint: Backend.downloads-folder;
-                        if !Backend.downloads-usual: Mid { Button { small: true; text: "Use the usual one"; clicked => { Backend.reset-downloads-folder(); } } }
-                        Mid { Button { small: true; icon: Icons.folder; text: "Change"; clicked => { Backend.pick-downloads-folder(); } } }
-                    }
-                    Line {
-                        title: "At the same time"; hint: "Never more than two from the same source";
-                        Mid { Segments { options: ["1", "2", "3"]; current: Backend.downloads-together; picked(i) => { Backend.pick-downloads-together(i); } } }
-                    }
-                    Line {
-                        title: "Quality of videos"; hint: "When a site does not have it, the closest one below";
-                        Mid { Segments { options: ["Best", "1080p", "720p", "480p"]; current: Backend.downloads-quality; picked(i) => { Backend.pick-downloads-quality(i); } } }
-                    }
-                    Rectangle {
-                        accessible-role: checkbox; accessible-label: "Delete after reading"; accessible-checked: Backend.downloads-after;
-                        accessible-action-default => { Backend.pick-downloads-after(!Backend.downloads-after); }
-                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.pick-downloads-after(!Backend.downloads-after); } }
-                        Line {
-                            title: "Delete after reading"; hint: "Also after watching: when you leave a chapter or an episode you finished";
-                            Mid { Switch { on: Backend.downloads-after; } }
-                        }
-                    }
-                }
-                Group {
-                    title: "Storage";
-                    Line {
-                        title: "Pages kept for reading again"; hint: Backend.cache-size;
-                        Mid { Button { small: true; text: "Clear"; clicked => { Backend.clear-cache(); } } }
-                    }
-                }
-                Group {
-                    title: "About";
-                    HorizontalLayout {
-                        spacing: 16px;
-                        Mid { Mark { size: 40px; } }
-                        VerticalLayout {
-                            alignment: center; spacing: 3px; horizontal-stretch: 1;
-                            Label { text: "Sumika for Windows " + Backend.version; font-size: 16px; font-weight: 600; }
-                            Text { text: "Free software under the Apache License 2.0. Sources come from extensions you add yourself: Sumika does not host or provide any content."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-                        }
-                        Mid { Button { small: true; text: "Licences"; clicked => { Backend.about = true; } } }
-                    }
-                }
-            }
-        }
-    }
 }
 
 component EntryRow inherits Rectangle {
@@ -795,13 +670,30 @@ export component RepoSheet inherits Sheet {
     init => { link.take-focus(); }
     Text { text: Backend.repo-sheet == 2 ? "Add " + Backend.repo-name + "?" : "Add repository"; color: Theme.text; font-size: 22px; font-weight: 700; wrap: word-wrap; }
     Text {
-        text: Backend.repo-sheet == 2 ? "Extensions from this repository will be trusted when they are signed with this key:" : "Paste the repository link (for example the one ending in index.pb or index.min.json).";
+        text: Backend.repo-sheet == 2 ? "Extensions from this repository will be trusted when they are signed with this key:" : "Pick a recommended repository or paste the link of another one.";
         color: Theme.muted; font-size: 14px; wrap: word-wrap;
+    }
+    if Backend.repo-sheet == 1: VerticalLayout {
+        spacing: 8px;
+        Text { text: "Recommended"; color: Theme.text; font-size: 14px; font-weight: 700; }
+        for r in Backend.suggested-repos: Rectangle {
+            border-radius: 14px; background: Theme.background;
+            HorizontalLayout {
+                padding: 12px; padding-left: 14px;
+                Line {
+                    title: r.name; hint: r.kind;
+                    if r.added: Mid { Text { text: "Added"; color: Theme.muted; font-size: 14px; } }
+                    if !r.added: Mid { Button { small: true; text: "Add"; enabled: !Backend.repo-busy; clicked => { Backend.repo-read(r.url); } } }
+                }
+            }
+        }
+        Text { text: "Independent projects: Sumika does not control, check or host them."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        Text { text: "Another repository"; color: Theme.text; font-size: 14px; font-weight: 700; }
     }
     link := Field {
         visible: Backend.repo-sheet == 1;
         height: Backend.repo-sheet == 1 ? 44px : 0px;
-        icon: Icons.repository; hint: "https://";
+        icon: Icons.repository; hint: "https://…/index.pb";
         background: Theme.background;
         accepted(t) => { Backend.repo-read(t); }
     }
