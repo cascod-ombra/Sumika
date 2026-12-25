@@ -590,6 +590,10 @@ impl App {
 
     /// Left behind after being read or seen to the end.
     pub fn after_saved(&mut self, manga: i64, chapter: i64) {
+        // Left before its mark, or in incognito: still to be read.
+        if !self.db.chapter(chapter).is_ok_and(|c| c.is_some_and(|c| c.read)) {
+            return;
+        }
         if self.number("downloads-delete-read", 0) == 1 && self.db.download(chapter).ok().flatten().is_some_and(|d| d.manga == manga && d.kept == Kept::Done) {
             self.remove_downloads(vec![chapter]);
         }

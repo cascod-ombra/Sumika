@@ -161,6 +161,18 @@ impl App {
         }
     }
 
+    /// The heart of a series that entered the library or left it.
+    pub fn found_kept(&self, source: &str, url: &str, kept: bool) {
+        for f in self.find.found.iter().filter(|f| f.source.id == source) {
+            for i in (0..f.items.len()).filter(|i| f.items[*i]["url"].as_str() == Some(url)) {
+                if let Some(mut c) = f.cards.row_data(i) {
+                    c.kept = kept;
+                    f.cards.set_row_data(i, c);
+                }
+            }
+        }
+    }
+
     pub fn found_cover(&self, url: &str, tile: &Image) {
         for f in &self.find.found {
             for i in (0..f.items.len()).filter(|i| f.items[*i]["thumbnail"].as_str() == Some(url)) {

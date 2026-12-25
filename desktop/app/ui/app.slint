@@ -2,7 +2,7 @@ import { Theme, Icon, Mark } from "theme.slint";
 import { Icons, Drawing } from "icons.slint";
 import { Backend, Player } from "backend.slint";
 import { SettingsScreen } from "settings.slint";
-import { HomeScreen, LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, DownloadsScreen, RepoSheet, SourceSheet, QuestionSheet } from "screens.slint";
+import { HomeScreen, LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, DownloadsScreen, RepoSheet, SourceSheet, FilterSheet, QuestionSheet } from "screens.slint";
 import { ReaderScreen } from "reader.slint";
 import { PlayerScreen } from "player.slint";
 import { Button } from "parts.slint";
@@ -78,6 +78,7 @@ export component AppWindow inherits Window {
                 else if TrackUi.leaving >= 0 { TrackUi.leaving = -1; }
                 else if TrackUi.open { TrackUi.close(); }
                 else if Backend.settings-sheet { Backend.close-settings(); }
+                else if Backend.filter-sheet { Backend.filter-sheet = false; }
                 else if Backend.repo-sheet > 0 { Backend.repo-sheet = 0; }
                 else if Player.menu != "" { Player.open-menu(""); }
                 else if Backend.fullscreen { Backend.fullscreen-off(); }
@@ -105,7 +106,7 @@ export component AppWindow inherits Window {
                 if e.text == " " { return Backend.reader-key(e.modifiers.shift ? "pageup" : "pagedown") ? accept : reject; }
                 return Backend.reader-key(e.text) ? accept : reject;
             }
-            if e.text == Key.Backspace && !Backend.settings-sheet && Backend.repo-sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { if root.in-page { Backend.settings-list = true; } else { Backend.back(); } return accept; }
+            if e.text == Key.Backspace && !Backend.filter-sheet && !Backend.settings-sheet && Backend.repo-sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { if root.in-page { Backend.settings-list = true; } else { Backend.back(); } return accept; }
             reject
         }
         if !Backend.reader-open && !Player.open: HorizontalLayout {
@@ -154,6 +155,7 @@ export component AppWindow inherits Window {
         if Player.open: PlayerScreen { width: 100%; height: 100%; }
         if Backend.repo-sheet > 0: RepoSheet { width: 100%; height: 100%; }
         if Backend.settings-sheet: SourceSheet { width: 100%; height: 100%; }
+        if Backend.filter-sheet: FilterSheet { width: 100%; height: 100%; }
         if Backend.about: AboutSheet { width: 100%; height: 100%; }
         if TrackUi.open: TrackSheet { width: 100%; height: 100%; }
         if TrackUi.leaving >= 0: LeaveSheet { width: 100%; height: 100%; }

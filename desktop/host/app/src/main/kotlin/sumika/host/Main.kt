@@ -221,10 +221,11 @@ class Host(private val loader: ExtensionLoader) {
         }
         "search" -> r.int("page", 1).let { p ->
             shop(r).open(
-                { listing(it.getSearchManga(p, r.str("query"), it.getFilterList())) },
-                { listing(it.getSearchAnime(p, r.str("query"), it.getFilterList())) },
+                { listing(it.getSearchManga(p, r.str("query"), chosen(it.getFilterList(), r))) },
+                { listing(it.getSearchAnime(p, r.str("query"), chosen(it.getFilterList(), r))) },
             )
         }
+        "filters" -> shop(r).filters()
         "manga" -> shop(r).open({ manga(it, r) }, { desk.title(it, r.anime()) })
         "servers" -> desk.servers(anime(r), r.episode())
         "videos" -> desk.videos(anime(r), r.str("chapter"), r.int("server", 0))

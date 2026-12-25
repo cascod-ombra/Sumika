@@ -129,6 +129,7 @@ pub struct App {
     pub watch: crate::watch::Watch,
     pub follow: crate::follow::Follow,
     pub find: crate::find::Find,
+    pub filters: crate::filters::Filters,
     pub upscaling: i32,
     /// Name, maker and memory of the graphics card, once needed.
     pub card: Option<(String, u32, u64)>,
@@ -206,6 +207,7 @@ impl App {
             watch: Default::default(),
             follow: Default::default(),
             find: Default::default(),
+            filters: Default::default(),
             upscaling: 0,
             card: None,
             card_works: None,
@@ -276,6 +278,7 @@ impl App {
         self.show_watch();
         self.begin_follow();
         self.begin_find();
+        self.begin_filters();
         // The window told its sizes before anyone was listening.
         let (columns, cell) = (self.b().get_columns() as usize, self.b().get_cell() * self.ui.window().scale_factor());
         self.set_tiles(columns, cell.round() as u32);
@@ -324,6 +327,7 @@ impl App {
         }));
         b.on_library_search(|t| {
             with(move |a| {
+                a.b().set_library_words(t.clone());
                 a.library_query = t.to_lowercase();
                 a.show_library();
             })
@@ -373,13 +377,28 @@ impl App {
                 a.show_extensions();
             })
         });
-        b.on_catalog_pick(|i| with(move |a| a.new_list(i, String::new())));
+        b.on_catalog_pick(|i| {
+            with(move |a| {
+                a.drop_filters();
+                a.new_list(i, String::new());
+            })
+        });
+        b.on_mark_all(|on| {
+            with(move |a| {
+                if a.series_id().is_some_and(|m| a.db.set_read_all(m, on).unwrap_or(false)) {
+                    a.track_series(on);
+                }
+                a.show_series();
+                a.load_library();
+            })
+        });
         b.on_catalog_search(|t| {
             with(move |a| {
                 let t = t.trim().to_string();
                 let (mode, same) = a.catalog.as_ref().map_or((0, true), |c| (c.mode, c.query == t));
                 if t.is_empty() && mode == 2 {
-                    a.new_list(0, t);
+                    let mode = if a.filters.chosen().is_empty() { 0 } else { 2 };
+                    a.new_list(mode, t);
                 } else if !t.is_empty() && !same {
                     a.new_list(2, t);
                 } else if !a.b().get_catalog_error().is_empty() {
@@ -568,6 +587,7 @@ impl App {
         }
         // The search field starts empty each time the tab opens: so must the list.
         self.library_query.clear();
+        self.b().set_library_words("".into());
         self.show_library();
     }
 
@@ -1349,6 +1369,7 @@ impl App {
         b.set_catalog_query("".into());
         b.set_catalog_open(true);
         self.cover_failed.clear();
+        self.drop_filters();
         self.catalog = Some(Catalog {
             source,
             ext,
@@ -1365,7 +1386,11 @@ impl App {
         self.new_list(0, String::new());
     }
 
-    fn new_list(&mut self, mode: i32, query: String) {
+    pub fn catalog_source(&self) -> Option<(ExtFile, String)> {
+        self.catalog.as_ref().map(|c| (c.ext.clone(), c.source.id.clone()))
+    }
+
+    pub fn new_list(&mut self, mode: i32, query: String) {
         self.session += 1;
         let turn = self.session;
         let Some(c) = &mut self.catalog else { return };
@@ -1392,8 +1417,10 @@ impl App {
         c.busy = true;
         let (ext, source, cancel, turn) = (c.ext.clone(), c.source.id.clone(), c.cancel.clone(), c.turn);
         let cmd = ["popular", "latest", "search"][c.mode.clamp(0, 2) as usize];
-        let ask = json!({ "page": c.page + 1, "query": c.query });
+        let chosen = if c.mode == 2 { self.filters.chosen() } else { Vec::new() };
+        let ask = json!({ "page": c.page + 1, "query": c.query, "filters": chosen });
         let b = self.b();
+        b.set_filter_count(chosen.len() as i32);
         b.set_catalog_busy(true);
         b.set_catalog_error("".into());
         net.run(move || {
@@ -1621,6 +1648,7 @@ impl App {
                 self.catalog_grid.set_kept(&m.source, |e| e.id == i as i32, !m.favorite);
             }
         }
+        self.found_kept(&m.source, &m.url, !m.favorite);
         self.toast(if m.favorite { "Removed from your library" } else { "Added to your library" });
     }
 }

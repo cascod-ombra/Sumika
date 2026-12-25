@@ -3,7 +3,7 @@ import { TrackUi } from "tracking.slint";
 import { Theme, Icon } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
-import { Backend, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow } from "backend.slint";
+import { Backend, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow, FilterRow, FilterCell } from "backend.slint";
 
 component Header inherits HorizontalLayout {
     in property <string> title;
@@ -182,7 +182,7 @@ component LibraryGrid inherits VerticalLayout {
     Header {
         title: "Library";
         Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } }
-        Mid { Field { width: 300px; hint: "Search your library"; edited(t) => { Backend.library-search(t); } } }
+        Mid { Field { width: 300px; hint: "Search your library"; init => { self.text = Backend.library-words; } edited(t) => { Backend.library-search(t); } } }
     }
     HorizontalLayout {
         padding-left: 32px; padding-right: 32px; padding-bottom: 16px; spacing: 10px;
@@ -407,6 +407,71 @@ export component ExploreScreen inherits VerticalLayout {
     }
 }
 
+component FilterChip inherits Rectangle {
+    in property <FilterCell> cell;
+    border-radius: 12px; height: 40px;
+    property <bool> on: cell.look == 1 || cell.look >= 3;
+    background: root.on ? Theme.accent : cell.look == 2 ? Theme.danger.with-alpha(20%) : ch.has-hover ? Theme.hover : Theme.elevated;
+    border-width: cell.look == 2 ? 1px : 0px; border-color: Theme.danger;
+    accessible-role: button; accessible-label: cell.name + ["", ", chosen", ", left out", ", downwards", ", upwards"][cell.look];
+    accessible-action-default => { Backend.filter-pick(root.cell.id); }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 12px; spacing: 6px;
+        Text { text: root.cell.name; color: root.on ? Theme.on-accent : root.cell.look == 2 ? Theme.danger : Theme.text; font-size: 14px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+        if root.cell.look > 0: Text { text: ["", "", "×", "↓", "↑"][root.cell.look]; color: root.on ? Theme.on-accent : Theme.danger; font-size: 14px; vertical-alignment: center; }
+    }
+    ch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.filter-pick(root.cell.id); } }
+}
+
+export component FilterSheet inherits Rectangle {
+    background: #00000080;
+    TouchArea { clicked => { Backend.filter-sheet = false; } scroll-event => { accept } }
+    Rectangle {
+        width: min(620px, root.width - 48px); height: min(720px, root.height - 48px);
+        border-radius: 24px; background: Theme.background; border-width: 1px; border-color: Theme.outline; clip: true;
+        TouchArea { }
+        VerticalLayout {
+            padding: 22px; padding-right: 12px; spacing: 14px;
+            HorizontalLayout {
+                padding-right: 10px; spacing: 10px;
+                Text { text: "Filters"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { small: true; text: "Reset"; enabled: Backend.filter-rows.length > 0; clicked => { Backend.filter-reset(); } }
+                Button { small: true; primary: true; text: "Apply"; enabled: Backend.filter-rows.length > 0; clicked => { Backend.filter-apply(); } }
+            }
+            if Backend.filter-rows.length == 0: Notice { vertical-stretch: 1; busy: Backend.filter-busy; icon: Icons.filter; title: ""; body: Backend.filter-error; }
+            if Backend.filter-rows.length > 0: ListView {
+                vertical-stretch: 1;
+                for f in Backend.filter-rows: Rectangle {
+                    height: f.kind == 0 ? note.preferred-height + 12px : f.kind == 1 ? 42px : f.kind == 3 ? 78px : f.kind == 2 ? 54px : 48px;
+                    property <length> room: parent.width - 14px;
+                    note := Text { visible: f.kind == 0; x: 0; y: 4px; width: parent.room; text: f.kind == 0 ? f.name : ""; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                    if f.kind == 1: Text { x: 0; y: 14px; width: parent.room; text: f.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                    if f.kind == 2: Rectangle {
+                        x: 0; y: 4px; width: parent.room; height: 46px; border-radius: 14px; background: gt.has-hover ? Theme.hover : Theme.card;
+                        accessible-role: button; accessible-label: f.name; accessible-action-default => { Backend.filter-pick(f.id); }
+                        HorizontalLayout {
+                            padding-left: 14px; padding-right: 14px; spacing: 10px;
+                            Text { text: f.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+                            Text { text: f.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                            Mid { horizontal-stretch: 0; Icon { icon: f.open ? Icons.down : Icons.chevron; size: 18px; tint: Theme.muted; } }
+                        }
+                        gt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.filter-pick(f.id); } }
+                    }
+                    if f.kind == 3: VerticalLayout {
+                        x: 0; width: parent.room; padding-top: 4px; spacing: 6px;
+                        Text { text: f.name; color: Theme.text; font-size: 15px; font-weight: 600; }
+                        Field { hint: ""; init => { self.text = f.note; } edited(t) => { Backend.filter-text(f.id, t); } accepted(t) => { Backend.filter-text(f.id, t); Backend.filter-apply(); } }
+                    }
+                    if f.kind == 4: Rectangle {
+                        x: 0; width: parent.room;
+                        for c[i] in f.cells: FilterChip { x: i * (parent.width + 8px) / 3; y: 4px; width: (parent.width - 16px) / 3; cell: c; }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component CatalogScreen inherits Rectangle {
     background: Theme.background;
     TouchArea { }
@@ -416,6 +481,7 @@ export component CatalogScreen inherits Rectangle {
             title: Backend.catalog-title;
             if Backend.catalog-mode < 2: Mid { Segments { options: Backend.catalog-latest ? ["Popular", "Latest"] : ["Popular"]; current: Backend.catalog-mode; picked(i) => { Backend.catalog-pick(i); } } }
             Mid { Field { width: 300px; hint: "Search " + Backend.catalog-title; text <=> Backend.catalog-query; accepted(t) => { Backend.catalog-search(t); } edited(t) => { if t == "" { Backend.catalog-search(""); } } } }
+            Mid { horizontal-stretch: 0; Button { small: true; icon: Icons.filter; primary: Backend.filter-count > 0; text: Backend.filter-count > 0 ? "Filters · " + Backend.filter-count : "Filters"; clicked => { Backend.open-filters(); } } }
             if Backend.catalog-source != "": Mid { IconButton { icon: Icons.settings; label: "Settings of " + Backend.catalog-title; clicked => { Backend.open-settings(Backend.catalog-source); } } }
         }
         Rectangle {
@@ -567,6 +633,28 @@ export component SeriesScreen inherits Rectangle {
                     padding-right: 32px; spacing: 12px;
                     Text { text: Backend.series.anime ? (Backend.chapter-count == 0 ? "Episodes" : Backend.chapter-count == 1 ? "1 episode" : Backend.chapter-count + " episodes") : Backend.chapter-count == 0 ? "Chapters" : Backend.chapter-count == 1 ? "1 chapter" : Backend.chapter-count + " chapters"; color: Theme.text; font-size: 20px; font-weight: 600; }
                     Text { text: Backend.series.unread; color: Theme.muted; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
+                    if Backend.chapter-count > 0: Mid {
+                        marks := IconButton {
+                            icon: Icons.check; label: "Mark all"; size: 38px;
+                            clicked => { all.show(); }
+                            all := PopupWindow {
+                                x: marks.width - self.width; y: marks.height + 6px;
+                                width: 220px; height: 92px;
+                                Rectangle {
+                                    border-radius: 18px; background: Theme.card; border-width: 1px; border-color: Theme.outline;
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        for o[i] in [Backend.series.anime ? "Mark all as watched" : "Mark all as read", Backend.series.anime ? "Mark all as unwatched" : "Mark all as unread"]: Rectangle {
+                                            height: 38px; border-radius: 10px; background: mt.has-hover ? Theme.hover : transparent;
+                                            accessible-role: button; accessible-label: o; accessible-action-default => { Backend.mark-all(i == 0); all.close(); }
+                                            Label { x: 12px; width: parent.width - 24px; text: o; vertical-alignment: center; }
+                                            mt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.mark-all(i == 0); all.close(); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if Backend.chapter-count > 0: Mid {
                         many := IconButton {
                             icon: Icons.download; label: "Download"; size: 38px;

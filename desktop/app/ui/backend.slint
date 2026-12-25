@@ -2,6 +2,10 @@ import { GridRow, Card } from "parts.slint";
 
 export struct ReadingCard { id: int, chapter: int, title: string, letter: string, info: string, cover: image, ready: bool, progress: float }
 export struct SourceItem { id: string, name: string, info: string, latest: bool, settings: bool, pinned: bool }
+// A line of a source's filters: 0 text, 1 title, 2 title that opens, 3 field, 4 choices.
+// How a choice looks: 0 off, 1 on, 2 left out, 3 downwards, 4 upwards.
+export struct FilterCell { id: int, name: string, look: int }
+export struct FilterRow { kind: int, id: int, name: string, note: string, open: bool, cells: [FilterCell] }
 // What a source found for words asked to all of them.
 export struct FindRow { name: string, info: string, note: string, busy: bool, cards: [Card] }
 // kind: heading, switch, one, many, text, button, note
@@ -57,6 +61,7 @@ export global Backend {
     in property <int> library-size;
     in property <int> library-shown;
     callback library-search(string);
+    in property <string> library-words;
     in property <int> library-filter; // 0 all, 1 reading, 2 unread, 3 downloaded, 4 completed
     in property <int> library-sort; // 0 last read, 1 title, 2 unread, 3 latest chapter, 4 date added
     in property <bool> library-up;
@@ -83,6 +88,17 @@ export global Backend {
     in-out property <int> explore-tab;
     in property <[SourceItem]> sources;
     callback open-source(string);
+    in-out property <bool> filter-sheet;
+    in property <[FilterRow]> filter-rows;
+    in property <bool> filter-busy;
+    in property <string> filter-error;
+    in property <int> filter-count;
+    callback open-filters();
+    callback filter-pick(int);
+    callback filter-text(int, string);
+    callback filter-reset();
+    callback filter-apply();
+    callback mark-all(bool);
     in property <[FindRow]> find-rows;
     in property <string> find-words;
     callback find(string);

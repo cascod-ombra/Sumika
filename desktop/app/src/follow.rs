@@ -237,6 +237,8 @@ impl App {
         self.follow.running -= 1;
         self.follow.done += 1;
         let stopped = self.follow.cancel.is_cancelled();
+        // Trouble with our own library is not the fault of the source.
+        let answered = got.is_ok();
         match got.and_then(|v| self.store_series(m.id, &v)) {
             Ok(()) => {
                 self.follow.failing.remove(&m.source);
@@ -246,7 +248,7 @@ impl App {
             }
             Err(_) if stopped => {}
             Err(_) => {
-                *self.follow.failing.entry(m.source).or_default() += 1;
+                *self.follow.failing.entry(m.source).or_default() += u32::from(!answered);
                 self.follow.failed.push(m.title);
             }
         }

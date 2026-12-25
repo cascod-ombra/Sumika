@@ -7,6 +7,7 @@ mod browser;
 mod confine;
 mod db;
 mod downloads;
+mod filters;
 mod find;
 mod follow;
 mod fonts;

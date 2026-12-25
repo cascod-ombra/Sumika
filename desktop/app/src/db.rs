@@ -1,6 +1,6 @@
 //! Library, repositories, extensions and settings, in one SQLite file.
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -355,9 +355,9 @@ impl Db {
 
     /// Stores what the source answered: details and the whole chapter list, newest first.
     pub fn update_manga(&mut self, id: i64, details: &Value, chapters: &[Value]) -> R<()> {
-        let t = self.c.transaction()?;
-        // Everything is new the first time, so nothing is.
-        let known: bool = t.query_row("SELECT EXISTS(SELECT 1 FROM chapter WHERE manga=?1)", [id], |r| r.get(0))?;
+        // It reads before it writes: asking for the write lock at once is what makes it wait for its turn.
+        let t = self.c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // The first time everything is new, so nothing is; also after a restore, which knows only what was read.
         let looked: i64 = t.query_row("SELECT fetched FROM manga WHERE id=?1", [id], |r| r.get(0)).optional()?.unwrap_or(0);
         let genres: Vec<&str> = details["genres"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         t.execute(
@@ -404,11 +404,15 @@ impl Db {
                     "INSERT INTO chapter(manga,url,name,scanlator,date,memo,pos,number,found) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
                      ON CONFLICT(manga,url) DO UPDATE SET name=?3, scanlator=?4, date=?5, memo=?6, pos=?7, number=?8, gone=0",
                 )?;
+                let mut there = t.prepare("SELECT EXISTS(SELECT 1 FROM chapter WHERE manga=?1 AND url=?2)")?;
+                // They come newest first: with no date, only those above the ones already known are new.
+                let mut above = true;
                 for (i, c) in fresh {
                     let (url, name, group) = (text(c, "url"), text(c, "name"), text(c, "scanlator"));
                     moved.execute(params![id, url, name, group])?;
                     let date = c["date"].as_i64().unwrap_or(0);
-                    let found = if known && (date <= 0 || date > looked - LATE) { now() } else { 0 };
+                    above &= !there.query_row(params![id, url], |r| r.get::<_, bool>(0))?;
+                    let found = if looked > 0 && if date > 0 { date > looked - LATE } else { above } { now() } else { 0 };
                     up.execute(params![id, url, name, group, date, memo(c), i as i64, c["number"].as_f64().filter(|n| *n >= 0.0).unwrap_or(-1.0), found])?;
                 }
             }
@@ -574,6 +578,13 @@ impl Db {
                 ),
                 [chapter, manga],
             )
+            .map(|n| n != 0)
+    }
+
+    /// Every chapter read, or none. Whether anything changed.
+    pub fn set_read_all(&self, manga: i64, read: bool) -> R<bool> {
+        self.c
+            .execute(&format!("UPDATE chapter AS c SET read=?2, page=0 WHERE manga=?1 AND (read<>?2 OR page<>0) AND {LISTED}"), params![manga, read])
             .map(|n| n != 0)
     }
 
@@ -911,6 +922,9 @@ mod tests {
         more[4]["date"] = json!(now() - 90 * day); // left out before: not new
         d.update_manga(m, &json!({}), &more).unwrap();
         d.update_manga(m, &json!({}), &more).unwrap(); // and only once
+        d.update_manga(m, &json!({}), &more[..4]).unwrap(); // half a list, then whole again
+        more[4]["date"] = json!(0);
+        d.update_manga(m, &json!({}), &more).unwrap();
         let names = |f: Vec<Feed>| f.into_iter().map(|f| f.chapter.name).collect::<Vec<_>>();
         assert_eq!(names(d.updates(false, 9).unwrap()), ["4", "3"]);
         assert_eq!((d.news(false, 0).unwrap(), d.news(false, now() + 1).unwrap(), d.news(true, 0).unwrap()), (2, 0, 0));
@@ -928,6 +942,10 @@ mod tests {
         d.quiet = true;
         assert!(!d.progress(m, c[0].id, 3, 10, true).unwrap());
         assert!(d.history(false, 9).unwrap().is_empty() && !d.chapters(m).unwrap()[0].read);
+        // Restored from a backup: only what was read is there, and nothing was ever asked to the site.
+        d.c.execute_batch("DELETE FROM chapter WHERE read=0; UPDATE chapter SET found=0; UPDATE manga SET fetched=0").unwrap();
+        d.update_manga(m, &json!({}), &more).unwrap();
+        assert!(d.updates(false, 9).unwrap().is_empty());
         d.set_favorite(m, false).unwrap();
         assert!(d.updates(false, 9).unwrap().is_empty() && d.library().unwrap().is_empty());
     }

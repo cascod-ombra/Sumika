@@ -123,7 +123,7 @@ fn clock(s: f64) -> String {
 
 /// Where to start: not in the closing credits, nor for a few seconds.
 fn start_at(c: &Chapter) -> i64 {
-    if c.page > 5 && (c.pages == 0 || (c.page as f64) < c.pages as f64 * CREDITS) { c.page } else { 0 }
+    if c.page > 5 && (c.pages == 0 || (c.page as f64) < c.pages as f64 * CREDITS || !c.read) { c.page } else { 0 }
 }
 
 /// Only the web: an extension must not make the engine open files of this computer.
@@ -688,7 +688,7 @@ impl App {
         if p.duration <= 0.0 || p.position < p.duration - (p.duration * 0.02).max(5.0) {
             return self.broken("The video stopped before its end.");
         }
-        if p.watched < 0.5 && !p.touched {
+        if p.watched < 0.5 && !p.touched && p.jumped.is_empty() {
             // Shorter than the place remembered: from the beginning.
             (p.position, p.touched) = (0.0, true);
             p.mpv.command(&["seek", "0", "absolute"]);
@@ -1292,8 +1292,10 @@ mod tests {
     #[test]
     fn times_and_starts() {
         assert_eq!((clock(65.9), clock(3725.0), clock(f64::NAN)), ("1:05".into(), "1:02:05".into(), "0:00".into()));
-        let at = |page, pages| start_at(&Chapter { page, pages, ..Default::default() });
+        let at = |page, pages| start_at(&Chapter { page, pages, read: true, ..Default::default() });
         assert_eq!((at(700, 1440), at(3, 1440), at(1430, 1440), at(700, 0)), (700, 0, 0, 700));
+        // Left near the end, but not marked as watched yet.
+        assert_eq!(start_at(&Chapter { page: 1430, pages: 1440, ..Default::default() }), 1430);
     }
 
     #[test]
