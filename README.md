@@ -6,13 +6,12 @@ Open-source manga and anime reader for **Android** and **Windows**. No account, 
 
 ## Download
 
-Ready-made builds are on the [Releases](https://github.com/cascod-ombra/Sumika/releases) page:
+| | Releases | How to install |
+| --- | --- | --- |
+| **Android** (8.0 or newer) | [Android releases](https://github.com/cascod-ombra/Sumika/releases?q=%22%28Android%29%22&expanded=true) | Download the `.apk` and install it |
+| **Windows** (10 or 11, 64-bit) | [Windows releases](https://github.com/cascod-ombra/Sumika/releases?q=%22%28Windows%29%22&expanded=true) | Download the `.zip`, extract it anywhere and run `Sumika.exe` |
 
-- **Android** (8.0 or newer): releases named `Sumika <version>`. Download the `.apk` and install it.
-- **Windows** (10 or 11, 64-bit): releases named `Sumika <version> (Windows)`. Download the `.zip`, extract it anywhere
-  and run `Sumika.exe`. There is no installer, and the EXE is not code-signed, so Windows SmartScreen may warn you the
-  first time.
-
+The Windows EXE is not code-signed, so Windows SmartScreen may warn you the first time.
 The two apps have their own version numbers.
 
 ## What it does
