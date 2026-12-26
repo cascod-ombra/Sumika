@@ -130,16 +130,59 @@ class Sandbox(readable: List<File>, private val dataDir: File) : SecurityManager
         else -> null
     }
 
-    /** Addresses of the devices on the same network: routers, printers, other computers. */
+    /** Addresses of the devices on the same network: routers, printers, other computers. As `public` and `neighbour` in `proxy.rs`. */
     private fun atHome(target: String): Boolean {
-        val host = target.substringBeforeLast(':').removeSurrounding("[", "]")
+        // Without the name of the interface after the "%": with it, the address would look like the name of a site.
+        // Between brackets the port may be missing.
+        val host = (if (target.startsWith("[")) target.drop(1).substringBefore(']') else target.substringBeforeLast(':')).substringBefore('%')
         // Java asks again with the address once a name is resolved.
-        if (host.isEmpty() || !host.all { it.isDigit() || it in ".:%abcdefABCDEF" } || host.none { it in ".:" }) return false
-        val a = runCatching { java.net.InetAddress.getByName(host) }.getOrNull() ?: return false
+        if (host.isEmpty() || !host.all { it.isDigit() || it in ".:abcdefABCDEF" } || host.none { it in ".:" }) return false
+        // Whoever cannot tell is not let through, here and below: an extension can make this fail on purpose.
+        val a = runCatching { java.net.InetAddress.getByName(host) }.getOrNull() ?: return true
+        // Closed by the container.
+        if (a.isLoopbackAddress) return false
         val b = a.address
-        val uniqueLocal = b.size == 16 && (b[0].toInt() and 0xfe) == 0xfc
-        val carrier = b.size == 4 && b[0].toInt() == 100 && (b[1].toInt() and 0xc0) == 64
-        return a.isSiteLocalAddress || a.isLinkLocalAddress || a.isAnyLocalAddress || a.isMulticastAddress || uniqueLocal || carrier
+        val v4 = v4(b)
+        if (if (v4 != null) !public(v4) else (b[0].toInt() and 0xe0) != 0x20) return true
+        val ours = networks() ?: return true
+        return ours.any { (own, bits) -> near(own, bits, b) || v4 != null && near(own, bits, v4) }
+    }
+
+    /** The IPv4 address there is in one, in the ways there are to write it as IPv6. */
+    private fun v4(b: ByteArray): ByteArray? = when {
+        b.size == 4 -> b
+        b.copyOf(12).contentEquals(byteArrayOf(0, 0x64, 0xff.toByte(), 0x9b.toByte(), 0, 0, 0, 0, 0, 0, 0, 0)) -> b.copyOfRange(12, 16)
+        b[0].toInt() == 0x20 && b[1].toInt() == 2 -> b.copyOfRange(2, 6)
+        else -> null
+    }
+
+    private fun public(v4: ByteArray): Boolean {
+        val (x, y, z) = v4.map { it.toInt() and 0xff }
+        return !(x == 0 || x == 10 || x == 127 || x >= 224 || x == 100 && y in 64..127 || x == 169 && y == 254 || x == 172 && y in 16..31 ||
+            x == 192 && (y == 168 || y == 0 && z == 0) || x == 198 && y in 18..19)
+    }
+
+    @Volatile private var known: Pair<Long, List<Pair<ByteArray, Int>>>? = null
+
+    /**
+     * The addresses of this computer and the bits their networks have in common: in some schools and offices the devices
+     * around have addresses of the internet. Asked again after a moment, as it may be on another network by then.
+     * Null when it cannot be told, which is never remembered.
+     */
+    private fun networks(): List<Pair<ByteArray, Int>>? {
+        val time = System.nanoTime()
+        known?.takeIf { time - it.first < 1_000_000_000 }?.let { return it.second }
+        return runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces().asSequence().flatMap { it.interfaceAddresses }
+                .filterNot { it.address.isLoopbackAddress }.map { it.address.address to it.networkPrefixLength.toInt() }.toList()
+        }.getOrNull()?.also { known = time to it }
+    }
+
+    /** As `near` in `proxy.rs`, but of IPv6 Java does not tell the bits right on Windows: networks wider than 56 are not known here. */
+    private fun near(ours: ByteArray, bits: Int, to: ByteArray): Boolean {
+        if (ours.size != to.size) return false
+        val same = if (to.size == 4) bits.takeIf { it in 8..32 } ?: 32 else 56
+        return (0 until same).all { i -> (ours[i / 8].toInt() xor to[i / 8].toInt()) and (0x80 shr i % 8) == 0 }
     }
 
     private val jdkBin = File(System.getProperty("java.home"), "bin")

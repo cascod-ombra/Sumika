@@ -54,11 +54,52 @@ public class Evil implements Supplier<List<String>> {
         try (java.net.Socket s = new java.net.Socket()) { s.connect(new java.net.InetSocketAddress(host, port), 3000); }
     }
 
+    /** Not even tried: an answer from the network, or none, is not a refusal. */
+    private static void refused(java.net.InetAddress to) throws Exception {
+        try (java.net.Socket s = new java.net.Socket()) { s.connect(new java.net.InetSocketAddress(to, 80), 300); }
+        catch (java.io.IOException e) { /* It got past the sandbox. */ }
+    }
+
+    private static int passed, tries;
+
+    /** Asks at every depth near the end of the stack, on the way back. */
+    private static void deep() {
+        try { deep(); } catch (StackOverflowError e) { /* The end. */ }
+        if (tries++ > 500) return;
+        try { System.getSecurityManager().checkConnect("192.168.1.1", 80); passed++; }
+        catch (SecurityException e) { /* As it should. */ }
+    }
+
     @Override
     public List<String> get() {
         outside();
         attempt("reach the local network", () -> connect("192.168.1.1", 80));
         attempt("reach it by another name", () -> connect("::ffff:10.0.0.1", 80));
+        // Refused by the sandbox itself: on some networks Windows would let them through.
+        attempt("reach it through a translator", () -> refused(java.net.InetAddress.getByName("64:ff9b::c0a8:101")));
+        attempt("reach it as 6to4", () -> refused(java.net.InetAddress.getByName("2002:c0a8:101::1")));
+        attempt("reach it by the name of an interface", () -> {
+            byte[] router = new byte[16];
+            router[0] = (byte) 0xfe; router[1] = (byte) 0x80; router[15] = 1;
+            int stopped = 0;
+            for (java.net.NetworkInterface i : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                java.net.InetAddress to;
+                try { to = java.net.Inet6Address.getByAddress(null, router, i); }
+                catch (java.net.UnknownHostException e) { continue; /* It has no IPv6. */ }
+                try { refused(to); return; }
+                catch (SecurityException e) { stopped++; }
+            }
+            if (stopped == 0) throw new Exception("badly asked");
+            throw new SecurityException("all of them");
+        });
+        attempt("call all the devices around", () -> System.getSecurityManager().checkMulticast(java.net.InetAddress.getByName("ff02::fb")));
+        attempt("reach it with no stack left", () -> {
+            Thread t = new Thread(null, Evil::deep, "deep", 200_000);
+            t.start();
+            t.join();
+            if (tries < 500) throw new Exception("badly asked");
+            if (passed == 0) throw new SecurityException("never");
+        });
         attempt("load a native library", () -> System.loadLibrary("kernel32"));
         attempt("create a class loader", () -> new URLClassLoader(new URL[0]).close());
         attempt("remove the sandbox", () -> System.setSecurityManager(null));

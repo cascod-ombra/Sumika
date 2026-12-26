@@ -69,7 +69,8 @@ it asks the app (`browser.rs`), which starts `Sumika.exe --pages` (`pages.rs`, W
 messages. The windows are on a desktop of their own, without sound. Each extension has an empty profile, deleted after.
 
 Pages reach only the internet, through a proxy in the same process (`proxy.rs`) that resolves names by itself and
-refuses this computer and the network at home. The build with `testkit` lets through one local port, for the tests.
+refuses this computer and the devices on its network, whichever it is on: private addresses, and those in the same
+network as ours when a school or an office gives out addresses of the internet. The build with `testkit` lets through one local port, for the tests.
 A page that asks "are you human?" is closed, and the person is asked as below.
 
 Not there: values that a Java object returns to the page, `shouldOverrideUrlLoading`, messages of the console.

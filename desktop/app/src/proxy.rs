@@ -4,7 +4,7 @@
 //! or to the devices on its network. Of this computer, videos may reach the gates of `local.rs`.
 
 use std::io::{Error, ErrorKind, Read, Result, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -243,11 +243,10 @@ pub(crate) fn public(ip: IpAddr) -> bool {
         IpAddr::V4(a) => public4(a),
         IpAddr::V6(a) => {
             let s = a.segments();
-            let inside = |hi: u16, lo: u16| public4(Ipv4Addr::from(u32::from(hi) << 16 | u32::from(lo)));
+            if let Some(v4) = v4(a) {
+                return public4(v4);
+            }
             match s {
-                // IPv4 written as IPv6, in the ways there are.
-                [0, 0, 0, 0, 0, 0xffff, hi, lo] | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => inside(hi, lo),
-                [0x2002, hi, lo, ..] => inside(hi, lo),
                 [0x2001, 0 | 0xdb8, ..] => false,
                 _ => s[0] & 0xe000 == 0x2000,
             }
@@ -265,20 +264,65 @@ fn public4(a: Ipv4Addr) -> bool {
         || (x == 198 && y & 0xfe == 18))
 }
 
-/// This computer may have an address of the internet, and with IPv6 also the devices at home: those that begin like
-/// ours. The one the router has outside is not known here.
-pub(crate) fn neighbour(a: &SocketAddr) -> bool {
-    let any: IpAddr = if a.is_ipv6() { Ipv6Addr::UNSPECIFIED.into() } else { Ipv4Addr::UNSPECIFIED.into() };
-    // Only asks Windows which address it would use: nothing is sent.
-    let ours = UdpSocket::bind((any, 0)).and_then(|s| s.connect(a).and_then(|_| s.local_addr()));
-    ours.is_ok_and(|o| near(o.ip(), a.ip()))
+/// The IPv4 address there is in one of IPv6, in the ways there are to write it.
+fn v4(a: Ipv6Addr) -> Option<Ipv4Addr> {
+    match a.segments() {
+        [0, 0, 0, 0, 0, 0xffff, hi, lo] | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] | [0x2002, hi, lo, ..] => {
+            Some(Ipv4Addr::from(u32::from(hi) << 16 | u32::from(lo)))
+        }
+        _ => None,
+    }
 }
 
-/// A home often has 256 networks of IPv6, not one.
-fn near(ours: IpAddr, to: IpAddr) -> bool {
+/// This computer and the devices around it may have addresses of the internet: at home with IPv6, and in the networks of
+/// some schools and offices. They are those in the same networks as ours, whichever it is on now: asked every time, as it
+/// may change. The one a router has outside, and other networks of the same office, are not known here.
+pub(crate) fn neighbour(a: &SocketAddr) -> bool {
+    match networks() {
+        Some(all) => all.iter().any(|(ours, bits)| {
+            near(*ours, *bits, a.ip()) || matches!(a.ip(), IpAddr::V6(to) if v4(to).is_some_and(|to| near(*ours, *bits, to.into())))
+        }),
+        // Whoever cannot tell lets nobody through.
+        None => true,
+    }
+}
+
+/// The addresses of this computer, each with how many bits its network has in common.
+fn networks() -> Option<Vec<(IpAddr, u8)>> {
+    use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetUnicastIpAddressTable, MIB_UNICASTIPADDRESS_ROW, MIB_UNICASTIPADDRESS_TABLE};
+    use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC};
+    let mut table: *mut MIB_UNICASTIPADDRESS_TABLE = std::ptr::null_mut();
+    unsafe {
+        if GetUnicastIpAddressTable(AF_UNSPEC, &mut table).is_err() || table.is_null() {
+            return None;
+        }
+        let first = (&raw const (*table).Table).cast::<MIB_UNICASTIPADDRESS_ROW>();
+        let rows = std::slice::from_raw_parts(first, (*table).NumEntries as usize);
+        let all = rows.iter().filter_map(|r| {
+            let ip: IpAddr = match r.Address.si_family {
+                AF_INET => Ipv4Addr::from(r.Address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes()).into(),
+                AF_INET6 => Ipv6Addr::from(r.Address.Ipv6.sin6_addr.u.Byte).into(),
+                _ => return None,
+            };
+            Some((ip, r.OnLinkPrefixLength))
+        });
+        let all = all.collect();
+        FreeMibTable(table.cast());
+        Some(all)
+    }
+}
+
+/// Whether `to` is in the network of `ours`. A home often has 256 networks of IPv6, not one. A VPN may say that
+/// everything is in its own: that is not a network of devices.
+fn near(ours: IpAddr, bits: u8, to: IpAddr) -> bool {
+    let same = |a: &[u8], b: &[u8], bits: usize| {
+        let (whole, rest) = (bits / 8, bits % 8);
+        a[..whole] == b[..whole] && (rest == 0 || (a[whole] ^ b[whole]) >> (8 - rest) == 0)
+    };
     match (ours, to) {
-        (IpAddr::V6(o), IpAddr::V6(t)) => o.octets()[..7] == t.octets()[..7],
-        (o, t) => o == t,
+        (IpAddr::V4(o), IpAddr::V4(t)) => same(&o.octets(), &t.octets(), if (8..=32).contains(&bits) { bits.into() } else { 32 }),
+        (IpAddr::V6(o), IpAddr::V6(t)) => same(&o.octets(), &t.octets(), if (32..56).contains(&bits) { bits.into() } else { 56 }),
+        _ => false,
     }
 }
 
@@ -337,15 +381,39 @@ mod tests {
 
     #[test]
     fn this_computer_and_its_neighbours() {
-        let near = |a: &str, b: &str| near(a.parse().unwrap(), b.parse().unwrap());
-        assert!(near("8.8.4.4", "8.8.4.4") && !near("8.8.4.4", "8.8.4.5"));
-        assert!(near("2a01:e11:1:ab01::1", "2a01:e11:1:abff::9") && !near("2a01:e11:1:ab01::1", "2a01:e11:1:ac01::1"));
+        let near = |a: &str, bits, b: &str| near(a.parse().unwrap(), bits, b.parse().unwrap());
+        assert!(near("8.8.4.4", 32, "8.8.4.4") && !near("8.8.4.4", 32, "8.8.4.5"));
+        // The network of a school, where every device has an address of the internet.
+        assert!(near("130.192.68.7", 22, "130.192.71.250") && !near("130.192.68.7", 22, "130.192.72.1"));
+        assert!(near("130.192.68.7", 24, "130.192.68.1") && !near("130.192.68.7", 24, "8.8.8.8"));
+        // A VPN with everything in it.
+        assert!(!near("100.64.0.2", 0, "1.1.1.1") && !near("10.5.0.2", 1, "1.1.1.1") && near("5.5.5.5", 0, "5.5.5.5"));
+        assert!(near("2a01:e11:1:ab01::1", 64, "2a01:e11:1:abff::9") && !near("2a01:e11:1:ab01::1", 64, "2a01:e11:1:ac01::1"));
+        assert!(near("2a01:e11:1:ab01::1", 48, "2a01:e11:1:ac01::1") && !near("2a01:e11:1:ab01::1", 0, "2a01:e11:1:ac01::1"));
+        assert!(!near("8.8.4.4", 32, "2a01:e11:1:ab01::1"));
+        // Those of this computer now, and none of the internet.
+        let all = networks().unwrap();
+        println!("{all:?}");
+        assert!(all.contains(&("127.0.0.1".parse().unwrap(), 8)));
+        for (ip, bits) in all.iter().filter(|(ip, bits)| ip.is_ipv4() && (8..31).contains(bits)) {
+            let IpAddr::V4(a) = ip else { continue };
+            let next = SocketAddr::from((Ipv4Addr::from(u32::from(*a) ^ 1), 80));
+            assert!(neighbour(&next), "{next} / {bits}");
+            // The same one through a translator of the network.
+            let IpAddr::V4(n) = next.ip() else { continue };
+            let [w, x, y, z] = n.octets().map(u16::from);
+            let through = Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, w << 8 | x, y << 8 | z);
+            assert!(neighbour(&SocketAddr::from((through, 80))), "{through} / {bits}");
+        }
+        for far in ["1.1.1.1:443", "8.8.8.8:443", "[2606:4700:4700::1111]:443"] {
+            assert!(!neighbour(&far.parse().unwrap()), "{far}");
+        }
     }
 
     #[test]
     fn videos_do_not_reach_the_network_at_home() {
         // This PC as the others at home see it. Without a network there is nothing to try.
-        let here = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr())).map(|a| a.ip());
+        let here = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr())).map(|a| a.ip());
         let Some(here) = here.ok().filter(|ip| !public(*ip) && !ip.is_loopback() && !ip.is_unspecified()) else { return };
         let home = TcpListener::bind((here, 0)).unwrap();
         home.set_nonblocking(true).unwrap();
