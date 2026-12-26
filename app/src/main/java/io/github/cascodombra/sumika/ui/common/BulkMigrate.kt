@@ -53,7 +53,7 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.data.BulkFind
 import io.github.cascodombra.sumika.data.BulkPick
-import io.github.cascodombra.sumika.data.EmptyMigrationTarget
+import io.github.cascodombra.sumika.data.EmptySourceList
 import io.github.cascodombra.sumika.data.MatchCandidate
 import io.github.cascodombra.sumika.data.MigrationOptions
 import io.github.cascodombra.sumika.data.findMigrationTarget
@@ -163,7 +163,7 @@ fun <S : Any, T> BulkMigrateScreen(
                     null
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: EmptyMigrationTarget) {
+                } catch (e: EmptySourceList) {
                     "empty"
                 } catch (e: Throwable) {
                     generateSequence(e) { it.cause }.last().let { it.message ?: it.javaClass.simpleName }

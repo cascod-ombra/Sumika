@@ -298,6 +298,7 @@ interface EpisodeDao {
     /** [seenUpTo]: what the user's account says was watched already, elsewhere; an episode that arrives now and is among those is not news. */
     suspend fun sync(animeId: Long, fresh: List<EpisodeEntity>, seenUpTo: Int = 0) {
         val old = list(animeId)
+        if (fresh.isEmpty() && old.isNotEmpty()) throw EmptySourceList()
         val byUrl = old.associateBy { it.url }
         val freshUrls = fresh.mapTo(HashSet()) { it.url }
         // Only real releases are news: see isNewRelease.

@@ -159,6 +159,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         val update = source.getMangaUpdate(sManga, existing, fetchDetails = askDetails, fetchChapters = true)
         val details = if (askDetails) update.manga() else sManga
         val chapters = update.chapters()
+        if (chapters.isEmpty() && existing.isNotEmpty()) throw EmptySourceList()
         val now = System.currentTimeMillis()
         // Read again: a heart, a note or a switch changed while the site was answering must stay.
         if (askDetails) db.withTransaction {
@@ -216,7 +217,7 @@ class Library(private val context: Context, private val extensions: ExtensionMan
             val oldChapters = chapterDao.list(fromId)
             val newChapters = chapterDao.list(toId)
             // Never swap a series for an empty one: the library entry and its progress would look lost.
-            if (newChapters.isEmpty() && oldChapters.isNotEmpty()) throw EmptyMigrationTarget()
+            if (newChapters.isEmpty() && oldChapters.isNotEmpty()) throw EmptySourceList()
             if (options.categories) categoryDao.carry(fromId, toId)
             if (options.chapters) {
                 val moved = transferProgress(

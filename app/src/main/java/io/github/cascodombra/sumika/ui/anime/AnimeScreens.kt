@@ -1144,6 +1144,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     var error by remember { mutableStateOf<String?>(null) }
     var newestFirst by rememberSaveable { mutableStateOf(true) }
     val missingSource = stringResource(R.string.manga_missing_source)
+    val emptySource = stringResource(R.string.refresh_empty_list)
 
     LaunchedEffect(animeId, refreshTick) {
         val current = library.animeOnce(animeId) ?: return@LaunchedEffect
@@ -1158,6 +1159,8 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             throw e
         } catch (e: MissingSourceException) {
             error = missingSource
+        } catch (e: io.github.cascodombra.sumika.data.EmptySourceList) {
+            error = emptySource
         } catch (e: Throwable) {
             val root = generateSequence(e) { it.cause }.last()
             error = root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName

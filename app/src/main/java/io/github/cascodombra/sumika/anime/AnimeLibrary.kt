@@ -150,6 +150,7 @@ class AnimeLibrary(
         val askDetails = withDetails || !entity.initialized
         val sAnime = entity.toSAnime()
         val update = source.getAnimeEpisodeUpdate(sAnime, existing, fetchDetails = askDetails, fetchEpisodes = true)
+        if (update.episodes.isEmpty() && existing.isNotEmpty()) throw io.github.cascodombra.sumika.data.EmptySourceList()
         val details = if (askDetails) update.anime else sAnime
         val now = System.currentTimeMillis()
         // Read again: a heart, a note or a switch changed while the site was answering must stay.
@@ -205,7 +206,7 @@ class AnimeLibrary(
         db.withTransaction {
             val oldEpisodes = episodeDao.list(fromId)
             val newEpisodes = episodeDao.list(toId)
-            if (newEpisodes.isEmpty() && oldEpisodes.isNotEmpty()) throw io.github.cascodombra.sumika.data.EmptyMigrationTarget()
+            if (newEpisodes.isEmpty() && oldEpisodes.isNotEmpty()) throw io.github.cascodombra.sumika.data.EmptySourceList()
             if (options.categories) categoryDao.carry(fromId, toId)
             if (options.chapters) {
                 val moved = io.github.cascodombra.sumika.data.transferProgress(

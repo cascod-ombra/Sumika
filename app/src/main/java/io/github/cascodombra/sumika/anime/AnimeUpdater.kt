@@ -64,6 +64,10 @@ class AnimeUpdater(private val library: AnimeLibrary, private val context: andro
                                 trouble.worked(anime.source)
                             } catch (e: CancellationException) {
                                 throw e
+                            } catch (_: io.github.cascodombra.sumika.data.EmptySourceList) {
+                                // Perhaps only this series was taken down: the site did answer.
+                                synchronized(failed) { failed += anime.title }
+                                trouble.worked(anime.source)
                             } catch (_: Throwable) {
                                 synchronized(failed) { failed += anime.title }
                                 trouble.failed(anime.source)

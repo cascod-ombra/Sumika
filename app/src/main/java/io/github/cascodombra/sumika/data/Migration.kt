@@ -9,8 +9,11 @@ data class MigrationOptions(
     val keepOriginal: Boolean = false,
 )
 
-/** The chosen entry has no chapters (or episodes) on its source: nothing was moved. */
-class EmptyMigrationTarget : Exception("The chosen series has no chapters on that source")
+/**
+ * The source sent no chapters (or episodes) for a series that has some: nothing is changed.
+ * It is almost always a broken page, and taking it at its word would delete what was read or watched.
+ */
+class EmptySourceList : Exception("The source sent an empty list")
 
 /** Progress on one chapter or episode, independent of where it came from. */
 data class Progress(

@@ -308,6 +308,7 @@ interface ChapterDao {
     /** [readUpTo]: what the user's account says was read already, elsewhere; a chapter that arrives now and is among those is not news. */
     suspend fun sync(mangaId: Long, fresh: List<ChapterEntity>, readUpTo: Int = 0) {
         val old = list(mangaId)
+        if (fresh.isEmpty() && old.isNotEmpty()) throw EmptySourceList()
         val byUrl = old.associateBy { it.url }
         val freshUrls = fresh.mapTo(HashSet()) { it.url }
         // Only real releases are news: see isNewRelease.

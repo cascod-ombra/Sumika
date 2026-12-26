@@ -134,6 +134,7 @@ fun MangaScreen(
     val context = LocalContext.current
     val app = context.applicationContext as SumikaApplication
     val missingSource = stringResource(R.string.manga_missing_source)
+    val emptySource = stringResource(R.string.refresh_empty_list)
     val library = app.library
     val scope = rememberCoroutineScope()
     val cover = rememberSeriesCover(mangaId) { library.hiddenSeries() }
@@ -171,6 +172,8 @@ fun MangaScreen(
             throw e
         } catch (e: MissingSourceException) {
             error = missingSource
+        } catch (e: io.github.cascodombra.sumika.data.EmptySourceList) {
+            error = emptySource
         } catch (e: Throwable) {
             val root = generateSequence(e) { it.cause }.last()
             error = root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName

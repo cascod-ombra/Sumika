@@ -108,4 +108,20 @@ class AutomaticDataTest {
         dao.carry(bare, b)
         assertEquals(listOf(hidden), dao.categoriesOf(b))
     }
+
+    @Test fun an_empty_list_from_the_source_deletes_nothing() = runBlocking {
+        val id = manga()
+        val read = chapter(id, "/1", 1f).copy(read = true, readMillis = 50)
+        // Nothing yet: an empty list is fine.
+        db.chapters().sync(id, emptyList())
+        db.chapters().sync(id, listOf(read))
+        assertTrue(runCatching { db.chapters().sync(id, emptyList()) }.exceptionOrNull() is EmptySourceList)
+        assertEquals(50L, db.chapters().list(id).single().readMillis)
+
+        val anime = db.anime().insert(AnimeEntity(source = 1, url = "/a", title = "A"))
+        db.episodes().sync(anime, emptyList())
+        db.episodes().sync(anime, listOf(EpisodeEntity(animeId = anime, url = "/1", name = "1", number = 1f, scanlator = null, dateUpload = 0, sourceOrder = 0, dateFetch = 0, seen = true)))
+        assertTrue(runCatching { db.episodes().sync(anime, emptyList()) }.exceptionOrNull() is EmptySourceList)
+        assertTrue(db.episodes().list(anime).single().seen)
+    }
 }

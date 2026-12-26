@@ -68,6 +68,10 @@ class LibraryUpdater(private val library: Library, private val context: android.
                                 trouble.worked(manga.source)
                             } catch (e: CancellationException) {
                                 throw e
+                            } catch (_: EmptySourceList) {
+                                // Perhaps only this series was taken down: the site did answer.
+                                failed += manga.title
+                                trouble.worked(manga.source)
                             } catch (_: Throwable) {
                                 failed += manga.title
                                 trouble.failed(manga.source)

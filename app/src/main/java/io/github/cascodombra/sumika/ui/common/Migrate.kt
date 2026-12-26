@@ -227,7 +227,7 @@ private fun ConfirmMigration(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
-                        error = if (e is io.github.cascodombra.sumika.data.EmptyMigrationTarget) emptyTarget
+                        error = if (e is io.github.cascodombra.sumika.data.EmptySourceList) emptyTarget
                         else generateSequence(e) { it.cause }.last().let { it.message ?: it.javaClass.simpleName }
                     } finally {
                         busy = false
