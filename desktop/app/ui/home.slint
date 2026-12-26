@@ -169,7 +169,7 @@ export component HomeScreen inherits VerticalLayout {
         Rectangle {
             x: parent.width - 126px; width: 44px;
             if !Backend.home-busy: IconButton { icon: Icons.refresh; tint: Theme.muted; label: "Refresh Home"; clicked => { Backend.home-refresh(); } }
-            if Backend.home-busy: Busy { }
+            if Backend.home-busy: Busy { y: (parent.height - self.height) / 2; height: 8px; }
         }
         Rectangle {
             x: parent.width - 74px; y: (parent.height - self.height) / 2; width: 42px; height: 42px; border-radius: 21px;
