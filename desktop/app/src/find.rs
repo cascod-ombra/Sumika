@@ -1,4 +1,4 @@
-//! The same words asked to every source at once, and the sources kept at the top.
+//! The same words asked to every source at once, and the sources kept at the top. Also for the series to move to.
 
 use crate::app::{App, post, with};
 use crate::db::Source;
@@ -19,8 +19,7 @@ const SHOWN: usize = 10;
 pub struct Find {
     pub query: String,
     found: Vec<Found>,
-    rows: Rc<VecModel<FindRow>>,
-    next: usize,
+    pub rows: Rc<VecModel<FindRow>>,
     running: usize,
     cancel: Cancel,
     turn: u64,
@@ -29,8 +28,16 @@ pub struct Find {
 struct Found {
     source: Source,
     ext: ExtFile,
+    asked: bool,
     items: Vec<Value>,
     cards: Rc<VecModel<Card>>,
+}
+
+impl Find {
+    pub fn result(&self, row: usize, i: usize) -> Option<(Source, Value)> {
+        let f = self.found.get(row)?;
+        Some((f.source.clone(), f.items.get(i)?.clone()))
+    }
 }
 
 impl App {
@@ -67,23 +74,25 @@ impl App {
     /// Asks everyone, favourites first. No words: back to the list of sources.
     pub fn find(&mut self, words: &str) {
         let words = words.trim();
-        self.find.cancel.cancel();
-        self.find.turn += 1;
-        (self.find.cancel, self.find.next, self.find.running) = (Cancel::default(), 0, 0);
-        self.find.query = words.into();
-        self.find.found.clear();
-        self.find.rows.set_vec(Vec::new());
         self.ui.global::<Backend>().set_find_words(words.into());
-        if words.is_empty() {
-            return;
-        }
-        self.find.found = self
-            .shown_sources()
-            .into_iter()
-            .filter_map(|s| Some(Found { ext: self.asks(&s.id)?, source: s, items: Vec::new(), cards: Default::default() }))
-            .collect();
-        let rows: Vec<FindRow> = self
-            .find
+        let sources = if words.is_empty() { Vec::new() } else { self.shown_sources() };
+        self.start_find(false, words, sources);
+    }
+
+    /// The search of Explore, or the one for the series to move to.
+    fn search(&mut self, moving: bool) -> &mut Find {
+        if moving { &mut self.moves.find } else { &mut self.find }
+    }
+
+    pub fn start_find(&mut self, moving: bool, words: &str, sources: Vec<Source>) {
+        let found = sources.into_iter().filter_map(|s| Some(Found { ext: self.asks(&s.id)?, source: s, asked: false, items: Vec::new(), cards: Default::default() })).collect();
+        let find = self.search(moving);
+        find.cancel.cancel();
+        find.turn += 1;
+        (find.cancel, find.running) = (Cancel::default(), 0);
+        find.query = words.into();
+        find.found = found;
+        let rows: Vec<FindRow> = if moving { &self.moves.find } else { &self.find }
             .found
             .iter()
             .map(|f| {
@@ -91,36 +100,65 @@ impl App {
                 FindRow { pkg: f.source.pkg.as_str().into(), name: f.source.name.as_str().into(), info: crate::app::lang_name(&f.source.lang).into(), busy: true, note: "".into(), cards: ModelRc::from(f.cards.clone()), icon, has_icon }
             })
             .collect();
-        self.find.rows.set_vec(rows);
-        self.go_on_finding();
+        self.search(moving).rows.set_vec(rows);
+        self.go_on_finding(moving);
     }
 
-    fn go_on_finding(&mut self) {
-        while self.find.running < TOGETHER {
-            let row = self.find.next;
-            let Some(f) = self.find.found.get(row) else { return };
-            let (ext, source) = (f.ext.clone(), f.source.id.clone());
-            self.find.next += 1;
-            self.find.running += 1;
-            let (host, cancel, turn) = (self.host.clone(), self.find.cancel.clone(), self.find.turn);
-            let ask = json!({ "page": 1, "query": self.find.query });
+    fn go_on_finding(&mut self, moving: bool) {
+        let host = self.host.clone();
+        while self.search(moving).running < TOGETHER {
+            let find = self.search(moving);
+            let Some(row) = find.found.iter().position(|f| !f.asked) else { return };
+            find.found[row].asked = true;
+            let source = find.found[row].source.id.clone();
+            // Its extension may have been updated since the search began.
+            let now = self.asks(&source);
+            let find = self.search(moving);
+            let ext = now.unwrap_or_else(|| find.found[row].ext.clone());
+            find.running += 1;
+            let (host, cancel, turn) = (host.clone(), find.cancel.clone(), find.turn);
+            let ask = json!({ "page": 1, "query": find.query });
             self.net.run(move || {
                 #[cfg(feature = "testkit")]
                 if let Some(got) = crate::testkit::pretend("search", &json!({ "source": source }), None) {
-                    return post(move |a| a.got_found(turn, row, got));
+                    return post(move |a| a.got_found(moving, turn, row, got));
                 }
                 let got = host.ask(&ext, &source, "search", ask, &cancel);
-                post(move |a| a.got_found(turn, row, got));
+                post(move |a| a.got_found(moving, turn, row, got));
             });
         }
     }
 
-    fn got_found(&mut self, turn: u64, row: usize, got: Result<Value, String>) {
-        if turn != self.find.turn {
+    /// Explore is left: who has not answered yet is asked again when it comes back.
+    pub fn pause_find(&mut self) {
+        let find = &mut self.find;
+        if find.running == 0 {
             return;
         }
-        self.find.running -= 1;
-        if let (Some(f), Some(mut r)) = (self.find.found.get_mut(row), self.find.rows.row_data(row)) {
+        find.cancel.cancel();
+        find.turn += 1;
+        (find.cancel, find.running) = (Cancel::default(), 0);
+        for (f, r) in find.found.iter_mut().zip(find.rows.iter()) {
+            f.asked = !r.busy;
+        }
+    }
+
+    /// Only while its results are on screen: not under a series, a source, or the list of extensions.
+    pub fn resume_find(&mut self) {
+        let b = self.ui.global::<Backend>();
+        if b.get_tab() != 1 || b.get_explore_tab() != 0 || b.get_catalog_open() || b.get_series_open() {
+            return;
+        }
+        self.go_on_finding(false);
+    }
+
+    fn got_found(&mut self, moving: bool, turn: u64, row: usize, got: Result<Value, String>) {
+        let find = if moving { &mut self.moves.find } else { &mut self.find };
+        if turn != find.turn {
+            return;
+        }
+        find.running -= 1;
+        if let (Some(f), Some(mut r)) = (find.found.get_mut(row), find.rows.row_data(row)) {
             r.busy = false;
             match got {
                 Ok(v) => {
@@ -151,13 +189,13 @@ impl App {
                 Err(e) if is_cancelled(&e) => {}
                 Err(e) => r.note = friendly(&e).into(),
             }
-            self.find.rows.set_row_data(row, r);
+            find.rows.set_row_data(row, r);
         }
-        self.go_on_finding();
+        self.go_on_finding(moving);
     }
 
     fn open_found(&mut self, row: usize, i: usize) {
-        let Some((source, item)) = self.find.found.get(row).and_then(|f| Some((f.source.clone(), f.items.get(i)?.clone()))) else { return };
+        let Some((source, item)) = self.find.result(row, i) else { return };
         let r = self.db.open_manga(&source.id, source.anime, &item);
         if let Some(m) = self.check(r) {
             self.open_series(m.id);
@@ -166,7 +204,7 @@ impl App {
 
     /// The heart of a series that entered the library or left it.
     pub fn found_kept(&self, source: &str, url: &str, kept: bool) {
-        for f in self.find.found.iter().filter(|f| f.source.id == source) {
+        for f in self.find.found.iter().chain(&self.moves.find.found).filter(|f| f.source.id == source) {
             for i in (0..f.items.len()).filter(|i| f.items[*i]["url"].as_str() == Some(url)) {
                 if let Some(mut c) = f.cards.row_data(i) {
                     c.kept = kept;
@@ -177,7 +215,7 @@ impl App {
     }
 
     pub fn found_cover(&self, url: &str, tile: &Image) {
-        for f in &self.find.found {
+        for f in self.find.found.iter().chain(&self.moves.find.found) {
             for i in (0..f.items.len()).filter(|i| f.items[*i]["thumbnail"].as_str() == Some(url)) {
                 if let Some(mut c) = f.cards.row_data(i) {
                     (c.cover, c.ready) = (tile.clone(), true);

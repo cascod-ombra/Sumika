@@ -103,7 +103,7 @@ component SectionRow inherits Rectangle {
     height: self.cards-y + (self.section.cards.length > 0 ? Backend.cell * 1.5 + (self.section.subs ? 66px : 48px) : 52px);
     changed upto => { Backend.home-seen(root.index, root.upto); }
     // The same place on screen may be given to other covers: they have not been seen yet.
-    property <string> what: Backend.home-turn + " " + root.section.key;
+    property <string> what: Backend.home-turn + " " + root.section.chip + " " + root.section.key;
     changed what => { root.first = 0; Backend.home-seen(root.index, root.upto); }
     function move(by: int) { root.first = max(0, min(root.last, root.from + by)); }
     HorizontalLayout {

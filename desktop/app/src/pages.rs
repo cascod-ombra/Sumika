@@ -144,7 +144,7 @@ pub fn main(args: &[String]) {
     let names: Vec<_> = std::env::vars_os().map(|(k, _)| k).filter(|k| k.to_string_lossy().to_ascii_uppercase().starts_with("WEBVIEW2_")).collect();
     // Nothing else runs yet.
     names.iter().for_each(|k| unsafe { std::env::remove_var(k) });
-    let Ok(proxy) = Proxy::start() else { return };
+    let Ok(proxy) = Proxy::start(crate::proxy::Who::Pages) else { return };
     let (tx, rx) = sync_channel(256);
     state(|s| {
         s.inbox = Some(rx);

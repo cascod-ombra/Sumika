@@ -371,7 +371,7 @@ impl App {
                 continue;
             }
             // Things may have changed since: chapters put back to unread, or the account further on.
-            let highest = store::highest(c, l.manga);
+            let highest = store::to_tell(c, &l);
             let highest = if advance(&l, highest).is_some() { highest } else { 0 };
             if store::set_waiting(c, &l, highest).is_err() || highest == 0 {
                 continue;

@@ -55,7 +55,11 @@ the computer, and ends with the app. Inside it, a Java SecurityManager (`Sandbox
 and keeps extensions away from the host's own work: each writes only in its folders of `host/cache` and `host/files`,
 and the process ends if they grow too much. PDF pages are read in there too, by Windows' own reader. If the container cannot be made, the process does not start.
 
-    cd app && cargo test -- --ignored hostile    # a hostile program in the container: see confine.rs
+Windows lets every container open the clipboard of the person, and the limits of a job do not stop it from seeing what
+kind of thing is there. So the process runs on another window station (`confine::station`), and the person's is closed
+to this one container, until they sign out of Windows.
+
+    cd app && cargo test -- --ignored hostile clipboard    # hostile programs in the container: see confine.rs
 
 ## The browser of the extensions
 
@@ -99,6 +103,14 @@ mpv, which puts it over the video, and only while something is to be seen. The e
 Addresses come from strangers: the engine opens only the web, reads no settings, scripts or local files.
 The one exception are the videos Sumika saved itself, see below.
 
+Neither the engine nor the downloads go to this computer or to the network at home, whatever a list, a redirect or a
+certificate says. The engine goes out through the proxy of `proxy.rs`, inside the app and for the app alone, and does
+not start if that cannot be set; the downloads look at each address themselves, and check certificates without Windows
+(`roots` in `save.rs`), which would ask for a missing one wherever the site says. Of this computer they reach only the
+servers of extensions, through `local.rs`. A proxy set in the environment (`http_proxy`) is not used for videos. The
+address that the router has on the internet is not known, so it is not refused: a router that answers there from inside
+the house can be reached.
+
 **Upscaling**, only when a video is smaller than what is wanted, which is the window or a size chosen in the player ("Upscale to"): RTX Video Super Resolution on NVIDIA cards and Intel's
 own on theirs, through Direct3D; Anime4K on the others. Asking the card never fails, even when it does nothing, so
 `mpv::card_works` enlarges a picture with and without it and compares: the same picture means that it is off.
@@ -127,6 +139,14 @@ the app is open. In incognito nothing read or watched is remembered or sent; wha
 
 Automatic backups have names of their own, `sumika_auto_pc_`: only those are ever deleted, so a folder shared with the
 phone is safe. With an empty library none is made. Categories hidden on Android are kept in backups but shown here.
+
+## Moving a series to another source
+
+`migrate/rules.rs` says what is carried over, `migrate/mod.rs` looks for the series and moves it, one or many. Chapters are
+matched by number: up to the highest one read all count as read, and one whose number is not stated is never guessed.
+What was read there already never goes back. It is one transaction, made only after the new chapters have arrived; a
+source that answers without chapters changes nothing. Links to the accounts follow the progress. In the search for many
+series the titles must be nearly the same and their numbers equal, or "Black Clover" would become "Black Clover 2".
 
 ## Downloads
 

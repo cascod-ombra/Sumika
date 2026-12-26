@@ -1072,6 +1072,8 @@ pub(crate) struct Answer {
     pub(crate) body: ureq::BodyReader<'static>,
 }
 
+const AT_HOME: &str = "This video is on a private network, where Sumika does not go.";
+
 /// Resolve once and check the addresses actually handed to the connector.
 #[derive(Debug)]
 struct Public;
@@ -1081,22 +1083,44 @@ impl ureq::unversioned::resolver::Resolver for Public {
         -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
         use ureq::unversioned::resolver::DefaultResolver;
         let addresses = DefaultResolver::default().resolve(uri, config, timeout)?;
-        // The servers of extensions, through the app; the tests have their sites on this PC.
-        let ours = |a: &std::net::SocketAddr| crate::local::ours(a) || crate::player::LOCAL && a.ip().is_loopback();
-        if addresses.iter().any(|a| !ours(a) && (!crate::proxy::public(a.ip()) || crate::proxy::neighbour(a))) {
-            return Err(ureq::Error::HostNotFound);
+        if !addresses.iter().all(crate::proxy::reachable) {
+            return Err(ureq::Error::Io(std::io::Error::other(AT_HOME)));
         }
         Ok(addresses)
     }
 }
 
-impl Web {
-    fn new(headers: &Value, home: &str, cancel: &Cancel) -> Web {
-        Self::client(headers, home, cancel, false)
-    }
+/// Whom to trust: the well-known names, and those added to Windows, as an antivirus does. Not Windows itself, which
+/// looks for a missing link of the chain at the address written in the certificate, and that may be one at home.
+fn roots() -> ureq::tls::RootCerts {
+    use windows::Win32::Security::Cryptography::*;
+    use std::sync::{Arc, OnceLock};
+    static ALL: OnceLock<Arc<Vec<ureq::tls::Certificate<'static>>>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let mut all: Vec<_> = webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().map(|c| ureq::tls::Certificate::from_der(c)).collect();
+        // SAFETY: each certificate lives until the next is asked for, and is copied before.
+        unsafe {
+            if let Ok(store) = CertOpenSystemStoreW(None, windows::core::w!("ROOT")) {
+                let mut at = std::ptr::null_mut();
+                loop {
+                    at = CertEnumCertificatesInStore(store, Some(at));
+                    let Some(c) = at.as_ref() else { break };
+                    all.push(ureq::tls::Certificate::from_der(std::slice::from_raw_parts(c.pbCertEncoded, c.cbCertEncoded as usize)).to_owned());
+                }
+                let _ = CertCloseStore(Some(store), 0);
+            }
+        }
+        Arc::new(all)
+    });
+    ureq::tls::RootCerts::Specific(all.clone())
+}
 
-    pub(crate) fn client(headers: &Value, home: &str, cancel: &Cancel, tv: bool) -> Web {
-        let agent = ureq::Agent::config_builder()
+impl Web {
+    pub(crate) fn new(headers: &Value, home: &str, cancel: &Cancel) -> Web {
+        // It has no keys for the computers of the future; the other one of rustls needs more tools to be built.
+        #[allow(deprecated)]
+        let numbers = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = ureq::Agent::config_builder()
             .timeout_resolve(Some(Duration::from_secs(15)))
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
@@ -1104,12 +1128,11 @@ impl Web {
             // By hand, to look at each address.
             .max_redirects(0)
             .http_status_as_error(false)
-            .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-            ;
-        let agent = if tv {
-            let config = agent.proxy(None).build();
-            ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), Public)
-        } else { agent.build().into() };
+            .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::Rustls).unversioned_rustls_crypto_provider(numbers).root_certs(roots()).build())
+            // One set on this PC would look up the names in place of `Public`.
+            .proxy(None)
+            .build();
+        let agent = ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), Public);
         let mut list: Vec<(String, String)> = Vec::new();
         for (k, v) in headers.as_object().into_iter().flatten() {
             let (name, v) = (k.to_ascii_lowercase(), v.as_str().unwrap_or_default());
@@ -1147,6 +1170,8 @@ impl Web {
             }
             let got = ask.call().map_err(|e| match e {
                 ureq::Error::BadUri(_) | ureq::Error::Http(_) => refuse("This video has an address that is not right.".into()),
+                ureq::Error::Io(e) if e.to_string() == AT_HOME => refuse(AT_HOME.into()),
+                ureq::Error::Io(e) if e.to_string().contains("peer certificate") => refuse("The site of this video cannot prove who it is, so nothing was downloaded.".into()),
                 e => Oops::new(format!("NETWORK {e}")),
             })?;
             let code = got.status().as_u16();

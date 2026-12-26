@@ -5,7 +5,7 @@ import { LangUi, LanguageButton } from "languages.slint";
 import { Theme, Icon } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
-import { Backend, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow, FilterRow, FilterCell } from "backend.slint";
+import { Backend, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow, FilterRow, FilterCell, MigrateUi } from "backend.slint";
 
 export component Header inherits HorizontalLayout {
     in property <string> title;
@@ -136,6 +136,11 @@ component LibraryGrid inherits VerticalLayout {
             text: root.width > 860px ? "Categories" : "";
             clicked => { ShelfUi.manage(); }
         }
+        if Backend.library-size > 0: Button {
+            small: true; horizontal-stretch: 0; icon: Icons.migrate; accessible-label: "Move series to another source";
+            text: root.width > 1010px ? "Migrate" : "";
+            clicked => { MigrateUi.many(); }
+        }
         Rectangle { horizontal-stretch: 1; }
         Button { small: true; horizontal-stretch: 0; icon: Icons.updates; primary: Backend.updates-new > 0; text: Backend.updates-new > 0 ? "Updates · " + Backend.updates-new : "Updates"; clicked => { Backend.library-open-page(1); } }
         Button { small: true; horizontal-stretch: 0; icon: Icons.history; text: "History"; clicked => { Backend.library-open-page(2); } }
@@ -167,7 +172,7 @@ export component LibraryScreen inherits Rectangle {
 }
 
 // The logo of an extension, asked for when its row comes on screen; a piece of a puzzle without one.
-component ExtIcon inherits Rectangle {
+export component ExtIcon inherits Rectangle {
     in property <string> pkg;
     in property <image> icon;
     in property <bool> ready;
@@ -240,21 +245,33 @@ component ExtRow inherits Rectangle {
     }
 }
 
-component FoundRow inherits Rectangle {
+component FoundHead inherits HorizontalLayout {
+    in property <FindRow> found;
+    spacing: 10px;
+    Mid { horizontal-stretch: 0; ExtIcon { pkg: root.found.pkg; icon: root.found.icon; ready: root.found.has-icon; } }
+    Text { text: root.found.name; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; }
+    Text { text: root.found.info; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+    if root.found.busy: Mid { horizontal-stretch: 0; Busy { } }
+    Text { text: root.found.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+}
+
+export component FoundRow inherits Rectangle {
     in property <FindRow> found;
     in property <int> index;
-    Rectangle {
+    in property <bool> fixed; // the name of the source opens nothing
+    callback opened(int);
+    if root.fixed: HorizontalLayout {
+        x: 0; y: 0; height: 44px; width: parent.width - 24px; padding-left: 12px; padding-right: 12px; spacing: 10px;
+        FoundHead { found: root.found; }
+    }
+    if !root.fixed: Rectangle {
         x: 0; y: 0; height: 44px; width: parent.width - 24px; border-radius: 14px;
         background: ht.has-hover ? Theme.hover : transparent;
         accessible-role: button; accessible-label: "Open " + root.found.name; accessible-action-default => { Backend.find-more(root.index); }
         ht := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.find-more(root.index); } }
         HorizontalLayout {
             padding-left: 12px; padding-right: 12px; spacing: 10px;
-            Mid { horizontal-stretch: 0; ExtIcon { pkg: root.found.pkg; icon: root.found.icon; ready: root.found.has-icon; } }
-            Text { text: root.found.name; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; }
-            Text { text: root.found.info; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-            if root.found.busy: Mid { horizontal-stretch: 0; Busy { } }
-            Text { text: root.found.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+            FoundHead { found: root.found; }
             Mid { horizontal-stretch: 0; Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
         }
     }
@@ -263,7 +280,7 @@ component FoundRow inherits Rectangle {
         x: 12px + i * (Backend.cell + round(20px / 1phx) * 1phx); y: 50px;
         width: Backend.cell; height: Backend.cell * 1.5 + 50px;
         card: c;
-        clicked => { Backend.find-open(root.index, i); }
+        clicked => { root.opened(i); }
     }
 }
 
@@ -272,7 +289,7 @@ export component ExploreScreen inherits VerticalLayout {
     Header {
         title: "Explore";
         Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } }
-        Mid { Segments { options: ["Sources", "Extensions"]; current: Backend.explore-tab; picked(i) => { Backend.explore-tab = i; if i == 1 { Backend.ext-refresh(); } } } }
+        Mid { Segments { options: ["Sources", "Extensions"]; current: Backend.explore-tab; picked(i) => { Backend.explore-tab = i; if i == 1 { Backend.ext-refresh(); } else { Backend.find-seen(); } } } }
         if Backend.explore-tab == 1 && Backend.ext-updates > 1: Mid { Button { small: true; primary: true; text: "Update all · " + Backend.ext-updates; clicked => { Backend.update-all(); } } }
         if Backend.explore-tab == 1: Mid { IconButton { icon: Icons.add; label: "Add repository"; clicked => { Backend.repo-sheet = 1; } } }
     }
@@ -307,7 +324,7 @@ export component ExploreScreen inherits VerticalLayout {
     if Backend.explore-tab == 0 && Backend.find-words != "": HorizontalLayout {
         padding-left: 20px; vertical-stretch: 1;
         ListView {
-            for r[i] in Backend.find-rows: FoundRow { height: r.cards.length > 0 ? 50px + Backend.cell * 1.5 + 66px : 52px; found: r; index: i; }
+            for r[i] in Backend.find-rows: FoundRow { height: r.cards.length > 0 ? 50px + Backend.cell * 1.5 + 66px : 52px; found: r; index: i; opened(n) => { Backend.find-open(i, n); } }
         }
     }
     if Backend.explore-tab == 0 && Backend.find-words == "" && Backend.sources.length > 0: src := Flickable {
@@ -526,6 +543,7 @@ export component SeriesScreen inherits Rectangle {
             title: "";
             if Backend.series-busy: Mid { Busy { tint: Theme.text; } }
             Mid { IconButton { icon: Icons.tracking; label: "Tracking"; clicked => { TrackUi.show(); } } }
+            if Backend.series.favorite: Mid { IconButton { icon: Icons.migrate; label: "Move to another source"; clicked => { MigrateUi.one(); } } }
             Mid { IconButton { icon: Icons.refresh; label: "Refresh"; enabled: !Backend.series-busy; clicked => { Backend.series-refresh(); } } }
         }
         HorizontalLayout {
@@ -554,7 +572,7 @@ export component SeriesScreen inherits Rectangle {
                     }
                     HorizontalLayout {
                         spacing: 10px;
-                        Button { primary: true; horizontal-stretch: 1; text: Backend.series.action; enabled: Backend.series.action != ""; clicked => { Backend.series-continue(); } }
+                        Button { primary: true; horizontal-stretch: 1; text: Backend.series.action; accessible-label: Backend.series.upcoming == "" ? self.text : self.text + ": " + Backend.series.upcoming; enabled: Backend.series.action != ""; clicked => { Backend.series-continue(); } }
                         Rectangle {
                             width: 44px; border-radius: 18px; background: Theme.elevated;
                             IconButton {
@@ -568,6 +586,8 @@ export component SeriesScreen inherits Rectangle {
                             IconButton { icon: Icons.tag; label: "Categories"; clicked => { ShelfUi.pick(); } }
                         }
                     }
+                    // Under the button, not in it: names of any length, and the buttons beside it stay in sight.
+                    if Backend.series.upcoming != "": Text { text: Backend.series.upcoming; color: Theme.muted; font-size: 13px; wrap: word-wrap; overflow: elide; max-height: 36px; }
                     if Backend.series.description != "": Text { text: Backend.series.description; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
                     if Backend.series.tags.length > 0: Text { text: "Tags"; color: Theme.text; font-size: 14px; font-weight: 600; }
                     if Backend.series.tags.length > 0: FlexboxLayout { spacing: 8px; for t in Backend.series.tags: Tag { text: t; } }
@@ -745,7 +765,7 @@ component Line inherits HorizontalLayout {
     @children
 }
 
-component EntryRow inherits Rectangle {
+export component EntryRow inherits Rectangle {
     in property <string> text;
     in property <bool> on;
     in property <bool> many;

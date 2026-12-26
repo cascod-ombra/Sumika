@@ -267,6 +267,26 @@ pub fn highest(c: &Connection, manga: i64) -> i64 {
     numbers(c, manga, true, 0).unwrap_or_default().into_iter().map(|(_, n)| super::whole(n)).max().unwrap_or(0)
 }
 
+/// How far to tell an account. What waits may be more than is read here: a series moved to a source with fewer
+/// chapters still has what it could not send before. Only the person takes it back: see `put_back`.
+pub fn to_tell(c: &Connection, l: &Link) -> i64 {
+    l.waiting.max(highest(c, l.manga))
+}
+
+/// The person marked something as unread. When that was the furthest, what waits goes back with it.
+pub fn put_back(c: &Connection, manga: i64, before: i64) -> R<()> {
+    let now = highest(c, manga);
+    if now < before {
+        c.execute("UPDATE track SET waiting=?2 WHERE manga=?1 AND waiting>?2", [manga, now])?;
+    }
+    Ok(())
+}
+
+/// The person marked them all as unread: nothing waits, not even what this source does not list.
+pub fn all_back(c: &Connection, manga: i64) -> R<()> {
+    c.execute("UPDATE track SET waiting=min(waiting,?2) WHERE manga=?1", [manga, highest(c, manga)]).map(|_| ())
+}
+
 /// Marks as read, without counting as read now, the chapters numbered above `from` and up to `to`.
 fn mark(c: &Connection, manga: i64, from: i64, to: i64, after: i64) -> R<usize> {
     let mut n = 0;
@@ -329,11 +349,13 @@ pub fn finished(c: &Connection, manga: i64) -> R<bool> {
     if all.is_empty() {
         return Ok(false);
     }
-    let highest = highest(c, manga);
     let mut any = false;
-    for l in all.iter().filter(|l| super::advance(l, highest).is_some()) {
-        set_waiting(c, l, highest)?;
-        any = true;
+    for l in &all {
+        let far = to_tell(c, l);
+        if super::advance(l, far).is_some() {
+            set_waiting(c, l, far)?;
+            any = true;
+        }
     }
     Ok(any)
 }

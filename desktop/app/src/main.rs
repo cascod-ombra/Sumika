@@ -22,6 +22,7 @@ mod icons;
 mod langs;
 mod layout;
 mod local;
+mod migrate;
 mod mpv;
 mod pages;
 mod paths;
@@ -79,6 +80,8 @@ fn run() -> Result<(), String> {
         .share_mode(0)
         .open(paths.dir("lock"))
         .map_err(|_| "Sumika is already open.")?;
+    // While there is no other thread and no window: see there.
+    confine::station();
     let db = db::Db::open(&paths.dir("library.db")).map_err(|e| format!("Your library could not be opened. {e}"))?;
 
     let ui = AppWindow::new().map_err(|e| format!("The window could not be opened. {e}"))?;

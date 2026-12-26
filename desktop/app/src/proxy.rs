@@ -1,7 +1,7 @@
-//! The only way out for the pages extensions open (`browser.rs`): a small proxy inside the browser's process.
-//! A page can hide where it goes behind a redirect, a script or a name that leads home, so nothing is judged by
+//! The only way out for the pages extensions open (`browser.rs`), inside the browser's process, and for the videos
+//! they name (`mpv.rs`), inside the app: a small proxy. A page or a list of videos can hide where it goes behind a redirect, a script or a name that leads home, so nothing is judged by
 //! its address: the proxy looks up every name itself and connects only to the internet, never to this computer
-//! or to the devices on its network.
+//! or to the devices on its network. Of this computer, videos may reach the gates of `local.rs`.
 
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
@@ -17,8 +17,18 @@ const MAX_CONNECTIONS: usize = 128;
 /// Everything the pages of one process may move, both ways.
 const MAX_TRAFFIC: u64 = 1 << 30;
 
-#[derive(Default)]
+/// Who goes out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Who {
+    /// A browser, in a process that is there for nothing else.
+    Pages,
+    /// The video engine, in this very program: no other may use the way.
+    Videos,
+}
+
 struct Inner {
+    who: Who,
+    closed: AtomicBool,
     proved: AtomicBool,
     open: AtomicUsize,
     moved: AtomicU64,
@@ -30,13 +40,20 @@ pub struct Proxy {
 }
 
 impl Proxy {
-    pub fn start() -> Result<Proxy> {
+    pub fn start(who: Who) -> Result<Proxy> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
-        let inner = Arc::new(Inner::default());
+        let inner = Arc::new(Inner { who, closed: AtomicBool::new(false), proved: AtomicBool::new(false), open: AtomicUsize::new(0), moved: AtomicU64::new(0) });
         let mine = inner.clone();
         thread(move || {
-            for client in listener.incoming().flatten() {
+            for client in listener.incoming() {
+                if mine.closed.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(client) = client else {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                };
                 let p = mine.clone();
                 if p.open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
                     p.open.fetch_sub(1, Ordering::SeqCst);
@@ -61,12 +78,24 @@ impl Proxy {
     }
 }
 
+impl Drop for Proxy {
+    fn drop(&mut self) {
+        self.inner.closed.store(true, Ordering::SeqCst);
+        // Wakes who waits at the door.
+        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        thread(move || drop(TcpStream::connect_timeout(&at, Duration::from_secs(1))));
+    }
+}
+
 fn thread(f: impl FnOnce() + Send + 'static) -> bool {
     std::thread::Builder::new().stack_size(128 << 10).spawn(f).is_ok()
 }
 
 impl Inner {
     fn serve(self: &Arc<Self>, mut client: TcpStream) -> Result<()> {
+        if self.who == Who::Videos && !crate::local::own(&client)? {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
         client.set_read_timeout(Some(Duration::from_secs(60)))?;
         let (head, rest) = read_head(&mut client)?;
         let request = Request::parse(&head).ok_or(ErrorKind::InvalidData)?;
@@ -74,16 +103,28 @@ impl Inner {
             self.proved.store(true, Ordering::SeqCst);
             return client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         }
-        let mut server = connect(&request.host, request.port)?;
+        let mut server = connect(self.who, &request.host, request.port)?;
         client.set_read_timeout(None)?;
         match &request.head {
             None => client.write_all(b"HTTP/1.1 200 OK\r\n\r\n")?,
             Some(head) => server.write_all(head.as_bytes())?,
         }
-        server.write_all(&rest)?;
-        let (up_from, up_to) = (client.try_clone()?, server.try_clone()?);
-        let p = self.clone();
-        thread(move || p.copy(up_from, up_to));
+        let (mut up_from, up_to) = (client.try_clone()?, server.try_clone()?);
+        if self.who == Who::Videos && request.head.is_some() {
+            // One request only: the next might be for another site, and would reach this one.
+            if !rest.is_empty() {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            thread(move || {
+                let _ = up_from.read(&mut [0]);
+                let _ = up_from.shutdown(Shutdown::Both);
+                let _ = up_to.shutdown(Shutdown::Both);
+            });
+        } else {
+            server.write_all(&rest)?;
+            let p = self.clone();
+            thread(move || p.copy(up_from, up_to));
+        }
         self.copy(server, client);
         Ok(())
     }
@@ -91,7 +132,7 @@ impl Inner {
     fn copy(&self, mut from: TcpStream, mut to: TcpStream) {
         let mut buffer = vec![0; 32 << 10];
         while let Ok(n) = from.read(&mut buffer) {
-            if self.moved.fetch_add(n as u64, Ordering::Relaxed) > MAX_TRAFFIC {
+            if self.who == Who::Pages && self.moved.fetch_add(n as u64, Ordering::Relaxed) > MAX_TRAFFIC {
                 // The app tells the extensions, and starts another process when it is needed.
                 std::process::exit(1);
             }
@@ -168,8 +209,8 @@ fn authority(s: &str, port: u16) -> Option<(String, u16)> {
     (!host.is_empty()).then(|| (host.to_ascii_lowercase(), port))
 }
 
-fn connect(host: &str, port: u16) -> Result<TcpStream> {
-    let mut found: Vec<SocketAddr> = (host, port).to_socket_addrs()?.filter(|a| allowed(a)).collect();
+fn connect(who: Who, host: &str, port: u16) -> Result<TcpStream> {
+    let mut found: Vec<SocketAddr> = (host, port).to_socket_addrs()?.filter(|a| if who == Who::Videos { reachable(a) } else { allowed(a) }).collect();
     // Where IPv6 is there but does not work, each try would cost seconds.
     found.sort_by_key(|a| a.is_ipv6());
     let mut last = Error::from(ErrorKind::PermissionDenied);
@@ -189,6 +230,11 @@ fn allowed(a: &SocketAddr) -> bool {
         return std::env::var("SUMIKA_LOCAL").is_ok_and(|p| p == a.port().to_string());
     }
     public(a.ip()) && !neighbour(a)
+}
+
+/// Where a video may come from: the internet, or an extension through the app. The tests have their sites on this PC.
+pub(crate) fn reachable(a: &SocketAddr) -> bool {
+    crate::local::ours(a) || crate::player::LOCAL && a.ip().is_loopback() || public(a.ip()) && !neighbour(a)
 }
 
 /// Addresses of the internet, and not of this computer or of a home network.
@@ -219,12 +265,21 @@ fn public4(a: Ipv4Addr) -> bool {
         || (x == 198 && y & 0xfe == 18))
 }
 
-/// With IPv6 the devices at home have addresses of the internet too: those that begin like ours.
+/// This computer may have an address of the internet, and with IPv6 also the devices at home: those that begin like
+/// ours. The one the router has outside is not known here.
 pub(crate) fn neighbour(a: &SocketAddr) -> bool {
-    let IpAddr::V6(to) = a.ip() else { return false };
+    let any: IpAddr = if a.is_ipv6() { Ipv6Addr::UNSPECIFIED.into() } else { Ipv4Addr::UNSPECIFIED.into() };
     // Only asks Windows which address it would use: nothing is sent.
-    let ours = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).and_then(|s| s.connect(a).and_then(|_| s.local_addr()));
-    matches!(ours.map(|o| o.ip()), Ok(IpAddr::V6(o)) if o.segments()[..4] == to.segments()[..4])
+    let ours = UdpSocket::bind((any, 0)).and_then(|s| s.connect(a).and_then(|_| s.local_addr()));
+    ours.is_ok_and(|o| near(o.ip(), a.ip()))
+}
+
+/// A home often has 256 networks of IPv6, not one.
+fn near(ours: IpAddr, to: IpAddr) -> bool {
+    match (ours, to) {
+        (IpAddr::V6(o), IpAddr::V6(t)) => o.octets()[..7] == t.octets()[..7],
+        (o, t) => o == t,
+    }
 }
 
 #[cfg(test)]
@@ -262,7 +317,7 @@ mod tests {
         let home = TcpListener::bind("127.0.0.1:0").unwrap();
         home.set_nonblocking(true).unwrap();
         let port = home.local_addr().unwrap().port();
-        let proxy = Proxy::start().unwrap();
+        let proxy = Proxy::start(Who::Pages).unwrap();
         let ask = |text: String| {
             let mut s = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
             s.write_all(text.as_bytes()).unwrap();
@@ -278,5 +333,44 @@ mod tests {
         assert!(!proxy.proved());
         assert!(ask(format!("GET http://{PROOF}/ HTTP/1.1\r\n\r\n")) > 0);
         assert!(proxy.proved());
+    }
+
+    #[test]
+    fn this_computer_and_its_neighbours() {
+        let near = |a: &str, b: &str| near(a.parse().unwrap(), b.parse().unwrap());
+        assert!(near("8.8.4.4", "8.8.4.4") && !near("8.8.4.4", "8.8.4.5"));
+        assert!(near("2a01:e11:1:ab01::1", "2a01:e11:1:abff::9") && !near("2a01:e11:1:ab01::1", "2a01:e11:1:ac01::1"));
+    }
+
+    #[test]
+    fn videos_do_not_reach_the_network_at_home() {
+        // This PC as the others at home see it. Without a network there is nothing to try.
+        let here = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr())).map(|a| a.ip());
+        let Some(here) = here.ok().filter(|ip| !public(*ip) && !ip.is_loopback() && !ip.is_unspecified()) else { return };
+        let home = TcpListener::bind((here, 0)).unwrap();
+        home.set_nonblocking(true).unwrap();
+        let port = home.local_addr().unwrap().port();
+        let proxy = Proxy::start(Who::Videos).unwrap();
+        let ask = |text: String| {
+            let mut s = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+            s.write_all(text.as_bytes()).unwrap();
+            let mut answer = Vec::new();
+            let _ = s.read_to_end(&mut answer);
+            answer.len()
+        };
+        assert_eq!(ask(format!("CONNECT {here}:{port} HTTP/1.1\r\n\r\n")), 0);
+        assert_eq!(ask(format!("GET http://{here}:{port}/ HTTP/1.1\r\n\r\n")), 0);
+        assert!(home.accept().is_err(), "somebody arrived");
+        // It is this program that asks, so it is heard.
+        assert!(ask(format!("GET http://{PROOF}/ HTTP/1.1\r\n\r\n")) > 0);
+        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, proxy.port));
+        drop(proxy);
+        for _ in 0..50 {
+            if TcpStream::connect_timeout(&at, Duration::from_millis(200)).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the door is still open");
     }
 }

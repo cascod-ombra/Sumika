@@ -29,7 +29,7 @@ export struct DownRow { kind: int, id: int, series: int, title: string, info: st
 export struct SeriesInfo {
     title: string, author: string, status: string, source: string, description: string, letter: string,
     tags: [string], cover: image, ready: bool, backdrop: image, has-backdrop: bool,
-    favorite: bool, action: string, unread: string, anime: bool,
+    favorite: bool, action: string, upcoming: string, unread: string, anime: bool,
 }
 export struct ReaderOptions {
     layout: int, cover: bool, swap: bool, fit: int, crop: bool, background: int,
@@ -37,7 +37,58 @@ export struct ReaderOptions {
 }
 export struct ReaderItem { page: int, x: length, y: length, w: length, h: length, img: image, ready: bool, error: string, end: bool }
 
+// A series to move, a result, or what went wrong. `head`: the name of a source, above its series.
+export struct MoveRow { id: int, title: string, note: string, on: bool, head: bool, bad: bool, can: bool }
+// A source to look in. `place`: its turn, 0 when it is not chosen.
+export struct MoveSource { pkg: string, icon: image, has-icon: bool, name: string, info: string, place: int }
+
+// Moving series to another source.
+export global MigrateUi {
+    in property <bool> anime;
+    in property <bool> none; // no source to move to
+    /// One series: where it is, what was found, and the result picked.
+    in property <string> from;
+    in property <string> words;
+    in property <[FindRow]> found;
+    in property <bool> asking;
+    in property <bool> busy;
+    in property <string> target;
+    in property <string> target-source;
+    in property <string> error;
+    /// What to bring along.
+    in-out property <bool> progress: true;
+    in-out property <bool> categories: true;
+    in-out property <bool> keep;
+    /// Many: 1 the series, 2 the sources, 3 the matches, 4 moving, 5 done.
+    in property <int> step;
+    in property <[MoveRow]> rows;
+    in property <[MoveSource]> sources;
+    in property <bool> first;
+    in property <bool> editing;
+    in property <[MoveRow]> choices;
+    in property <string> next-text;
+    in property <bool> next-can;
+    in property <float> part;
+    in property <string> result;
+    in property <string> result-bad;
+    in property <bool> stopping;
+    callback one();
+    callback many();
+    callback search(string);
+    callback open(int, int);
+    callback start();
+    callback cancel();
+    callback toggle(int);
+    callback toggle-source(int);
+    callback pick-first(bool);
+    callback edit(int);
+    callback choose(int);
+    callback next();
+    callback stop();
+}
+
 export global Backend {
+    in-out property <int> moving; // 0 no, 1 one series to another source, 2 many
     // Where we are
     in-out property <int> tab;
     in-out property <bool> catalog-open;
@@ -133,6 +184,8 @@ export global Backend {
     /// The logo of an extension, for a row on screen.
     callback want-icon(string);
     callback ext-refresh();
+    // The results of the search are on screen again.
+    callback find-seen();
     callback ext-search(string);
     callback install(string);
     callback uninstall(string);

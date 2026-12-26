@@ -1,6 +1,7 @@
 //! The video engine (libmpv), loaded only when a video opens. It draws in a window of its own inside
 //! ours. Every request is asynchronous: its window talks to ours, so ours must never wait for it.
 
+use crate::proxy::{Proxy, Who};
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
@@ -10,7 +11,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCSTR, w};
+use windows::core::{HSTRING, PCSTR, s, w};
 
 type Handle = *mut c_void;
 
@@ -126,6 +127,7 @@ pub struct Mpv {
     state: Arc<Mutex<State>>,
     leaving: Arc<AtomicBool>,
     window: Window,
+    _way: Proxy,
 }
 
 fn cstrings(words: &[String]) -> Vec<CString> {
@@ -184,10 +186,16 @@ const OPTIONS: &[(&str, &str)] = &[
     ("demuxer-max-bytes", "96MiB"),
     ("demuxer-max-back-bytes", "32MiB"),
     // Many sites give pieces of video the name of pictures; "file" is left out of the protocols.
-    ("demuxer-lavf-o", "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0,protocol_whitelist=[http,https,tcp,tls,crypto,data,httpproxy]"),
+    ("demuxer-lavf-o", "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0,protocol_whitelist=[http,https,tcp,tls,crypto,data,httpproxy],format_whitelist=[hls,dash,mpegts,mpeg,mpegvideo,mov,mp4,matroska,webm,flv,live_flv,avi,asf,ogg,mp3,aac,ac3,eac3,flac,wav,h264,hevc,webvtt,srt,ass,ttml,microdvd,subviewer,subviewer1,sami,mpl2,mpsub,stl,jacosub,vplayer,realtext,pjs,lrc,loas,latm,dts,dtshd,truehd,wv,tta,ape,aiff,caf,amr,rm,ivf,obu,av1,vc1,m4v,gif,apng,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe]"),
+    // Only what goes through `proxy.rs`: others, as rtmp and rtsp, connect by themselves.
+    ("stream-lavf-o", "protocol_whitelist=[http,https,tcp,tls,crypto,data,httpproxy]"),
     ("sub-font-size", "42"),
     ("sub-bold", "yes"),
 ];
+
+/// What keeps the engine away from the network at home.
+const HOLD: [&str; 3] = ["http-proxy", "stream-lavf-o", "demuxer-lavf-o"];
+const OPEN: &str = "The video engine cannot be kept away from your home network, so it was not started.";
 
 impl Mpv {
     /// Starts the engine; `tell` hears from it on another thread.
@@ -196,6 +204,10 @@ impl Mpv {
         let state = Arc::new(Mutex::new(State { live: None, waiting: Vec::new() }));
         let leaving = Arc::new(AtomicBool::new(false));
         let (file, shared, gone, wid) = (file.to_path_buf(), state.clone(), leaving.clone(), window.0);
+        // The engine goes out only through here, or an address could lead to the router or to another device at home.
+        let way = Proxy::start(Who::Videos).map_err(|e| format!("The video engine did not start: {e}"))?;
+        let mut options = options;
+        options.push(("http-proxy".into(), format!("http://127.0.0.1:{}", way.port)));
         std::thread::spawn(move || {
             let started = start(&file, wid, &options);
             match started {
@@ -227,7 +239,7 @@ impl Mpv {
                 let _ = PostMessageW(Some(HWND(wid as _)), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         });
-        Ok(Mpv { state, leaving, window })
+        Ok(Mpv { state, leaving, window, _way: way })
     }
 
     fn order(&self, o: Order) {
@@ -304,8 +316,20 @@ impl Drop for Mpv {
     }
 }
 
+/// The engine leaves out the proxy for the sites named in "no_proxy", which it reads from its own copy of the environment.
+fn no_way_around() -> bool {
+    type Put = unsafe extern "C" fn(*const u16, *const u16) -> c_int;
+    unsafe {
+        let put = GetModuleHandleW(w!("ucrtbase.dll")).ok().and_then(|m| GetProcAddress(m, s!("_wputenv_s")));
+        put.is_some_and(|put| std::mem::transmute::<unsafe extern "system" fn() -> isize, Put>(put)(w!("no_proxy").0, w!("").0) == 0)
+    }
+}
+
 fn start(file: &Path, wid: isize, options: &[(String, String)]) -> Result<(&'static Api, Handle), String> {
     let api = api(file)?;
+    if !no_way_around() {
+        return Err(OPEN.into());
+    }
     unsafe {
         let handle = (api.create)();
         if handle.is_null() {
@@ -317,6 +341,7 @@ fn start(file: &Path, wid: isize, options: &[(String, String)]) -> Result<(&'sta
             if r < 0 && cfg!(feature = "testkit") {
                 eprintln!("mpv option {k:?}={v:?}: {}", CStr::from_ptr((api.error)(r)).to_string_lossy());
             }
+            r >= 0
         };
         #[cfg(feature = "testkit")]
         if let Ok(log) = std::env::var("SUMIKA_MPV_LOG") {
@@ -328,8 +353,15 @@ fn start(file: &Path, wid: isize, options: &[(String, String)]) -> Result<(&'sta
             set("d3d11-adapter", &card);
         }
         set("wid", &(wid as u32).to_string());
-        OPTIONS.iter().for_each(|(k, v)| set(k, v));
-        options.iter().for_each(|(k, v)| set(k, v));
+        let mut held = Vec::new();
+        for (k, v) in OPTIONS.iter().copied().chain(options.iter().map(|(k, v)| (k.as_str(), v.as_str()))) {
+            held.push((k, set(k, v)));
+        }
+        // Another engine might not know them: better no video than one that goes where it likes.
+        if !HOLD.iter().all(|h| held.iter().any(|(k, _)| k == h) && held.iter().all(|(k, good)| k != h || *good)) {
+            (api.destroy)(handle);
+            return Err(OPEN.into());
+        }
         let r = (api.initialize)(handle);
         if r < 0 {
             let e = CStr::from_ptr((api.error)(r)).to_string_lossy().into_owned();
@@ -444,7 +476,8 @@ pub fn card_works(file: &Path, dir: &Path, wid: isize, mode: &str) -> Result<boo
     let _ = std::fs::create_dir_all(dir);
     let sample = dir.join("check.mp4");
     std::fs::write(&sample, SAMPLE).map_err(|e| e.to_string())?;
-    let options = [("pause", "yes"), ("ao", "null"), ("aid", "no")].map(|(k, v)| (k.to_string(), v.to_string()));
+    // It opens nothing but the sample: its way out is a door that nobody opens.
+    let options = [("pause", "yes"), ("ao", "null"), ("aid", "no"), ("http-proxy", "http://127.0.0.1:9")].map(|(k, v)| (k.to_string(), v.to_string()));
     let (api, handle) = start(file, wid, &options)?;
     let run = |words: &[&str]| -> Result<(), String> {
         let words = cstrings(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());

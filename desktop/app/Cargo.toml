@@ -12,6 +12,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 native-tls = "0.2"
 imagesize = "0.15"
 raw-window-handle = "0.6"
+# Only for videos: see `roots` in `save.rs`.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
@@ -19,8 +21,9 @@ serde_json = "1"
 tempfile = "3"
 sha2 = "0.11"
 slint = { version = "~1.19", default-features = false, features = ["unstable-fontique-012", "raw-window-handle-06", "std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
-ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
+ureq = { version = "3.6", default-features = false, features = ["native-tls", "rustls-no-provider"] }
 url = "2"
+webpki-root-certs = "1"
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = [
     "Data_Xml_Dom", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",

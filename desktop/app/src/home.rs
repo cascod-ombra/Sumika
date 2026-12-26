@@ -519,11 +519,12 @@ impl App {
         all.extend(latest.then(|| "latest".into()));
         all.extend(own.iter().map(|i| format!("sort:{i}")));
         let Some(order) = all.get(i) else { return };
+        // The row starts again from the left, and says by itself how much of it is in view.
+        if self.home_choice(&id) != *order && let Some(r) = self.home.rows.get_mut(row) {
+            r.seen = 0;
+        }
         let r = self.db.set(&format!("home-order-{id}"), order);
         self.check(r);
-        if let Some(r) = self.home.rows.get_mut(row) {
-            r.seen = r.seen.min(12);
-        }
         self.ask_home();
         self.show_home();
     }

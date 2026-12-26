@@ -579,6 +579,10 @@ impl Db {
         s.query_map([manga], |r| Ok((chapter(r)?, r.get(10)?)))?.collect()
     }
 
+    pub fn any_chapter(&self, manga: i64) -> bool {
+        self.c.query_row("SELECT EXISTS(SELECT 1 FROM chapter WHERE manga=?1)", [manga], |r| r.get(0)).unwrap_or(false)
+    }
+
     /// The chapter "Continue" opens.
     pub fn next_to_read(&self, manga: i64) -> R<Option<Chapter>> {
         let all = self.chapters_with_time(manga)?;
@@ -598,7 +602,9 @@ impl Db {
     }
 
     pub fn set_read(&self, manga: i64, chapter: i64, read: bool) -> R<bool> {
-        self.c.execute("UPDATE chapter SET read=?2, page=0 WHERE id=?1 AND manga=?3", params![chapter, read, manga]).map(|n| n != 0)
+        let far = crate::tracking::store::highest(&self.c, manga);
+        let n = self.c.execute("UPDATE chapter SET read=?2, page=0 WHERE id=?1 AND manga=?3", params![chapter, read, manga])?;
+        crate::tracking::store::put_back(&self.c, manga, far).map(|_| n != 0)
     }
 
     /// Marks this chapter and all the older ones. Whether any was not read yet.
@@ -616,9 +622,11 @@ impl Db {
 
     /// Every chapter read, or none. Whether anything changed.
     pub fn set_read_all(&self, manga: i64, read: bool) -> R<bool> {
-        self.c
-            .execute(&format!("UPDATE chapter AS c SET read=?2, page=0 WHERE manga=?1 AND (read<>?2 OR page<>0) AND {LISTED}"), params![manga, read])
-            .map(|n| n != 0)
+        let n = self.c.execute(&format!("UPDATE chapter AS c SET read=?2, page=0 WHERE manga=?1 AND (read<>?2 OR page<>0) AND {LISTED}"), params![manga, read])?;
+        if !read {
+            crate::tracking::store::all_back(&self.c, manga)?;
+        }
+        Ok(n != 0)
     }
 
     /// Whether the library has nothing worth keeping.

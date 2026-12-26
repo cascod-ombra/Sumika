@@ -62,7 +62,7 @@ enum Pick {
 
 pub struct Player {
     turn: u64,
-    manga: Manga,
+    pub manga: Manga,
     chapter: Chapter,
     pub ext: ExtFile,
     /// The episode, when it is saved on this PC: nothing is asked to the source.

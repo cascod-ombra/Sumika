@@ -279,6 +279,46 @@ fn what_is_finished_while_sending_still_waits() {
 }
 
 #[test]
+fn what_the_source_does_not_list_is_still_told() {
+    // Moved from a source with more chapters, before the account could be told.
+    let (_dir, mut d) = library(6);
+    let c = d.raw();
+    read(&d, 6);
+    connect(&d, Service::Mal, 4, 0);
+    add(c, &Link { total: 0, ..book() }).unwrap();
+    let a = account(c, Service::Mal).unwrap();
+    let now = || link_of(c, 1, &a).unwrap();
+    set_waiting(c, &book(), 9).unwrap();
+    assert_eq!(to_tell(c, &now()), 9);
+    assert!(finished(c, 1).unwrap());
+    assert_eq!(now().waiting, 9);
+    // Told: from here on only what is read here counts.
+    synced(c, &Link { progress: 9, ..book() }, 2, 9).unwrap();
+    assert_eq!((now().waiting, to_tell(c, &now())), (0, 6));
+    // The source lists more, not read here: what waits is still true.
+    set_waiting(c, &book(), 9).unwrap();
+    d.update_manga(1, &json!({}), &list(10)).unwrap();
+    let c = d.raw();
+    let now = || link_of(c, 1, &a).unwrap();
+    assert_eq!(to_tell(c, &now()), 9);
+    // Put back to unread by the person: not the furthest first, then the furthest, then all.
+    let id = |n: i64| c.query_row("SELECT id FROM chapter WHERE name=?1", [format!("Chapter {n}")], |r| r.get::<_, i64>(0)).unwrap();
+    d.set_read(1, id(3), false).unwrap();
+    assert_eq!(to_tell(c, &now()), 9);
+    d.set_read(1, id(6), false).unwrap();
+    assert_eq!((now().waiting, to_tell(c, &now())), (5, 5));
+    d.set_read_all(1, false).unwrap();
+    assert_eq!((now().waiting, to_tell(c, &now())), (0, 0));
+    // So it is when nothing was read here.
+    set_waiting(c, &book(), 9).unwrap();
+    d.set_read_all(1, true).unwrap();
+    assert_eq!(now().waiting, 9);
+    c.execute("UPDATE chapter SET read=0", []).unwrap();
+    d.set_read_all(1, false).unwrap();
+    assert_eq!((now().waiting, to_tell(c, &now())), (0, 0));
+}
+
+#[test]
 fn accounts_are_shown_without_what_opens_them() {
     let (dir, d) = library(1);
     connect(&d, Service::Mal, 4, i64::MAX);

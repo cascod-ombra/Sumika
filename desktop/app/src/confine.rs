@@ -12,7 +12,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::Authorization::*;
@@ -89,6 +89,99 @@ fn container() -> Result<Sid> {
             Err(e) if e.code() == ERROR_ALREADY_EXISTS.to_hresult() => DeriveAppContainerSidFromAppContainerName(NAME)?,
             Err(e) => return Err(e.into()),
         }))
+    }
+}
+
+/// A window station holds a clipboard and desktops. The container does not run on the one of the person, and may not open
+/// it: where it is there is no clipboard of theirs and no window, also when the limits of `job` cannot be used.
+/// This is its name, as Windows wants it, with the desktop.
+///
+/// Making it moves the whole program there for a moment, so `main` asks for it before there is any other thread.
+/// It lasts as long as Sumika. Without it the container starts on the one of the person, held by the job and by
+/// `Sandbox.kt`; it may not start at all when that one was closed to it before.
+pub fn station() -> Option<&'static [u16]> {
+    static ONE: OnceLock<Option<Vec<u16>>> = OnceLock::new();
+    ONE.get_or_init(|| make_station().inspect_err(|e| eprintln!("No window station for the extensions: {e}")).ok()).as_deref()
+}
+
+fn make_station() -> Result<Vec<u16>> {
+    unsafe {
+        let sid = container()?;
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(sid.0, &mut text)?;
+        let who = text.to_string();
+        LocalFree(Some(HLOCAL(text.0.cast())));
+        // All to the person, and to the container what using a desktop takes, but not changing who may.
+        let rights = wide(format!("D:(A;;GA;;;OW)(A;;GA;;;SY)(A;;0x201ff;;;{})", who.map_err(Error::other)?));
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(rights.as_ptr()), SDDL_REVISION_1, &mut descriptor, None)?;
+        let with = |d: *mut std::ffi::c_void| SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: d, bInheritHandle: false.into() };
+        let made = (|| {
+            let ours = GetProcessWindowStation()?;
+            // Only an administrator may choose the name, and there is one without a name for each sign-in: browsers keep
+            // their pages on it too. So it gets the same rights they give it, those of the one of the person.
+            let mut size = 0;
+            let _ = GetUserObjectSecurity(HANDLE(ours.0), &DACL_SECURITY_INFORMATION.0, None, 0, &mut size);
+            let mut same = vec![0u64; size as usize / 8 + 1];
+            GetUserObjectSecurity(HANDLE(ours.0), &DACL_SECURITY_INFORMATION.0, Some(PSECURITY_DESCRIPTOR(same.as_mut_ptr().cast())), size, &mut size)?;
+            let station = CreateWindowStationW(PCWSTR::null(), 0, GENERIC_READ.0 | WRITE_DAC.0 | 0x8 /* WINSTA_CREATEDESKTOP */, Some(&with(same.as_mut_ptr().cast())))?;
+            SetProcessWindowStation(station)?;
+            let desktop = CreateDesktopW(w!("SumikaExtensions"), None, None, DESKTOP_CONTROL_FLAGS(0), GENERIC_ALL.0, Some(&with(descriptor.0)));
+            SetProcessWindowStation(ours)?;
+            // Never closed: they would go with the last program that uses them.
+            desktop?;
+            // Whoever made it copied the rights of the one of the person, which may have been closed to us before.
+            rights_of(station, sid.0, true)?;
+            let person = OpenWindowStationW(w!("WinSta0"), false, READ_CONTROL.0 | WRITE_DAC.0)?;
+            let closed = rights_of(person, sid.0, false);
+            let _ = CloseWindowStation(person);
+            closed?;
+            let mut name = [0u16; 256];
+            GetUserObjectInformationW(HANDLE(station.0), UOI_NAME, Some(name.as_mut_ptr().cast()), size_of_val(&name) as u32, None)?;
+            let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+            Ok(name[..end].iter().copied().chain("\\SumikaExtensions\0".encode_utf16()).collect())
+        })();
+        LocalFree(Some(HLOCAL(descriptor.0)));
+        made
+    }
+}
+
+/// Opens a window station to the container, or closes it. Windows opens the one of the person to every container,
+/// clipboard included: this says no to ours only, and lasts until the person signs out.
+fn rights_of(station: HWINSTA, sid: PSID, open: bool) -> Result<()> {
+    const DENIED: u8 = 1; // ACCESS_DENIED_ACE_TYPE
+    unsafe {
+        let at = HANDLE(station.0);
+        let (mut acl, mut descriptor) = (std::ptr::null_mut(), PSECURITY_DESCRIPTOR::default());
+        check(GetSecurityInfo(at, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(&mut acl), None, Some(&mut descriptor)))?;
+        let result = (|| {
+            // What was said before of the container goes: a no would win over the yes.
+            for i in (0..acl.as_ref().map_or(0, |a: &ACL| a.AceCount as u32)).rev() {
+                let mut ace = std::ptr::null_mut();
+                GetAce(acl, i, &mut ace)?;
+                let ace = ace.cast::<ACCESS_DENIED_ACE>();
+                if (*ace).Header.AceType == DENIED && EqualSid(PSID((&raw mut (*ace).SidStart).cast()), sid).is_ok() {
+                    DeleteAce(acl, i)?;
+                }
+            }
+            if open {
+                // The rights Windows gives to every container are there already.
+                return check(SetSecurityInfo(at, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(acl), None));
+            }
+            let entry = EXPLICIT_ACCESS_W {
+                grfAccessPermissions: 0x37f /* WINSTA_ALL_ACCESS */ | STANDARD_RIGHTS_REQUIRED.0,
+                grfAccessMode: DENY_ACCESS,
+                grfInheritance: NO_INHERITANCE,
+                Trustee: TRUSTEE_W { TrusteeForm: TRUSTEE_IS_SID, ptstrName: PWSTR(sid.0.cast()), ..Default::default() },
+            };
+            let mut new = std::ptr::null_mut();
+            check(SetEntriesInAclW(Some(&[entry]), Some(acl), &mut new))?;
+            let r = check(SetSecurityInfo(at, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new), None));
+            LocalFree(Some(HLOCAL(new.cast())));
+            r
+        })();
+        LocalFree(Some(HLOCAL(descriptor.0)));
+        result
     }
 }
 
@@ -283,6 +376,8 @@ fn start(exe: &Path, args: &[PathBuf], temp: &Path, folders: &[Folder], log: &Fi
     info.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     [info.StartupInfo.hStdInput, info.StartupInfo.hStdOutput, info.StartupInfo.hStdError] = handles;
+    let mut desktop = station().map(<[u16]>::to_vec);
+    info.StartupInfo.lpDesktop = desktop.as_mut().map_or(PWSTR::null(), |d| PWSTR(d.as_mut_ptr()));
     let mut p = PROCESS_INFORMATION::default();
     unsafe {
         CreateProcessW(
@@ -451,6 +546,109 @@ mod tests {
     use super::*;
     use std::os::windows::process::CommandExt;
 
+    /// Leaves a text on the clipboard of the container, or nothing. Never on the one of the person.
+    fn put_on_its_clipboard(text: &'static str) {
+        use windows::Win32::System::DataExchange::*;
+        use windows::Win32::System::Memory::*;
+        let name = String::from_utf16_lossy(station().expect("no station"));
+        let name = wide(name.split('\\').next().unwrap());
+        // A thread of its own: one belongs to a desktop for good.
+        let done = std::thread::spawn(move || unsafe {
+            let ours = GetProcessWindowStation().unwrap();
+            let its = OpenWindowStationW(PCWSTR(name.as_ptr()), false, 0x37f).unwrap();
+            let before = GetClipboardSequenceNumber();
+            SetProcessWindowStation(its).unwrap();
+            let desktop = OpenDesktopW(w!("SumikaExtensions"), DESKTOP_CONTROL_FLAGS(0), false, 0x1ff).unwrap();
+            SetThreadDesktop(desktop).unwrap();
+            OpenClipboard(None).unwrap();
+            EmptyClipboard().unwrap();
+            if !text.is_empty() {
+                let text = wide(&text);
+                let m = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2).unwrap();
+                std::ptr::copy_nonoverlapping(text.as_ptr(), GlobalLock(m).cast(), text.len());
+                let _ = GlobalUnlock(m);
+                SetClipboardData(13 /* CF_UNICODETEXT */, Some(HANDLE(m.0))).unwrap();
+            }
+            CloseClipboard().unwrap();
+            SetProcessWindowStation(ours).unwrap();
+            assert_eq!(GetClipboardSequenceNumber(), before, "the clipboard of the person was touched");
+        });
+        done.join().unwrap();
+    }
+
+    /// Runs inside the container, for the test below. On its own it only prints.
+    #[test]
+    #[ignore]
+    fn looking_for_the_clipboard() {
+        use windows::Win32::System::DataExchange::*;
+        unsafe {
+            let see = |what: &str| {
+                let open = OpenClipboard(None).is_ok();
+                println!("{what}: {}", if open { "open" } else { "closed" });
+                if open {
+                    let _ = CloseClipboard();
+                }
+            };
+            see("MINE");
+            for rights in [0x0200_0000, 0x4, 0x2, 0x37f] {
+                match OpenWindowStationW(w!("WinSta0"), false, rights) {
+                    Ok(s) => {
+                        println!("REACHED the person's with {rights:x}, {:?}", SetProcessWindowStation(s));
+                        see("PERSON");
+                    }
+                    Err(e) => println!("REFUSED {rights:x} {e}"),
+                }
+            }
+        }
+    }
+
+    /// A program that is not Java, in the container with fewer and fewer limits: it does not get to the person's clipboard.
+    /// Whether its rights say no to someone.
+    fn closed(station: HWINSTA, sid: PSID) -> bool {
+        unsafe {
+            let (mut acl, mut descriptor) = (std::ptr::null_mut(), PSECURITY_DESCRIPTOR::default());
+            check(GetSecurityInfo(HANDLE(station.0), SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(&mut acl), None, Some(&mut descriptor))).unwrap();
+            let no = (0..(*acl).AceCount as u32).any(|i| {
+                let mut ace = std::ptr::null_mut();
+                GetAce(acl, i, &mut ace).unwrap();
+                let ace = ace.cast::<ACCESS_DENIED_ACE>();
+                (*ace).Header.AceType == 1 && EqualSid(PSID((&raw mut (*ace).SidStart).cast()), sid).is_ok()
+            });
+            LocalFree(Some(HLOCAL(descriptor.0)));
+            no
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn the_clipboard_of_the_person_is_closed() {
+        let data = std::env::temp_dir().join(format!("sumika-station-{}", std::process::id()));
+        std::fs::create_dir_all(data.join("out")).unwrap();
+        let exe = data.join("look.exe");
+        std::fs::hard_link(std::env::current_exe().unwrap(), &exe).unwrap();
+        let folders = [Folder::read(&data), Folder::write(&data.join("out"))];
+        let args = ["--exact", "confine::tests::looking_for_the_clipboard", "--ignored", "--nocapture"].map(PathBuf::from);
+        let log = File::create(data.join("log")).unwrap();
+        assert!(station().is_some());
+        // As after a second start: the station was made again, with the rights of the person's one, now closed.
+        let name = wide(String::from_utf16_lossy(station().unwrap()).split('\\').next().unwrap());
+        let sid = container().unwrap();
+        let its = unsafe { OpenWindowStationW(PCWSTR(name.as_ptr()), false, READ_CONTROL.0 | WRITE_DAC.0).unwrap() };
+        let person = unsafe { OpenWindowStationW(w!("WinSta0"), false, READ_CONTROL.0).unwrap() };
+        rights_of(its, sid.0, false).unwrap();
+        assert!(closed(its, sid.0));
+        make_station().unwrap();
+        assert!(!closed(its, sid.0) && closed(person, sid.0));
+        for limits in [Some(true), Some(false), None] {
+            let (_program, _in, mut out) = start(&exe, &args, &data.join("out"), &folders, &log, limits.map(|l| job(l).unwrap())).unwrap();
+            let mut said = String::new();
+            out.read_to_string(&mut said).unwrap();
+            println!("{limits:?}\n{said}");
+            assert!(said.matches("REFUSED").count() == 4 && !said.contains("REACHED"), "{limits:?}: {said}");
+        }
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
     /// The hostile test class, alone in the container: Java's own sandbox is off, so what is refused
     /// here is refused by Windows. Needs SUMIKA_JAVA and SUMIKA_EVIL (the jar of `host/evil`).
     #[test]
@@ -476,12 +674,17 @@ mod tests {
         let port = server.local_addr().unwrap().port().to_string();
         let args = ["-cp".into(), data.join("lib/evil.jar"), "evil.Evil".into(), data.clone(), port.into()];
         let log = File::create(data.join("log")).unwrap();
-        let (program, _stdin, mut stdout) = spawn(&java, &args, &out, &folders, log).unwrap();
-        let mut report = Vec::new();
-        stdout.read_to_end(&mut report).unwrap();
-        let report = String::from_utf8_lossy(&report);
+        // What it finds on the clipboard changes with the one of the container: it does not see that of the person.
+        let run = |text| {
+            put_on_its_clipboard(text);
+            let (_program, _stdin, mut stdout) = spawn(&java, &args, &out, &folders, log.try_clone().unwrap()).unwrap();
+            let mut report = Vec::new();
+            stdout.read_to_end(&mut report).unwrap();
+            String::from_utf8_lossy(&report).into_owned()
+        };
+        assert!(run("only for the container").contains("ALLOWED  read the clipboard"));
+        let report = run("");
         println!("{report}{}", String::from_utf8_lossy(&std::fs::read(data.join("log")).unwrap()));
-        drop(program);
         let allowed: Vec<_> = report.lines().filter(|l| l.starts_with("ALLOWED")).collect();
         assert!(report.lines().filter(|l| l.starts_with("BLOCKED")).count() >= 12);
         // TEMP is a folder of the container's own, not the user's.

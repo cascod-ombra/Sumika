@@ -319,7 +319,7 @@ fn select(list: &[Track], wanted: &str, pick: Option<usize>, audio: bool, tracks
 pub(super) fn prepare(e: &Episode, cast: bool, cancel: &Cancel) -> Result<Show> {
     let v = &e.video;
     let url = v["url"].as_str().unwrap_or_default();
-    let web = Arc::new(Web::client(&v["headers"], url, cancel, true));
+    let web = Arc::new(Web::new(&v["headers"], url, cancel));
     let mut files = Files::default();
     let (mut audio, mut subs, mut tracks) = (vec![], vec![], vec![]);
     let (mut video, mut duration, mut rate) = (None, e.duration, 0);

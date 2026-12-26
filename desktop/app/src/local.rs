@@ -295,7 +295,7 @@ impl Room {
 }
 
 /// Whether the other end is this same program. Windows knows who has each connection.
-fn own(client: &TcpStream) -> Result<bool> {
+pub(crate) fn own(client: &TcpStream) -> Result<bool> {
     let (here, there) = (client.local_addr()?, client.peer_addr()?);
     let family = if there.is_ipv6() { AF_INET6 } else { AF_INET };
     // Their connection seen from their side. Ports are the other way round in memory, one double word each.
@@ -503,11 +503,18 @@ mod tests {
 
     #[test]
     fn a_flood_is_cut() {
-        let (locals, _) = process(|_, say| (0..200).for_each(|_| say(json!({ "data": base64(&[7; 48 << 10]) }))));
+        let sent = Arc::new(AtomicBool::new(false));
+        let all = sent.clone();
+        let (locals, _) = process(move |_, say| {
+            (0..200).for_each(|_| say(json!({ "data": base64(&[7; 48 << 10]) })));
+            all.store(true, Ordering::SeqCst);
+        });
         let port = locals.gate("p", "1").unwrap().port;
         let mut s = TcpStream::connect((HERE, port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         s.write_all(b"GET /v HTTP/1.1\r\n\r\n").unwrap();
-        wait("cut", || lock(&locals.lines).is_empty());
+        wait("sent", || sent.load(Ordering::SeqCst));
+        assert!(lock(&locals.lines).is_empty(), "not cut");
         std::thread::sleep(Duration::from_millis(200));
         let mut out = Vec::new();
         let _ = s.read_to_end(&mut out);

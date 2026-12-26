@@ -161,7 +161,11 @@ fn run(ui: &AppWindow, line: &str) -> String {
         "target" => ui.global::<Player>().invoke_pick_target(rest.parse().unwrap_or(0)),
         "explore" => {
             ui.global::<Backend>().set_explore_tab(rest.parse().unwrap_or(0));
-            ui.global::<Backend>().invoke_ext_refresh();
+            if rest == "1" {
+                ui.global::<Backend>().invoke_ext_refresh();
+            } else {
+                ui.global::<Backend>().invoke_find_seen();
+            }
         }
         "langs" => ui.global::<crate::LangUi>().invoke_show(rest == "1"),
         "lang" => ui.global::<crate::LangUi>().invoke_pick(rest.into()),
@@ -296,7 +300,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "chapters": b.get_chapters().iter().map(|c| serde_json::json!([c.id, c.name.as_str(), c.down, c.part, c.read])).collect::<Vec<_>>(),
             });
             return serde_json::json!({
-                "shelves": crate::categories::state(ui), "auto": crate::autobackup::state(ui),
+                "shelves": crate::categories::state(ui), "moves": crate::migrate::state(ui), "auto": crate::autobackup::state(ui),
                 "downs": downs, "player": player, "anime": b.get_anime(), "tab": b.get_tab(), "catalog": b.get_catalog_open(), "series": b.get_series_open(), "reader": b.get_reader_open(),
                 "icons": [b.get_sources().iter().filter(|s| s.has_icon).count(), b.get_extensions().iter().filter(|e| e.has_icon).count()],
                 "languages": languages, "toast": b.get_toast().as_str(), "sources": b.get_sources().row_count(), "extensions": b.get_extensions().row_count(),
@@ -316,7 +320,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "sheet": sheet,
                 "backup": [backup.get_title().as_str(), backup.get_detail().as_str(), backup.get_busy(), backup.get_confirm()],
                 "title": b.get_series().title.as_str(), "seriesBusy": b.get_series_busy(), "seriesError": b.get_series_error().as_str(),
-                "chapters": b.get_chapter_count(), "action": b.get_series().action.as_str(),
+                "chapters": b.get_chapter_count(), "action": b.get_series().action.as_str(), "upcoming": b.get_series().upcoming.as_str(),
                 "favorite": b.get_series().favorite, "unread": b.get_series().unread.as_str(),
                 "chapter": b.get_reader_chapter().as_str(), "page": b.get_reader_page(), "first": b.get_reader_first(), "pages": b.get_reader_pages(),
                 "x": b.get_reader_x(), "y": b.get_reader_y(), "mode": b.get_reader_mode(), "zoom": b.get_reader_zoom().as_str(),
@@ -330,6 +334,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
         _ => {
             return crate::categories::testkit(ui, cmd, rest)
                 .or_else(|| crate::autobackup::testkit(ui, cmd, rest))
+                .or_else(|| crate::migrate::testkit(ui, cmd, rest))
                 .unwrap_or_else(|| "unknown command".into());
         }
     }

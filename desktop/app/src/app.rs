@@ -134,6 +134,7 @@ pub struct App {
     pub watch: crate::watch::Watch,
     pub follow: crate::follow::Follow,
     pub find: crate::find::Find,
+    pub moves: crate::migrate::Moves,
     pub filters: crate::filters::Filters,
     pub upscaling: i32,
     /// How large it makes the picture: one of `player::TARGETS`.
@@ -217,6 +218,7 @@ impl App {
             watch: Default::default(),
             follow: Default::default(),
             find: Default::default(),
+            moves: Default::default(),
             filters: Default::default(),
             upscaling: 0,
             target: 0,
@@ -290,6 +292,7 @@ impl App {
         self.show_watch();
         self.begin_follow();
         self.begin_find();
+        self.begin_moves();
         self.begin_icons();
         self.begin_home();
         self.begin_langs();
@@ -362,7 +365,13 @@ impl App {
                 }
             })
         });
-        b.on_ext_refresh(|| with(|a| a.refresh_available()));
+        b.on_ext_refresh(|| {
+            with(|a| {
+                a.pause_find();
+                a.refresh_available();
+            })
+        });
+        b.on_find_seen(|| with(|a| a.resume_find()));
         b.on_ext_search(|t| {
             with(move |a| {
                 a.ext_query = t.trim().to_lowercase();
@@ -576,6 +585,7 @@ impl App {
     // Getting around
 
     pub fn go_tab(&mut self, i: i32) {
+        self.hide_moves();
         self.close_series();
         self.close_catalog();
         self.b().set_tab(i);
@@ -583,6 +593,9 @@ impl App {
             self.leave_home();
             self.b().set_reading(Default::default());
             self.reading_covers.clear();
+        }
+        if i != 1 {
+            self.pause_find();
         }
         self.b().set_library_page(0);
         self.show_feed();
@@ -594,6 +607,7 @@ impl App {
                 self.load_library();
             }
             1 => {
+                self.resume_find();
                 self.icons_again();
                 if self.b().get_explore_tab() == 1 {
                     self.refresh_available();
@@ -652,10 +666,14 @@ impl App {
             self.close_player();
         } else if self.reader.is_some() {
             self.close_reader();
+        } else if self.b().get_moving() > 0 {
+            self.moves_back();
         } else if self.series.is_some() {
             self.close_series();
+            self.resume_find();
         } else if self.catalog.is_some() {
             self.close_catalog();
+            self.resume_find();
         } else if self.b().get_library_page() > 0 {
             self.b().set_library_page(0);
             self.show_feed();
@@ -739,7 +757,7 @@ impl App {
         self.exts.get(pkg).cloned()
     }
 
-    fn source_name(&self, id: &str) -> String {
+    pub fn source_name(&self, id: &str) -> String {
         self.sources.iter().find(|s| s.id == id).map_or_else(|| "Extension not installed".into(), |s| s.name.clone())
     }
 
@@ -1407,6 +1425,7 @@ impl App {
         b.set_catalog_source(if source.settings { id.into() } else { "".into() });
         b.set_catalog_query("".into());
         b.set_catalog_open(true);
+        self.pause_find();
         self.cover_failed.clear();
         self.drop_filters();
         self.catalog = Some(Catalog {
@@ -1530,6 +1549,7 @@ impl App {
         self.series = Some(Series { manga, cancel: Cancel::default(), busy: false });
         self.show_series();
         b_open(&self.ui);
+        self.pause_find();
         if stale {
             self.refresh_series();
         }
@@ -1550,7 +1570,7 @@ impl App {
         let action = match &next {
             _ if all.is_empty() => String::new(),
             Some(_) if !started => if m.anime { "Start watching" } else { "Start reading" }.into(),
-            Some(c) => format!("Continue: {}", c.name),
+            Some(_) => "Continue".into(),
             None => if m.anime { "Watch again" } else { "Read again" }.into(),
         };
         let cover = self.covers.borrow().get(&m.cover).map(|c| c.tile);
@@ -1576,6 +1596,7 @@ impl App {
             favorite: m.favorite,
             anime: m.anime,
             action: action.into(),
+            upcoming: next.filter(|_| started).map(|c| c.name.trim().into()).unwrap_or_default(),
             unread: if all.is_empty() { String::new() } else if left == 0 { if m.anime { "All seen" } else { "All read" }.into() } else { format!("{left} to {}", if m.anime { "watch" } else { "read" }) }.into(),
         });
         b.set_chapter_count(all.len() as i32);
@@ -1676,6 +1697,16 @@ impl App {
         }
     }
 
+    /// The heart of a series wherever it is listed.
+    pub fn show_kept(&self, m: &Manga, kept: bool) {
+        if let Some(c) = &self.catalog {
+            if let Some(i) = c.items.iter().position(|i| i["url"].as_str() == Some(&m.url)) {
+                self.catalog_grid.set_kept(&m.source, |e| e.id == i as i32, kept);
+            }
+        }
+        self.found_kept(&m.source, &m.url, kept);
+    }
+
     fn toggle_favorite(&mut self) {
         let Some(m) = self.series.as_ref().map(|s| s.manga.clone()) else { return };
         let r = self.db.set_favorite(m.id, !m.favorite);
@@ -1684,12 +1715,7 @@ impl App {
         }
         self.show_series();
         self.load_library();
-        if let Some(c) = &self.catalog {
-            if let Some(i) = c.items.iter().position(|i| i["url"].as_str() == Some(&m.url)) {
-                self.catalog_grid.set_kept(&m.source, |e| e.id == i as i32, !m.favorite);
-            }
-        }
-        self.found_kept(&m.source, &m.url, !m.favorite);
+        self.show_kept(&m, !m.favorite);
         self.toast(if m.favorite { "Removed from your library" } else { "Added to your library" });
         if !m.favorite {
             self.offer_shelves(m.anime);

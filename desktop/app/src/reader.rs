@@ -282,7 +282,7 @@ impl App {
             b.set_reader_error("This chapter has no pages.".into());
             return;
         }
-        let start = if r.chapter.read { 0 } else { (r.chapter.page.max(0) as usize).min(list.len() - 1) };
+        let start = if r.chapter.read { 0 } else { begin(r.chapter.page, r.chapter.pages, list.len()) };
         if r.mode.pairs(r.options.layout, r.view) {
             // A wide page anywhere before can change which two go together: look before showing them.
             r.scanned = true;
@@ -1137,9 +1137,28 @@ impl Reader {
     }
 }
 
+/// The page a chapter goes on from. When it was left in a version with another number of pages, the same point of this
+/// one; never its last page if there was more to read, or opening it would count as finishing it.
+fn begin(page: i64, pages: i64, now: usize) -> usize {
+    let (page, last) = (page.max(0) as usize, now.saturating_sub(1));
+    match usize::try_from(pages) {
+        Ok(then) if then > 0 && then != now => {
+            let same = page.saturating_mul(now) / then;
+            same.min(if page + 1 < then { last.saturating_sub(1) } else { last })
+        }
+        _ => page.min(last),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shorter_version_is_not_finished_by_opening_it() {
+        assert_eq!([begin(20, 40, 15), begin(38, 40, 15), begin(39, 40, 15), begin(7, 15, 15), begin(14, 15, 15)], [7, 13, 14, 7, 14]);
+        assert_eq!([begin(5, 10, 40), begin(3, 0, 10), begin(30, 0, 10), begin(-1, 0, 10), begin(4, 10, 1), begin(0, 0, 0)], [20, 3, 9, 0, 0, 0]);
+    }
 
     #[test]
     fn resume_after_a_distant_wide_page_keeps_the_pair() {

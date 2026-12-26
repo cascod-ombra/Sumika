@@ -1,6 +1,7 @@
 import { Theme, Icon, Mark } from "theme.slint";
 import { Icons, Drawing } from "icons.slint";
-import { Backend, Player } from "backend.slint";
+import { Backend, Player, MigrateUi } from "backend.slint";
+import { MoveScreen } from "migrate.slint";
 import { SettingsScreen } from "settings.slint";
 import { LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, DownloadsScreen, RepoSheet, SourceSheet, FilterSheet, QuestionSheet } from "screens.slint";
 import { HomeScreen } from "home.slint";
@@ -13,7 +14,7 @@ import { TrackUi, TrackSheet, LeaveSheet } from "tracking.slint";
 import { ShelfUi, CategorySheet } from "categories.slint";
 import { AutoUi } from "autobackup.slint";
 import { LangUi, LanguageSheet } from "languages.slint";
-export { Theme, Backend, Player, BackupUi, TrackUi, ShelfUi, AutoUi, LangUi }
+export { Theme, Backend, Player, BackupUi, TrackUi, ShelfUi, AutoUi, LangUi, MigrateUi }
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -74,6 +75,9 @@ export component AppWindow inherits Window {
     changed speaking => { keys.focus(); }
     property <int> shelf-sheet: ShelfUi.sheet;
     changed shelf-sheet => { keys.focus(); }
+    // A click on a result, or a step onwards: Escape and Backspace are for the page again.
+    property <int> moving: Backend.moving * 100 + MigrateUi.step * 10 + (MigrateUi.asking || MigrateUi.editing ? 1 : 0);
+    changed moving => { keys.focus(); }
     property <bool> renaming: ShelfUi.renaming != 0;
     changed renaming => { if !self.renaming { keys.focus(); } }
 
@@ -168,6 +172,7 @@ export component AppWindow inherits Window {
                 // Kept alive under the series, so the place in the list is not lost.
                 if Backend.catalog-open: CatalogScreen { width: 100%; height: 100%; }
                 if Backend.series-open: SeriesScreen { width: 100%; height: 100%; }
+                if Backend.moving > 0: MoveScreen { width: 100%; height: 100%; }
             }
         }
         if Backend.reader-open: ReaderScreen { width: 100%; height: 100%; }
