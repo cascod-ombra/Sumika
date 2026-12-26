@@ -1,6 +1,7 @@
 package io.github.cascodombra.sumika.ui.library
 
 import androidx.compose.foundation.layout.height
+import io.github.cascodombra.sumika.data.info
 import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.background
@@ -164,7 +165,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     val shown = remember(visibleRows, filter, sort, ascending, activeCategory, links, downloadedSeries, query) {
         val q = query.trim()
         arrangeLibrary(visibleRows.orEmpty(), filter, sort, ascending, activeCategory, links, downloadedSeries)
-            .filter { q.isEmpty() || it.manga.title.contains(q, ignoreCase = true) }
+            .filter { q.isEmpty() || it.manga.info().names.any { name -> name.contains(q, ignoreCase = true) } }
     }
     val res = context.resources
     val showHiddenPromptTitle = stringResource(R.string.app_lock_prompt_hidden_title)
@@ -311,7 +312,7 @@ private fun MangaBulkMigrate(rows: List<LibraryRow>, onDismiss: () -> Unit) {
     val series = remember(rows) {
         rows.map { r ->
             val source = library.source(r.manga.source)
-            io.github.cascodombra.sumika.ui.common.BulkSeries(r.manga.id, r.manga.title, r.manga.source, source?.name ?: missing, source != null)
+            io.github.cascodombra.sumika.ui.common.BulkSeries(r.manga.id, r.manga.title, r.manga.source, source?.name ?: missing, source != null, r.manga.info().source.title)
         }
     }
     io.github.cascodombra.sumika.ui.common.BulkMigrateScreen(

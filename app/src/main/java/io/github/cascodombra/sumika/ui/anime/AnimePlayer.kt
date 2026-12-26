@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.anime
 
+import io.github.cascodombra.sumika.data.info
 import io.github.cascodombra.sumika.download.DownloadAhead
 import io.github.cascodombra.sumika.ui.site.RetryAfterVisit
 import io.github.cascodombra.sumika.ui.site.SiteDoor
@@ -976,7 +977,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         val own = streamVideos.getOrNull(videoIndex)?.video?.timestamps?.toSegments().orEmpty()
         if (own.isNotEmpty() || !segmentsKnown) { segments = own; return@LaunchedEffect }
         if (!io.github.cascodombra.sumika.anime.PlayerSettings.aniSkip(context) || episode.number <= 0f) return@LaunchedEffect
-        val mal = state.anime.malId ?: runCatching { app.scores.find(state.anime.title, "ANIME")?.malId }.getOrNull() ?: return@LaunchedEffect
+        val mal = state.anime.malId ?: runCatching { state.anime.info().names.firstNotNullOfOrNull { app.scores.find(it, "ANIME") }?.malId }.getOrNull() ?: return@LaunchedEffect
         segments = io.github.cascodombra.sumika.anime.AniSkipClient { app.http }.find(mal, episode.number.toInt(), duration)
     }
     val skipButtonsOn = remember { io.github.cascodombra.sumika.anime.PlayerSettings.skipButtons(context) }

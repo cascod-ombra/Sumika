@@ -63,6 +63,8 @@ data class MangaEntity(
     @ColumnInfo(name = "reader_background") val readerBackground: String? = null,
     /** New chapters found from this time on download by themselves; 0 = off. */
     @ColumnInfo(name = "auto_download", defaultValue = "0") val autoDownload: Long = 0,
+    /** What the source says where the user changed the details by hand; see [EditedInfo]. */
+    @ColumnInfo(name = "source_info") val sourceInfo: String? = null,
 ) {
     val genreList: List<String> get() = genres?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
 }
@@ -173,8 +175,8 @@ interface MangaDao {
     @Query("SELECT * FROM manga WHERE favorite = 1")
     suspend fun favoritesOnce(): List<MangaEntity>
 
-    /** Series worth keeping in a backup: in the library, or read at least once. */
-    @Query("SELECT * FROM manga WHERE favorite = 1 OR last_read_at > 0 OR read_millis > 0")
+    /** Series worth keeping in a backup: in the library, read at least once or changed by hand. */
+    @Query("SELECT * FROM manga WHERE favorite = 1 OR last_read_at > 0 OR read_millis > 0 OR source_info IS NOT NULL")
     suspend fun keptOnce(): List<MangaEntity>
 
     /** Library rows with chapter counts, for the grid, its filters and sorting. */
@@ -533,6 +535,18 @@ interface ScanlatorPriorityDao {
     }
 }
 
+/** Version 9 -> 10: title, author, description and tags can be changed by hand. */
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_9_10_SQL.forEach(db::execSQL)
+    }
+}
+
+internal val MIGRATION_9_10_SQL = listOf(
+    "ALTER TABLE `manga` ADD COLUMN `source_info` TEXT",
+    "ALTER TABLE `anime` ADD COLUMN `source_info` TEXT",
+)
+
 /** Version 8 -> 9: automatic downloads, and how much of a tracker's progress was already brought here. */
 val MIGRATION_8_9 = object : Migration(8, 9) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -650,7 +664,7 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         AnimeEntity::class, EpisodeEntity::class, ActivityEntity::class, Track::class,
         AnimeCategoryEntity::class, AnimeCategoryLink::class, ScanlatorPriority::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class SumikaDatabase : RoomDatabase() {
@@ -667,7 +681,7 @@ abstract class SumikaDatabase : RoomDatabase() {
     companion object {
         fun build(context: Context): SumikaDatabase =
             Room.databaseBuilder(context, SumikaDatabase::class.java, "sumika.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build()
     }
 }

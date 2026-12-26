@@ -826,6 +826,14 @@
     <string name="scanlator_move_down">Move down</string>
     <string name="save">Save</string>
     <!-- Series notes and custom cover -->
+    <string name="series_info_edit">Edit details</string>
+    <string name="series_info_hint">Your changes stay when the series is refreshed. The arrow brings back what the source says.</string>
+    <string name="series_info_title">Title</string>
+    <string name="series_info_author">Author</string>
+    <string name="series_info_artist">Artist</string>
+    <string name="series_info_description">Description</string>
+    <string name="series_info_tags">Tags, separated by commas</string>
+    <string name="series_info_restore">Restore from the source: %1$s</string>
     <string name="series_note_title">Note</string>
     <string name="series_note_edit">Edit note</string>
     <string name="series_note_hint">Write a note about this series…</string>

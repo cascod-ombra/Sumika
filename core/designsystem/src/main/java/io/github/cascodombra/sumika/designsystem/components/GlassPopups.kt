@@ -2,6 +2,9 @@ package io.github.cascodombra.sumika.designsystem.components
 
 import android.os.Build
 import android.view.WindowManager
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ModalBottomSheet
@@ -110,8 +113,14 @@ fun GlassDialog(
     text: (@Composable () -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") containerColor: Color = Color.Unspecified,
     @Suppress("UNUSED_PARAMETER") titleContentColor: Color = Color.Unspecified,
+    /** For dialogs with many fields: they shrink above the keyboard, so their buttons stay in reach. */
+    aboveKeyboard: Boolean = false,
 ) {
-    BasicAlertDialog(onDismissRequest = onDismissRequest, modifier = modifier) {
+    BasicAlertDialog(
+        onDismissRequest = onDismissRequest,
+        modifier = if (aboveKeyboard) modifier.systemBarsPadding().imePadding().padding(vertical = 8.dp) else modifier,
+        properties = DialogProperties(decorFitsSystemWindows = !aboveKeyboard),
+    ) {
         BlurBehindWindow()
         CompositionLocalProvider(LocalGlassSource provides null) {
         Surface(

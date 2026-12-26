@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.manga
 
+import io.github.cascodombra.sumika.data.info
 import io.github.cascodombra.sumika.ui.site.SiteCheckCard
 import io.github.cascodombra.sumika.ui.site.SiteLink
 import io.github.cascodombra.sumika.ui.site.SourceProblem
@@ -153,7 +154,7 @@ fun MangaScreen(
     val site = remember(source) { SiteLink.of(source) }
     val webUrl = remember(m.url, source) {
         (source as? eu.kanade.tachiyomi.source.online.HttpSource)?.let { s ->
-            runCatching { s.getMangaUrl(eu.kanade.tachiyomi.source.model.SManga.create().apply { url = m.url; title = m.title }) }.getOrNull()
+            runCatching { s.getMangaUrl(eu.kanade.tachiyomi.source.model.SManga.create().apply { url = m.url; title = m.info().source.title }) }.getOrNull()
         }
     }
 
@@ -185,7 +186,7 @@ fun MangaScreen(
     CoverColorEffect(effective, coverStamp, m.coverColorDone, { coverRequestBuilder(it, source, effective) }) { library.setCoverColor(mangaId, it) }
 
     // Voti AniList e MyAnimeList, al massimo una volta alla settimana.
-    LaunchedEffect(m.id, m.initialized) {
+    LaunchedEffect(m.id, m.initialized, m.title) {
         if (!m.initialized) return@LaunchedEffect
         val cached = System.currentTimeMillis() - m.scoresAt < SCORES_AFTER_MS
         if (cached && (m.malScore != null || m.malId == null || m.anilistId == null)) return@LaunchedEffect
@@ -193,7 +194,7 @@ fun MangaScreen(
             if (cached && m.malId != null && m.anilistId != null) {
                 val mean = app.scores.missingMean(m.malId, "MANGA") ?: return@LaunchedEffect
                 io.github.cascodombra.sumika.data.Scores(m.anilistId, m.malId, m.anilistScore, mean)
-            } else app.scores.find(m.title, "MANGA")
+            } else m.info().names.firstNotNullOfOrNull { app.scores.find(it, "MANGA") }
         }.onSuccess { if (it != null) library.saveScores(m.id, it, SCORES_AFTER_MS, 3 * 3600 * 1000L) }
     }
 
@@ -221,6 +222,7 @@ fun MangaScreen(
     var pickCategories by remember { mutableStateOf(false) }
     var editScanlators by remember { mutableStateOf(false) }
     var editNote by remember { mutableStateOf(false) }
+    var editInfo by rememberSaveable { mutableStateOf(false) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var removing by remember(m.id) { mutableStateOf<io.github.cascodombra.sumika.download.SeriesFiles?>(null) }
     var migrating by remember { mutableStateOf(false) }
@@ -271,7 +273,7 @@ fun MangaScreen(
             Header(
                 m, source, source?.name ?: stringResource(R.string.manga_missing_source_short),
                 effective, coverStamp,
-                onBack, onRefresh = { refreshTick++ }, refreshing = refreshing, onGlobalSearch = { onGlobalSearch(m.title) },
+                onBack, onRefresh = { refreshTick++ }, refreshing = refreshing, onGlobalSearch = { onGlobalSearch(m.info().source.title) },
             ) {
                 SeriesMenu(
                     canMigrate = !isLocal,
@@ -279,6 +281,7 @@ fun MangaScreen(
                     webUrl = webUrl,
                     onOpenWeb = { webUrl?.let { (site ?: SiteLink(it, null)).page(it).open() } },
                     title = m.title,
+                    onEditInfo = { editInfo = true },
                     onEditNote = { editNote = true },
                     onChangeCover = {
                         pickCover.launch(
@@ -445,6 +448,13 @@ fun MangaScreen(
     )
     }
     if (pickCategories) CategoryDialog(m.id) { pickCategories = false }
+    if (editInfo) {
+        io.github.cascodombra.sumika.ui.common.EditInfoDialog(m.info(), onDismiss = { editInfo = false }) { values, restored ->
+            editInfo = false
+            // Not tied to the page: leaving it at once must not lose what was just saved.
+            app.appScope.launch { library.editInfo(m.id, values, restored) }
+        }
+    }
     if (editNote) {
         SeriesNoteDialog(
             initialNote = m.note,
@@ -500,7 +510,7 @@ fun MangaScreen(
         }
         val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
         io.github.cascodombra.sumika.ui.common.MigrateScreen(
-            title = m.title,
+            title = m.info().source.title,
             fromSource = source?.name ?: stringResource(R.string.manga_missing_source_short),
             sources = targets,
             sourceId = { it.id },
@@ -525,6 +535,7 @@ private fun SeriesMenu(
     webUrl: String?,
     onOpenWeb: () -> Unit,
     title: String,
+    onEditInfo: () -> Unit,
     onEditNote: () -> Unit,
     onChangeCover: () -> Unit,
     onResetCover: () -> Unit,
@@ -551,6 +562,7 @@ private fun SeriesMenu(
                     onClick = { open = false; action() },
                 )
             autoDownload?.let { io.github.cascodombra.sumika.ui.common.AutoDownloadMenuItem(R.string.auto_download_chapters, it, onAutoDownload) }
+            item(R.string.series_info_edit, SumikaIcons.ListLines, onEditInfo)
             item(R.string.series_note_edit, SumikaIcons.Edit, onEditNote)
             item(R.string.series_cover_change, SumikaIcons.Image, onChangeCover)
             if (hasCustomCover) item(R.string.series_cover_reset, SumikaIcons.ImageOff, onResetCover)
@@ -829,7 +841,7 @@ private fun InfoRow(
             accent = accent, onAccent = onAccent,
             favorite = manga.favorite,
             onOpen = onRead, onFavorite = onFavorite,
-            seriesId = manga.id, kind = "manga", title = manga.title,
+            seriesId = manga.id, kind = "manga", title = manga.info().source.title,
         )
     }
 }

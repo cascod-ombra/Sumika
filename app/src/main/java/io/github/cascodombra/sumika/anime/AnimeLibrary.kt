@@ -29,6 +29,10 @@ import io.github.cascodombra.sumika.data.MissingSourceException
 import io.github.cascodombra.sumika.data.Scores
 import io.github.cascodombra.sumika.data.SumikaDatabase
 import io.github.cascodombra.sumika.data.guessNumber
+import io.github.cascodombra.sumika.data.InfoField
+import io.github.cascodombra.sumika.data.SeriesInfo
+import io.github.cascodombra.sumika.data.info
+import io.github.cascodombra.sumika.data.with
 import io.github.cascodombra.sumika.extension.ExtensionManager
 import io.github.cascodombra.sumika.image.deleteCustomCoverFile
 import io.github.cascodombra.sumika.image.evictCoverCache
@@ -151,13 +155,17 @@ class AnimeLibrary(
         // Read again: a heart, a note or a switch changed while the site was answering must stay.
         if (askDetails) db.withTransaction {
             val entity = animeDao.get(animeId) ?: return@withTransaction
+            val info = entity.info()
+            val old = info.source
+            val fresh = SeriesInfo(
+                title = details.title.ifBlank { old.title },
+                author = details.author ?: old.author,
+                artist = details.artist ?: old.artist,
+                description = details.description ?: old.description,
+                genres = details.genreNames().joinToString("\n").ifEmpty { old.genres },
+            )
             animeDao.update(
-                entity.copy(
-                    title = details.title.ifBlank { entity.title },
-                    author = details.author ?: entity.author,
-                    artist = details.artist ?: entity.artist,
-                    description = details.description ?: entity.description,
-                    genres = details.genreNames().joinToString("\n").ifEmpty { entity.genres },
+                entity.with(info.refreshed(fresh)).copy(
                     status = details.status,
                     thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
                     backgroundUrl = runCatching { details.background_url }.getOrNull() ?: entity.backgroundUrl,
@@ -206,16 +214,20 @@ class AnimeLibrary(
             }
             if (changed.isNotEmpty()) episodeDao.update(changed)
         }
-        val fresh = animeDao.get(toId)!!
-        animeDao.update(
-            fresh.copy(
-                favorite = true,
-                dateAdded = if (old.favorite && old.dateAdded > 0) old.dateAdded else System.currentTimeMillis(),
-                watchMillis = fresh.watchMillis + if (options.chapters) old.watchMillis else 0,
-                lastWatchedAt = maxOf(fresh.lastWatchedAt, if (options.chapters) old.lastWatchedAt else 0),
-                autoDownload = if (fresh.autoDownload == 0L && old.autoDownload > 0) System.currentTimeMillis() else fresh.autoDownload,
-            ),
-        )
+        // Both read again: they may have changed while the new source was answering.
+        db.withTransaction {
+            val old = animeDao.get(fromId) ?: old
+            val fresh = animeDao.get(toId)!!
+            animeDao.update(
+                fresh.with(old.info().carriedTo(fresh.info(), System.currentTimeMillis())).copy(
+                    favorite = true,
+                    dateAdded = if (old.favorite && old.dateAdded > 0) old.dateAdded else System.currentTimeMillis(),
+                    watchMillis = fresh.watchMillis + if (options.chapters) old.watchMillis else 0,
+                    lastWatchedAt = maxOf(fresh.lastWatchedAt, if (options.chapters) old.lastWatchedAt else 0),
+                    autoDownload = if (fresh.autoDownload == 0L && old.autoDownload > 0) System.currentTimeMillis() else fresh.autoDownload,
+                ),
+            )
+        }
         if (options.chapters) {
             clearRealHistory(fromId)
             activityDao.moveSeries(io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME, fromId, toId)
@@ -230,6 +242,15 @@ class AnimeLibrary(
     suspend fun setFavorite(animeId: Long, favorite: Boolean) = animeDao.setFavorite(animeId, favorite, System.currentTimeMillis())
     suspend fun setCoverColor(animeId: Long, color: Int?) = animeDao.setCoverColor(animeId, color)
     suspend fun setNote(animeId: Long, note: String?) = animeDao.setNote(animeId, normalizeNote(note))
+
+    /** Changes the details by hand: they stay as written when the source is asked again. */
+    suspend fun editInfo(animeId: Long, values: Map<InfoField, String?>, restored: Set<InfoField>) = db.withTransaction {
+        val entity = animeDao.get(animeId) ?: return@withTransaction
+        val edited = entity.with(entity.info().edit(values, System.currentTimeMillis(), restored))
+        // The list page was found by title: the new one may lead to a better match.
+        animeDao.update(if (edited.title != entity.title) edited.copy(scoresAt = 0) else edited)
+    }
+
     suspend fun setCustomCover(animeId: Long, path: String?) = animeDao.setCustomCover(animeId, path)
 
     /** Copies the picked image into app storage, updates the DB, and triggers accent color recomputation. */
@@ -374,12 +395,14 @@ private fun SAnime.genreNames(): List<String> =
 
 private fun AnimeEntity.toSAnime(): SAnime = SAnime.create().also {
     it.url = url
-    it.title = title
+    // The source gets back its own words, never the ones changed by hand.
+    val own = info().source
+    it.title = own.title
     it.thumbnail_url = thumbnailUrl
-    it.author = author
-    it.artist = artist
-    it.description = description
-    it.genre = genreList.joinToString(", ").ifEmpty { null }
+    it.author = own.author
+    it.artist = own.artist
+    it.description = own.description
+    it.genre = own.genres?.split('\n')?.filter { g -> g.isNotBlank() }?.joinToString(", ")?.ifEmpty { null }
     it.status = status
     it.initialized = initialized
 }

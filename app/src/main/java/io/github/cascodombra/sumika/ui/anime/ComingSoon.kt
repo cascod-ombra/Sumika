@@ -27,6 +27,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.cascodombra.sumika.data.info
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
@@ -78,7 +79,7 @@ internal fun rememberUpcoming(anime: List<AnimeEntity>?, wanted: Boolean, tick: 
         if (byHand == null) null else anime?.map { it to (byHand[it.id] ?: it.anilistId) }
     }
     val ids = remember(named) { named?.mapNotNullTo(HashSet<Int>()) { it.second } }
-    val unnamed = remember(named) { named?.filter { it.second == null && it.first.status !in OVER }?.map { it.first.id to it.first.title } }
+    val unnamed = remember(named) { named?.filter { it.second == null && it.first.status !in OVER }?.flatMap { (a, _) -> a.info().names.map { a.id to it } } }
     var done by remember { mutableIntStateOf(tick) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner, ids, unnamed, tick, private) {

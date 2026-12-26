@@ -41,4 +41,16 @@ class SchemaMigrationTest {
             }
         }
     }
+
+    @Test fun `version 9 becomes version 10 and keeps its rows`() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { old ->
+            DriverManager.getConnection("jdbc:sqlite::memory:").use { new ->
+                create(old, 9)
+                old.createStatement().use { it.execute("INSERT INTO category(name, sort, hidden) VALUES('Kept', 1, 0)") }
+                MIGRATION_9_10_SQL.forEach { sql -> old.createStatement().use { it.execute(sql) } }
+                for (table in create(new, 10)) assertEquals(table, columns(new, table), columns(old, table))
+                old.createStatement().use { s -> s.executeQuery("SELECT name FROM category").use { it.next(); assertEquals("Kept", it.getString(1)) } }
+            }
+        }
+    }
 }

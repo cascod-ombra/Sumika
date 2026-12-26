@@ -1,6 +1,7 @@
 package io.github.cascodombra.sumika.ui.anime
 
 import eu.kanade.tachiyomi.network.SiteCheck
+import io.github.cascodombra.sumika.data.info
 import io.github.cascodombra.sumika.ui.site.SiteCheckCard
 import io.github.cascodombra.sumika.ui.site.SiteLink
 import io.github.cascodombra.sumika.ui.site.SourceProblem
@@ -207,7 +208,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                 seriesId = { it.id },
                 anilistId = { it.anilistId },
                 malId = { it.malId },
-                title = { it.title },
+                titles = { it.info().names },
             )
         }
     }
@@ -434,7 +435,7 @@ private fun arrangeAnime(
 ): List<io.github.cascodombra.sumika.data.AnimeLibraryRow> {
     val q = query.trim()
     val filtered = rows.filter { r ->
-        (q.isEmpty() || r.anime.title.contains(q, ignoreCase = true)) &&
+        (q.isEmpty() || r.anime.info().names.any { it.contains(q, ignoreCase = true) }) &&
             (category == null || category in links[r.anime.id].orEmpty()) && when (filter) {
             AnimeFilter.ALL -> true
             AnimeFilter.WATCHING -> r.anime.lastWatchedAt > 0 && r.unseen > 0
@@ -1169,6 +1170,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     val source = library.source(a.source)
     var migrating by remember { mutableStateOf(false) }
     var editNote by remember { mutableStateOf(false) }
+    var editInfo by rememberSaveable { mutableStateOf(false) }
     var coverVersion by remember(animeId) { mutableIntStateOf(0) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<io.github.cascodombra.sumika.download.SeriesFiles?>(null) }
@@ -1191,6 +1193,13 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     }
     // After the launcher: the gallery puts the app in the background and its answer must still arrive.
     if (cover != SeriesCover.NONE) return CoveredSeries(cover) { AnimeNav.openAnime = null }
+    if (editInfo) {
+        io.github.cascodombra.sumika.ui.common.EditInfoDialog(a.info(), onDismiss = { editInfo = false }) { values, restored ->
+            editInfo = false
+            // Not tied to the page: leaving it at once must not lose what was just saved.
+            app.appScope.launch { library.editInfo(a.id, values, restored) }
+        }
+    }
     if (editNote) {
         SeriesNoteDialog(
             initialNote = a.note,
@@ -1237,7 +1246,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         }
         val customCovers by remember { library.customCovers() }.collectAsStateWithLifecycle(emptyMap())
         io.github.cascodombra.sumika.ui.common.MigrateScreen(
-            title = a.title,
+            title = a.info().source.title,
             fromSource = source?.name ?: stringResource(R.string.manga_missing_source_short),
             sources = targets,
             sourceId = { it.id },
@@ -1257,7 +1266,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     val coverStamp = remember(effective, coverVersion) { localCoverStamp(effective) }
     val customBackdrop = remember(a.customCover, coverVersion) { resolveEffectiveCover(a.customCover, null) }
     CoverColorEffect(effective, coverStamp, a.coverColorDone, { animeCoverRequestBuilder(it, source, effective) }) { library.setCoverColor(animeId, it) }
-    LaunchedEffect(a.id, a.initialized) {
+    LaunchedEffect(a.id, a.initialized, a.title) {
         if (!a.initialized) return@LaunchedEffect
         val cached = System.currentTimeMillis() - a.scoresAt < SCORES_AFTER_MS
         if (cached && (a.malScore != null || a.malId == null || a.anilistId == null)) return@LaunchedEffect
@@ -1265,7 +1274,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             if (cached && a.malId != null && a.anilistId != null) {
                 val mean = app.scores.missingMean(a.malId, "ANIME") ?: return@LaunchedEffect
                 io.github.cascodombra.sumika.data.Scores(a.anilistId, a.malId, a.anilistScore, mean)
-            } else app.scores.find(a.title, "ANIME")
+            } else a.info().names.firstNotNullOfOrNull { app.scores.find(it, "ANIME") }
         }.onSuccess { if (it != null) library.saveScores(a.id, it, SCORES_AFTER_MS, 3 * 3600 * 1000L) }
     }
 
@@ -1285,7 +1294,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
     val site = remember(source) { SiteLink.of(source) }
     val webUrl = remember(a.url, source) {
         (source as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.let { s ->
-            runCatching { s.getAnimeUrl(eu.kanade.tachiyomi.animesource.model.SAnime.create().apply { url = a.url; title = a.title }) }.getOrNull()
+            runCatching { s.getAnimeUrl(eu.kanade.tachiyomi.animesource.model.SAnime.create().apply { url = a.url; title = a.info().source.title }) }.getOrNull()
         }
     }
     val listGlass = rememberHazeState()
@@ -1317,7 +1326,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 a.title, cover = cover,
                 // Custom cover wins over source backdrop and thumbnail; otherwise wide still goes behind.
                 backdrop = backdrop,
-                lines = lines, onGlobalSearch = { onGlobalSearch(a.title) },
+                lines = lines, onGlobalSearch = { onGlobalSearch(a.info().source.title) },
             ) {
                 GlassIconButton(SumikaIcons.Back, stringResource(R.string.back)) { AnimeNav.openAnime = null }
                 Spacer(Modifier.weight(1f))
@@ -1334,6 +1343,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                     webUrl = webUrl,
                     onOpenWeb = { webUrl?.let { (site ?: SiteLink(it, null)).page(it).open() } },
                     title = a.title,
+                    onEditInfo = { editInfo = true },
                     onEditNote = { editNote = true },
                     onChangeCover = {
                         pickCover.launch(
@@ -1369,7 +1379,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                         val files = animeEngine.downloads.seriesFiles(a.id)
                         if (a.favorite && files.count > 0) removing = files else scope.launch { library.setFavorite(a.id, !a.favorite) }
                     },
-                    seriesId = a.id, kind = "anime", title = a.title,
+                    seriesId = a.id, kind = "anime", title = a.info().source.title,
                 )
             }
         }
@@ -1584,6 +1594,7 @@ private fun AnimeMenu(
     webUrl: String?,
     onOpenWeb: () -> Unit,
     title: String,
+    onEditInfo: () -> Unit,
     onEditNote: () -> Unit,
     onChangeCover: () -> Unit,
     onResetCover: () -> Unit,
@@ -1608,6 +1619,7 @@ private fun AnimeMenu(
                     onClick = { open = false; action() },
                 )
             autoDownload?.let { io.github.cascodombra.sumika.ui.common.AutoDownloadMenuItem(R.string.auto_download_episodes, it, onAutoDownload) }
+            item(R.string.series_info_edit, SumikaIcons.ListLines, onEditInfo)
             item(R.string.series_note_edit, SumikaIcons.Edit, onEditNote)
             item(R.string.series_cover_change, SumikaIcons.Image, onChangeCover)
             if (hasCustomCover) item(R.string.series_cover_reset, SumikaIcons.ImageOff, onResetCover)
@@ -1658,7 +1670,7 @@ private fun AnimeBulkMigrate(rows: List<io.github.cascodombra.sumika.data.AnimeL
     val series = remember(rows) {
         rows.map { r ->
             val source = library.source(r.anime.source)
-            io.github.cascodombra.sumika.ui.common.BulkSeries(r.anime.id, r.anime.title, r.anime.source, source?.name ?: missing, source != null)
+            io.github.cascodombra.sumika.ui.common.BulkSeries(r.anime.id, r.anime.title, r.anime.source, source?.name ?: missing, source != null, r.anime.info().source.title)
         }
     }
     io.github.cascodombra.sumika.ui.common.BulkMigrateScreen(

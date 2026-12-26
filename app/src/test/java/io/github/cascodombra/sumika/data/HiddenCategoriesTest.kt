@@ -97,7 +97,7 @@ class HiddenCategoriesTest {
             seriesId = { it.id },
             anilistId = { it.anilistId },
             malId = { it.malId },
-            title = { it.title },
+            titles = { listOf(it.title) },
         )
         assertEquals(setOf(300), keys.anilistIds)
         assertEquals(setOf(4000), keys.malIds)
@@ -110,7 +110,7 @@ class HiddenCategoriesTest {
             seriesId = { it.id },
             anilistId = { it.anilistId },
             malId = { it.malId },
-            title = { it.title },
+            titles = { listOf(it.title) },
         )
         assertTrue(revealedKeys.isEmpty)
 

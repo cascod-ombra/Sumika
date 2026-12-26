@@ -163,13 +163,17 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         // Read again: a heart, a note or a switch changed while the site was answering must stay.
         if (askDetails) db.withTransaction {
             val entity = mangaDao.get(mangaId) ?: return@withTransaction
+            val info = entity.info()
+            val old = info.source
+            val fresh = SeriesInfo(
+                title = details.title.ifBlank { old.title },
+                author = details.author ?: old.author,
+                artist = details.artist ?: old.artist,
+                description = details.description ?: old.description,
+                genres = details.genreNames().joinToString("\n").ifEmpty { old.genres },
+            )
             mangaDao.update(
-                entity.copy(
-                    title = details.title.ifBlank { entity.title },
-                    author = details.author ?: entity.author,
-                    artist = details.artist ?: entity.artist,
-                    description = details.description ?: entity.description,
-                    genres = details.genreNames().joinToString("\n").ifEmpty { entity.genres },
+                entity.with(info.refreshed(fresh)).copy(
                     status = details.status,
                     thumbnailUrl = details.thumbnail_url ?: entity.thumbnailUrl,
                     initialized = true,
@@ -224,17 +228,21 @@ class Library(private val context: Context, private val extensions: ExtensionMan
             }
             if (changed.isNotEmpty()) chapterDao.update(changed)
         }
-        val fresh = mangaDao.get(toId)!!
-        mangaDao.update(
-            fresh.copy(
-                favorite = true,
-                dateAdded = if (old.favorite && old.dateAdded > 0) old.dateAdded else System.currentTimeMillis(),
-                readerMode = fresh.readerMode ?: old.readerMode,
-                readMillis = fresh.readMillis + if (options.chapters) old.readMillis else 0,
-                lastReadAt = maxOf(fresh.lastReadAt, if (options.chapters) old.lastReadAt else 0),
-                autoDownload = if (fresh.autoDownload == 0L && old.autoDownload > 0) System.currentTimeMillis() else fresh.autoDownload,
-            ),
-        )
+        // Both read again: they may have changed while the new source was answering.
+        db.withTransaction {
+            val old = mangaDao.get(fromId) ?: old
+            val fresh = mangaDao.get(toId)!!
+            mangaDao.update(
+                fresh.with(old.info().carriedTo(fresh.info(), System.currentTimeMillis())).copy(
+                    favorite = true,
+                    dateAdded = if (old.favorite && old.dateAdded > 0) old.dateAdded else System.currentTimeMillis(),
+                    readerMode = fresh.readerMode ?: old.readerMode,
+                    readMillis = fresh.readMillis + if (options.chapters) old.readMillis else 0,
+                    lastReadAt = maxOf(fresh.lastReadAt, if (options.chapters) old.lastReadAt else 0),
+                    autoDownload = if (fresh.autoDownload == 0L && old.autoDownload > 0) System.currentTimeMillis() else fresh.autoDownload,
+                ),
+            )
+        }
         // Time is moved, not copied: counted once in stats even if the original stays or comes back later.
         if (options.chapters) {
             clearRealHistory(fromId)
@@ -252,6 +260,15 @@ class Library(private val context: Context, private val extensions: ExtensionMan
     suspend fun setAutoDownload(mangaId: Long, on: Boolean) = mangaDao.setAutoDownload(mangaId, if (on) System.currentTimeMillis() else 0)
     suspend fun setReaderMode(mangaId: Long, mode: ReaderMode?) = mangaDao.setReaderMode(mangaId, mode?.name)
     suspend fun setNote(mangaId: Long, note: String?) = mangaDao.setNote(mangaId, normalizeNote(note))
+
+    /** Changes the details by hand: they stay as written when the source is asked again. */
+    suspend fun editInfo(mangaId: Long, values: Map<InfoField, String?>, restored: Set<InfoField>) = db.withTransaction {
+        val entity = mangaDao.get(mangaId) ?: return@withTransaction
+        val edited = entity.with(entity.info().edit(values, System.currentTimeMillis(), restored))
+        // The list page was found by title: the new one may lead to a better match.
+        mangaDao.update(if (edited.title != entity.title) edited.copy(scoresAt = 0) else edited)
+    }
+
     suspend fun setCustomCover(mangaId: Long, path: String?) = mangaDao.setCustomCover(mangaId, path)
 
     /** Copies the picked image into app storage, updates the DB, and triggers accent color recomputation. */
@@ -393,12 +410,14 @@ private fun SManga.genreNames(): List<String> {
 @Suppress("DEPRECATION")
 private fun MangaEntity.toSManga(): SManga = SManga.create().also {
     it.url = url
-    it.title = title
+    // The source gets back its own words, never the ones changed by hand.
+    val own = info().source
+    it.title = own.title
     it.thumbnail_url = thumbnailUrl
-    it.author = author
-    it.artist = artist
-    it.description = description
-    it.genre = genreList.joinToString(", ").ifEmpty { null }
+    it.author = own.author
+    it.artist = own.artist
+    it.description = own.description
+    it.genre = own.genres?.split('\n')?.filter { g -> g.isNotBlank() }?.joinToString(", ")?.ifEmpty { null }
     it.status = status
     it.initialized = initialized
 }

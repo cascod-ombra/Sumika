@@ -49,6 +49,8 @@ data class AnimeEntity(
     @ColumnInfo(name = "custom_cover") val customCover: String? = null,
     /** New episodes found from this time on download by themselves; 0 = off. */
     @ColumnInfo(name = "auto_download", defaultValue = "0") val autoDownload: Long = 0,
+    /** What the source says where the user changed the details by hand; see [EditedInfo]. */
+    @ColumnInfo(name = "source_info") val sourceInfo: String? = null,
 ) {
     val genreList: List<String> get() = genres?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
 }
@@ -177,7 +179,7 @@ interface AnimeDao {
     @Query("SELECT * FROM anime WHERE favorite = 1")
     suspend fun favoritesOnce(): List<AnimeEntity>
 
-    @Query("SELECT * FROM anime WHERE favorite = 1 OR last_watched_at > 0 OR watch_millis > 0")
+    @Query("SELECT * FROM anime WHERE favorite = 1 OR last_watched_at > 0 OR watch_millis > 0 OR source_info IS NOT NULL")
     suspend fun keptOnce(): List<AnimeEntity>
 
     @Query(

@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.home
 
+import io.github.cascodombra.sumika.data.info
 import io.github.cascodombra.sumika.ui.common.Refreshable
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.shape.CircleShape
@@ -120,7 +121,7 @@ fun MangaHome(
                 seriesId = { it.id },
                 anilistId = { it.anilistId },
                 malId = { it.malId },
-                title = { it.title },
+                titles = { it.info().names },
             )
         }
     }

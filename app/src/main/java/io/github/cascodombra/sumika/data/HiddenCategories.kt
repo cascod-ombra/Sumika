@@ -67,20 +67,19 @@ fun <T> hiddenSeriesKeys(
     seriesId: (T) -> Long,
     anilistId: (T) -> Int?,
     malId: (T) -> Int?,
-    title: (T) -> String,
+    titles: (T) -> List<String>,
 ): HiddenSeriesKeys {
     if (revealed || hiddenCategoryIds.isEmpty()) return HiddenSeriesKeys()
     val ani = HashSet<Int>()
     val mal = HashSet<Int>()
-    val titles = HashSet<String>()
+    val names = HashSet<String>()
     for (item in items) {
         if (!isSeriesHidden(links[seriesId(item)].orEmpty(), hiddenCategoryIds)) continue
         anilistId(item)?.let(ani::add)
         malId(item)?.let(mal::add)
-        val norm = normalizeTitle(title(item))
-        if (norm.isNotEmpty()) titles.add(norm)
+        titles(item).map(::normalizeTitle).filterTo(names) { it.isNotEmpty() }
     }
-    return HiddenSeriesKeys(ani, mal, titles)
+    return HiddenSeriesKeys(ani, mal, names)
 }
 
 /** Excludes local suggestion interests belonging to hidden-only series. */

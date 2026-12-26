@@ -68,7 +68,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /** A library entry that can be moved; [sourceInstalled] false = its extension is gone. */
-data class BulkSeries(val id: Long, val title: String, val sourceId: Long, val sourceName: String, val sourceInstalled: Boolean)
+/** [searched]: the title as sources know it, not the one changed by hand. */
+data class BulkSeries(val id: Long, val title: String, val sourceId: Long, val sourceName: String, val sourceInstalled: Boolean, val searched: String = title)
 
 private enum class BulkStep { SERIES, SOURCES, MATCHES, RUNNING, DONE }
 
@@ -139,7 +140,7 @@ fun <S : Any, T> BulkMigrateScreen(
                 launch {
                     seriesLimit.withPermit {
                         val find = findMigrationTarget(
-                            s.title, targets.filter { sourceId(it) != s.sourceId }, mode, network,
+                            s.searched, targets.filter { sourceId(it) != s.sourceId }, mode, network,
                             search, resultTitle, chapterCount,
                         )
                         finds[s.id] = find

@@ -2,6 +2,10 @@ package io.github.cascodombra.sumika.backup
 
 import android.content.Context
 import androidx.room.withTransaction
+import io.github.cascodombra.sumika.data.with
+import io.github.cascodombra.sumika.data.info
+import io.github.cascodombra.sumika.data.SeriesInfo
+import io.github.cascodombra.sumika.data.EditedInfo
 import io.github.cascodombra.sumika.data.ActivityEntity
 import io.github.cascodombra.sumika.data.AnimeCategoryEntity
 import io.github.cascodombra.sumika.data.AnimeCategoryLink
@@ -94,6 +98,8 @@ data class BManga(
     val readerBackground: String? = null,
     val scanlators: List<BScanlator> = emptyList(),
     val autoDownload: Boolean = false,
+    /** Details changed by hand, see EditedInfo; the fields above hold what is shown. */
+    val sourceInfo: String? = null,
 )
 
 @Serializable
@@ -133,6 +139,9 @@ data class BAnime(
     val categories: List<String> = emptyList(),
     val note: String? = null,
     val autoDownload: Boolean = false,
+    val author: String? = null,
+    val artist: String? = null,
+    val sourceInfo: String? = null,
 )
 
 @Serializable
@@ -222,6 +231,7 @@ object Backups {
                 scanlators = scanlators,
                 // Which series fill the memory is each device's own choice: not in the shared folder.
                 autoDownload = withSettings && m.favorite && m.autoDownload > 0,
+                sourceInfo = m.sourceInfo,
             )
         }
         val animeCats = db.animeCategories().allOnce()
@@ -241,6 +251,7 @@ object Backups {
                 categories = animeLinks[a.id].orEmpty().filterNotNull(),
                 note = a.note,
                 autoDownload = withSettings && a.favorite && a.autoDownload > 0,
+                author = a.author, artist = a.artist, sourceInfo = a.sourceInfo,
             )
         }
         val settings = if (!withSettings) emptyMap() else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
@@ -427,11 +438,12 @@ object Backups {
                             readMillis = m.readMillis, lastReadAt = m.lastReadAt, anilistId = m.anilistId, malId = m.malId,
                             note = m.note, readerOrientation = m.readerOrientation, readerBackground = m.readerBackground,
                             autoDownload = if (m.autoDownload && m.favorite) now else 0,
+                            sourceInfo = m.sourceInfo,
                         ),
                     )
                 } else {
                     db.manga().update(
-                        found.copy(
+                        found.with(found.info().merged(EditedInfo(SeriesInfo(m.title, m.author, m.artist, m.description, m.genres), m.sourceInfo))).copy(
                             favorite = found.favorite || m.favorite,
                             dateAdded = if (found.dateAdded == 0L) m.dateAdded else found.dateAdded,
                             readerMode = found.readerMode ?: m.readerMode,
@@ -496,11 +508,12 @@ object Backups {
                             lastWatchedAt = a.lastWatchedAt, anilistId = a.anilistId, malId = a.malId,
                             note = a.note,
                             autoDownload = if (a.autoDownload && a.favorite) now else 0,
+                            author = a.author, artist = a.artist, sourceInfo = a.sourceInfo,
                         ),
                     )
                 } else {
                     db.anime().update(
-                        found.copy(
+                        found.with(found.info().merged(EditedInfo(SeriesInfo(a.title, a.author, a.artist, a.description, a.genres), a.sourceInfo))).copy(
                             favorite = found.favorite || a.favorite,
                             dateAdded = if (found.dateAdded == 0L) a.dateAdded else found.dateAdded,
                             watchMillis = maxOf(found.watchMillis, a.watchMillis),
