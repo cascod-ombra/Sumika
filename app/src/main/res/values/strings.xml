@@ -899,6 +899,7 @@
     <string name="bulk_searching">Searching… %1$d of %2$d</string>
     <string name="bulk_matches_hint">Tap a series to pick another result or to leave it where it is. Only titles that closely match are shown.</string>
     <string name="bulk_match_line">%1$s · %2$s · %3$s</string>
+    <string name="bulk_match_fewer">Fewer than the %1$d you have now: make sure it is the same series.</string>
     <string name="bulk_match_none">Not found on the chosen sources</string>
     <string name="bulk_match_skipped">Left where it is</string>
     <string name="bulk_skip">Don\'t migrate</string>

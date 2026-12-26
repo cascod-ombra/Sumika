@@ -10,6 +10,30 @@ import java.io.IOException
 
 class BulkMigrationTest {
 
+    @Test fun anotherSeasonIsAnotherSeries() {
+        for ((a, b) in listOf(
+            "Black Clover" to "Black Clover 2", "The Apothecary Diaries 2" to "The Apothecary Diaries 3", "Overlord II" to "Overlord III",
+            "Black Clover" to "Black Clover (Season 2)", "Black Clover (2)" to "Black Clover", "Mushishi S1" to "Mushishi S2",
+            "Fruits Basket (2001)" to "Fruits Basket (2019)", "Rurouni Kenshin" to "Rurouni Kenshin 2023", "Is It Wrong to Pick Up Girls V" to "Is It Wrong to Pick Up Girls",
+            "Black Clover" to "Black Clover (2nd Season) [ITA]", "Mob Psycho 100" to "Mob Psycho 100 II", "Blade Runner" to "Blade Runner 2049",
+            "Mushoku Tensei (Part 2)" to "Mushoku Tensei (Season 2)", "Attack on Titan (S3 Part 1)" to "Attack on Titan (S3 Part 2)", "Dragon Ball" to "Dragon Ball Z", "86 Part 2" to "86 Season 2",
+            "SPY×FAMILY (第2期)" to "SPY×FAMILY", "進撃の巨人 第2期" to "進撃の巨人 第3期", "86 (Part 2)" to "86", "Re:Zero (Second Season)" to "Re:Zero",
+        )) assertEquals("$a / $b", 0.0, titleSimilarity(a, b), 0.0)
+        for ((a, b) in listOf(
+            "Overlord II" to "Overlord 2", "Hunter x Hunter" to "Hunter X Hunter", "Blue Lock [1080p]" to "Blue Lock", "Fruits Basket (2019)" to "Fruits Basket",
+            "Kaiju No. 8" to "Kaiju No.08", "Black Clover (Season 2)" to "Black Clover (Season 2)", "Spy x Family [SUB ITA]" to "Spy x Family",
+            "Black Clover (Season 1)" to "Black Clover", "Black Clover S1" to "Black Clover", "One Piece [VI]" to "One Piece", "One Piece [4K]" to "One Piece",
+            "Saving 80,000 Gold in Another World" to "Saving 80000 Gold in Another World", "Rurouni Kenshin (2023) (ITA)" to "Rurouni Kenshin (2023)",
+            "Rurouni Kenshin 2023" to "Rurouni Kenshin (2023)", "86" to "86 (ITA)", "Overlord (II)" to "Overlord II", "Overlord V" to "Overlord 5",
+            "Overlord (Season 2)" to "Overlord Season 2", "Overlord II" to "Overlord Season 2", "Overlord S02" to "Overlord 2", "Vinland Saga 2nd Season" to "Vinland Saga Season 2",
+            "Vinland Saga 2" to "Vinland Saga 2ª stagione", "進撃の巨人 第２期" to "進撃の巨人 第2期", "Attack on Titan (Season 3) (Part 2)" to "Attack on Titan Season 3 Part 2",
+            "Attack on Titan (S3 Part 1)" to "Attack on Titan Season 3", "DragonBall Z" to "Dragon Ball Z", "86 (Part 2)" to "86 Part 2", "Ranma 1/2" to "Ranma ½", "86 2nd Season" to "86 (Season 2)", "86 Season 1" to "86", "86 Part 2" to "86 2nd Part", "Dragon Ball Z S2" to "Dragon Ball Z Season 2",
+            "Re:Zero (Season 2)" to "Re:Zero Second Season", "Naruto" + " [ITA]".repeat(50) to "Naruto" + " [ITA]".repeat(50), "1984" to "1984", "(2)" to "(2)",
+        )) assertTrue("$a / $b", titleSimilarity(a, b) >= MATCH_THRESHOLD)
+        assertTrue(titleSimilarity("Dragon Ball Z Season 2", "Dragon Ball Season 2") < MATCH_THRESHOLD)
+        assertEquals(listOf(1), closeResults("Black Clover", listOf("Black Clover 2", "Black Clover")))
+    }
+
     @Test
     fun matchKeyIgnoresTagsAccentsCaseAndPunctuation() {
         assertEquals("ao ashi", matchKey("Ao-Ashi! (ITA)"))

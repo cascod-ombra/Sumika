@@ -326,10 +326,11 @@ private fun MangaBulkMigrate(rows: List<LibraryRow>, onDismiss: () -> Unit) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val chapters = s.getMangaUpdate(t, emptyList(), fetchDetails = false, fetchChapters = true).chapters()
                 io.github.cascodombra.sumika.data.distinctChapterCount(
-                    chapters.map { c -> c.chapter_number.takeIf { it >= 0 } ?: io.github.cascodombra.sumika.data.guessNumber(c.name) },
+                    chapters.distinctBy { it.url }.map { c -> c.chapter_number.takeIf { it >= 0 } ?: io.github.cascodombra.sumika.data.guessNumber(c.name) },
                 )
             }
         },
+        owned = { id -> io.github.cascodombra.sumika.data.distinctChapterCount(library.chaptersOnce(id).map { it.number }) },
         anime = false,
         migrate = { id, s, t, o -> library.migrate(id, s, t, o) },
         onDismiss = onDismiss,

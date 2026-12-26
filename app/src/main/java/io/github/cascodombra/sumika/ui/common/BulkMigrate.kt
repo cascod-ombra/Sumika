@@ -93,6 +93,8 @@ fun <S : Any, T> BulkMigrateScreen(
     search: suspend (S, String) -> List<T>,
     resultTitle: (T) -> String,
     chapterCount: suspend (S, T) -> Int,
+    /** Chapters or episodes a series has now, counted like those of [chapterCount]. */
+    owned: suspend (Long) -> Int,
     anime: Boolean,
     migrate: suspend (Long, S, T, MigrationOptions) -> Long,
     onDismiss: () -> Unit,
@@ -107,6 +109,7 @@ fun <S : Any, T> BulkMigrateScreen(
     var carryCategories by remember { mutableStateOf(true) }
     var keepOriginal by remember { mutableStateOf(false) }
     val finds = remember { mutableStateMapOf<Long, BulkFind<S, T>>() }
+    val have = remember { mutableStateMapOf<Long, Int>() }
     val picks = remember { mutableStateMapOf<Long, MatchCandidate<S, T>?>() }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var editing by remember { mutableStateOf<Long?>(null) }
@@ -142,6 +145,7 @@ fun <S : Any, T> BulkMigrateScreen(
                             s.searched, targets.filter { sourceId(it) != s.sourceId }, mode, network,
                             search, resultTitle, chapterCount,
                         )
+                        have[s.id] = owned(s.id)
                         finds[s.id] = find
                         picks[s.id] = find.best
                     }
@@ -205,7 +209,7 @@ fun <S : Any, T> BulkMigrateScreen(
                         carryProgress, { carryProgress = it }, carryCategories, { carryCategories = it },
                         keepOriginal, { keepOriginal = it },
                     )
-                    BulkStep.MATCHES -> MatchesStep(selected, finds, picks, sourceName, unit) { editing = it }
+                    BulkStep.MATCHES -> MatchesStep(selected, finds, picks, have, sourceName, unit) { editing = it }
                     BulkStep.RUNNING, BulkStep.DONE -> RunStep(step == BulkStep.DONE, done, included.size, outcomes)
                 }
             }
@@ -331,6 +335,7 @@ private fun <S, T> MatchesStep(
     selected: List<BulkSeries>,
     finds: Map<Long, BulkFind<S, T>>,
     picks: Map<Long, MatchCandidate<S, T>?>,
+    have: Map<Long, Int>,
     sourceName: (S) -> String,
     unit: Int,
     onEdit: (Long) -> Unit,
@@ -363,6 +368,11 @@ private fun <S, T> MatchesStep(
                     line, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     color = if (find != null && pick == null) SumikaColors.danger else SumikaColors.textSecondary,
                 )
+                // The same title may be another work: a film, a live action, a single season.
+                val now = have[s.id] ?: 0
+                if (pick != null && pick.count < now) {
+                    Text(stringResource(R.string.bulk_match_fewer, now), color = SumikaColors.danger, fontSize = 13.sp)
+                }
                 if (find != null && find.failedSources > 0) {
                     Text(
                         pluralStringResource(R.plurals.bulk_failed_sources, find.failedSources, find.failedSources),

@@ -38,18 +38,82 @@ private val notWord = Regex("""[^\p{L}\p{N}]+""")
  * lower case, words separated by single spaces. "Ao Ashi" and "ao-ashi!" give the same key.
  */
 fun matchKey(title: String): String {
-    val trimmed = title.replace(siteTag, "").ifBlank { title }
-    val plain = Normalizer.normalize(trimmed, Normalizer.Form.NFD).replace(marks, "")
-    return plain.lowercase().replace(notWord, " ").trim()
+    return plain(title.replace(siteTag, "").ifBlank { title })
 }
 
-/** 1.0 for the same key, down to 0.0; spaces are ignored so "AoAshi" and "Ao Ashi" match. */
+private fun plain(title: String) =
+    Normalizer.normalize(title, Normalizer.Form.NFD).replace(marks, "").lowercase().replace(notWord, " ").trim()
+
+private val digits = Regex("""\p{N}+""")
+private val thousands = Regex("""(?<=\d)[.,](?=\d{3}(?!\d))""")
+private val roman = mapOf("ii" to "2", "iii" to "3", "iv" to "4", "vi" to "6", "vii" to "7", "viii" to "8", "ix" to "9")
+private val aYear = Regex("""(?:19[5-9]|20[0-3])\d""")
+private const val NTH = "(?:st|nd|rd|th|a|ª)?"
+/** The ways to write "season 2" and "part 2", in a title already reduced to words. In this order: "86 Season 2" is the second of "86". */
+private val seasonWords = listOf(Regex("""\b(?:season ?|stagione ?|s)0*(\d{1,2})\b|第?0*(\d{1,2})(?:期|シーズン)"""), Regex("""\b0*(\d{1,2})$NTH (?:season|stagione)\b"""))
+private val partWords = listOf(Regex("""\b(?:part|parte|pt|cour) ?0*(\d{1,2})\b|第0*(\d{1,2})(?:クール|部)"""), Regex("""\b0*(\d{1,2})$NTH (?:part|parte|cour)\b"""))
+private val ordinals = mapOf("second season" to "season 2", "third season" to "season 3", "fourth season" to "season 4", "first season" to "season 1")
+/** A tag that is only a number, "(2)" or "(II)": the season. Not "[4K]", "[1080p]" or "[VI]", a language. */
+private val numberTag = Regex("""(?:tv )?0*(\d{1,2}|ii|iii|iv)$NTH""")
+private val seriesPart = Regex("""p?\d+""")
+
+/** What a title says: its words, the numbers that tell the season or the part, and the year, which not every site writes. */
+private class TitleParts(title: String) {
+    val letters: String
+    val numbers: List<String>
+    val year: String?
+    /** "Rurouni Kenshin 2023": there the year is part of the name. */
+    val yearInName: Boolean
+    /** "Dragon Ball Z", "Sailor Moon S": the letter that closes the name and makes it another series. */
+    val lastLetter: String?
+
+    init {
+        // Full-width digits, "Ⅱ" and "½" become the plain ones.
+        var name = Normalizer.normalize(title, Normalizer.Form.NFKC).trim()
+        val tags = ArrayList<String>()
+        while (tags.size < 8) {
+            val tag = siteTag.find(name)?.takeIf { it.range.first > 0 } ?: break
+            tags.add(0, plain(tag.value))
+            name = name.removeRange(tag.range)
+        }
+        var words = plain(name.replace(thousands, "")).split(' ')
+        val named = words.last().takeIf { words.size > 1 && aYear.matches(it) }
+        if (named != null) words = words.dropLast(1)
+        // A lone I, V or X is more often a word ("Hunter x Hunter"); V closes a title only as a number.
+        words = words.mapIndexed { i, w -> roman[w] ?: if (w == "v" && i > 0 && i == words.lastIndex) "5" else w }
+        val seasons = tags.mapNotNull { tag ->
+            val said = tag.split(' ').joinToString(" ") { roman[it] ?: it }
+            numberTag.matchEntire(tag)?.let { "season " + (roman[it.groupValues[1]] ?: it.groupValues[1]) }
+                ?: said.takeIf { t -> (seasonWords + partWords).any { it.containsMatchIn(t) } || ordinals.keys.any { it in t } }
+        }
+        var all = (words + seasons).joinToString(" ")
+        for ((said, number) in ordinals) all = all.replace(said, number)
+        // The first season or part is what a series is called when nothing is said.
+        fun MatchResult.number() = groupValues.drop(1).first { it.isNotEmpty() }.takeIf { it != "1" }
+        for (form in seasonWords) all = form.replace(all) { m -> m.number()?.let { " $it " }.orEmpty() }
+        for (form in partWords) all = form.replace(all) { m -> m.number()?.let { " p$it " }.orEmpty() }
+        val said = all.split(' ').filter { it.isNotEmpty() }
+        letters = said.joinToString("")
+        lastLetter = said.filterNot(seriesPart::matches).takeIf { it.size > 1 }?.last()?.takeIf { it.length == 1 && it[0] in 'a'..'z' }
+        numbers = said.flatMap { w -> if (seriesPart.matches(w)) listOf(w.trimStart('0')) else digits.findAll(w).map { it.value.trimStart('0') }.toList() }
+        year = named ?: tags.firstOrNull(aYear::matches)
+        yearInName = named != null
+    }
+}
+
+/**
+ * 1.0 for the same title, down to 0.0; spaces are ignored so "AoAshi" and "Ao Ashi" match. With other numbers it is
+ * another series, however close the rest is: "Black Clover" and "Black Clover 2" differ by one letter. So it is with
+ * another year.
+ */
 fun titleSimilarity(a: String, b: String): Double {
-    val x = matchKey(a).replace(" ", "")
-    val y = matchKey(b).replace(" ", "")
-    if (x.isEmpty() || y.isEmpty()) return 0.0
-    if (x == y) return 1.0
-    return 1.0 - levenshtein(x, y).toDouble() / max(x.length, y.length)
+    val x = TitleParts(a)
+    val y = TitleParts(b)
+    if (x.letters.isEmpty() || y.letters.isEmpty() || x.numbers != y.numbers) return 0.0
+    if (x.year != y.year && ((x.year != null && y.year != null) || x.yearInName || y.yearInName)) return 0.0
+    if (x.letters == y.letters) return 1.0
+    if (x.lastLetter != y.lastLetter) return 0.0
+    return 1.0 - levenshtein(x.letters, y.letters).toDouble() / max(x.letters.length, y.letters.length)
 }
 
 private fun levenshtein(a: String, b: String): Int {

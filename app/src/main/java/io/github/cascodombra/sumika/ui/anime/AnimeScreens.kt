@@ -1686,10 +1686,11 @@ private fun AnimeBulkMigrate(rows: List<io.github.cascodombra.sumika.data.AnimeL
             kotlinx.coroutines.withContext(Dispatchers.IO) {
                 val episodes = s.getAnimeEpisodeUpdate(t, emptyList(), fetchDetails = false, fetchEpisodes = true).episodes
                 io.github.cascodombra.sumika.data.distinctChapterCount(
-                    episodes.map { e -> e.episode_number.takeIf { it >= 0 } ?: io.github.cascodombra.sumika.data.guessNumber(e.name) },
+                    episodes.distinctBy { it.url }.map { e -> e.episode_number.takeIf { it >= 0 } ?: io.github.cascodombra.sumika.data.guessNumber(e.name) },
                 )
             }
         },
+        owned = { id -> io.github.cascodombra.sumika.data.distinctChapterCount(library.episodesOnce(id).map { it.number }) },
         anime = true,
         migrate = { id, s, t, o -> library.migrate(id, s, t, o) },
         onDismiss = onDismiss,
