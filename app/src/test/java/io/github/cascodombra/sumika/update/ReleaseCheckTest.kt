@@ -57,6 +57,16 @@ class ReleaseCheckTest {
         assertNull(ReleaseCheck.pick("[]", current))
     }
 
+    @Test fun releasesOfTheWindowsAppAreNotForThePhone() {
+        val zip = asset(name = "Sumika-9.99-alpha-windows.zip")
+        // Whatever its number and its files, and even alone in the list.
+        for (files in listOf(listOf(zip), listOf(asset()), emptyList())) {
+            assertNull(ReleaseCheck.pick("[${release("windows-9.99-alpha", files)}]", current))
+            val both = "[${release("windows-9.99-alpha", files)},${release("v0.02-alpha")}]"
+            assertEquals("0.02(alpha)", ReleaseCheck.pick(both, current)!!.label)
+        }
+    }
+
     @Test fun skipsDraftsAndForeignTags() {
         val body = "[${release("v0.05-alpha", draft = true)},${release("android-9.0-beta")},${release("nightly")}]"
         assertNull(ReleaseCheck.pick(body, current))
