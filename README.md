@@ -1,18 +1,39 @@
 # Sumika
 
-Open-source manga and anime reader for Android. No account, no servers, no ads.
+Open-source manga and anime reader for **Android** and **Windows**. No account, no servers, no ads.
 
 > Status: **alpha, in development**.
 
+## Download
+
+Ready-made builds are on the [Releases](https://github.com/cascod-ombra/Sumika/releases) page:
+
+- **Android** (8.0 or newer): releases named `Sumika <version>`. Download the `.apk` and install it.
+- **Windows** (10 or 11, 64-bit): releases named `Sumika <version> (Windows)`. Download the `.zip`, extract it anywhere
+  and run `Sumika.exe`. There is no installer, and the EXE is not code-signed, so Windows SmartScreen may warn you the
+  first time.
+
+The two apps have their own version numbers.
+
+## What it does
+
 - Works with Tachiyomi/Mihon-compatible extensions (lib 1.6) for manga and Aniyomi-compatible extensions (lib 14–16) for anime, loaded as private extensions.
 - Plays episodes on TVs that support DLNA (most Samsung, LG and Sony), over the home Wi-Fi, with no extra app or account.
-- Automatic downloads for the series you choose, and a calendar of the next anime episodes in your library.
+- Automatic downloads for the series you choose, and a calendar of the next anime episodes in your library (Android).
 - Optional progress both ways with AniList and MyAnimeList.
-- Previous, next and pause from the system media controls.
-- Optional sharper picture for low resolution episodes, drawn by the phone's GPU. Off by default.
+- Previous, next and pause from the system media controls (Android).
+- Optional sharper picture for low resolution episodes, drawn by the GPU. Off by default.
 - No sources included: you add the extension repositories you trust.
 - Everything stays on the device; sync only uses places you own (a folder, your own cloud).
 - Distributed only through GitHub Releases.
+
+## Repository layout
+
+| Folder | Contents |
+| --- | --- |
+| `app/`, `core/`, `source-api/`, `baselineprofile/`, `samples/` | Android app: Gradle project (Kotlin, Jetpack Compose) |
+| [`desktop/`](desktop) | Windows app: Rust and Slint, with a small Java process that runs the extensions |
+| [`docs/`](docs) | Documents about both |
 
 ## Documents
 
@@ -24,12 +45,14 @@ Open-source manga and anime reader for Android. No account, no servers, no ads.
 
 ## Building
 
-You need JDK 17 and the Android SDK.
+**Android**: you need JDK 17 and the Android SDK.
 
 ```
 ./gradlew assembleDebug
 ./gradlew testDebugUnitTest
 ```
+
+**Windows**: see [desktop/README.md](desktop/README.md#building).
 
 ## License
 

@@ -270,7 +270,7 @@ impl App {
     fn begin(&mut self) {
         self.load_theme();
         let b = self.b();
-        b.set_version(env!("CARGO_PKG_VERSION").into());
+        b.set_version(crate::VERSION.into());
         b.set_library(ModelRc::from(self.library_grid.clone()));
         b.set_catalog(ModelRc::from(self.catalog_grid.clone()));
         b.set_chapters(ModelRc::from(self.chapters.clone()));
