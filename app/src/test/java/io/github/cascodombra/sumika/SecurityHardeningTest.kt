@@ -135,4 +135,19 @@ class SecurityHardeningTest {
         assertEquals(setOf(1L), hiddenOnlySeries(links, setOf(10L), { it.first }, { it.second }))
         assertEquals(emptySet<Long>(), hiddenOnlySeries(links, emptySet(), { it.first }, { it.second }))
     }
+
+    @Test
+    fun `a moved series keeps its categories and stays hidden`() {
+        fun carried(from: List<Long>, to: List<Long>) = io.github.cascodombra.sumika.data.carriedCategories(from, to, setOf(9L, 8L))
+        assertEquals(listOf(1L), carried(listOf(1), emptyList()))
+        assertEquals(listOf(2L, 1L), carried(listOf(1, 2), listOf(2)))
+        assertEquals(listOf(9L), carried(listOf(9), emptyList()))
+        assertEquals(listOf(9L), carried(listOf(9), listOf(1)))
+        assertEquals(listOf(9L), carried(listOf(1), listOf(9)))
+        assertEquals(listOf(9L), carried(emptyList(), listOf(9)))
+        assertEquals(listOf(8L, 9L), carried(listOf(9, 1), listOf(8)))
+        // In a visible category too: it was not hidden before either.
+        assertEquals(listOf(9L, 1L), carried(listOf(9, 1), emptyList()))
+        assertEquals(emptyList<Long>(), carried(emptyList(), emptyList()))
+    }
 }

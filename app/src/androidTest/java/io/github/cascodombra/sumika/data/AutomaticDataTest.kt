@@ -89,4 +89,23 @@ class AutomaticDataTest {
         // What Sumika sent does not come back as read elsewhere.
         assertEquals(50, dao.of(2, "manga").single().pulled)
     }
+
+    @Test fun a_series_moved_to_another_source_keeps_its_categories() = runBlocking {
+        suspend fun anime(url: String) = db.anime().insert(AnimeEntity(source = 1, url = url, title = url))
+        val (a, b, bare) = listOf(anime("/a"), anime("/b"), anime("/c"))
+        val dao = db.animeCategories()
+        val hidden = dao.insert(AnimeCategoryEntity(name = "Hidden", hidden = true))
+        val other = dao.insert(AnimeCategoryEntity(name = "Other"))
+        dao.setCategories(a, listOf(hidden))
+        dao.setCategories(b, listOf(other))
+        // Nothing to bring: what the new one has stays.
+        dao.carry(bare, b)
+        assertEquals(listOf(other), dao.categoriesOf(b))
+        // Hidden stays hidden, onto a visible series and from one.
+        dao.carry(a, b)
+        assertEquals(listOf(hidden), dao.categoriesOf(b))
+        dao.setCategories(bare, listOf(other))
+        dao.carry(bare, b)
+        assertEquals(listOf(hidden), dao.categoriesOf(b))
+    }
 }

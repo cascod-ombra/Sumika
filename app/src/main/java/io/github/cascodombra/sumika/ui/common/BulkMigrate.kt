@@ -94,7 +94,6 @@ fun <S : Any, T> BulkMigrateScreen(
     resultTitle: (T) -> String,
     chapterCount: suspend (S, T) -> Int,
     anime: Boolean,
-    withCategories: Boolean,
     migrate: suspend (Long, S, T, MigrationOptions) -> Long,
     onDismiss: () -> Unit,
 ) {
@@ -155,7 +154,7 @@ fun <S : Any, T> BulkMigrateScreen(
         step = BulkStep.RUNNING
         done = 0
         outcomes.clear()
-        val options = MigrationOptions(carryProgress, carryCategories && withCategories, keepOriginal)
+        val options = MigrationOptions(carryProgress, carryCategories, keepOriginal)
         val todo = included.mapNotNull { s -> picks[s.id]?.let { s to it } }
         scope.launch {
             for ((s, pick) in todo) {
@@ -203,7 +202,7 @@ fun <S : Any, T> BulkMigrateScreen(
                     BulkStep.SERIES -> SeriesStep(series, chosen)
                     BulkStep.SOURCES -> SourcesStep(
                         sources, sourceId, sourceName, order, mode, { mode = it },
-                        carryProgress, { carryProgress = it }, withCategories, carryCategories, { carryCategories = it },
+                        carryProgress, { carryProgress = it }, carryCategories, { carryCategories = it },
                         keepOriginal, { keepOriginal = it },
                     )
                     BulkStep.MATCHES -> MatchesStep(selected, finds, picks, sourceName, unit) { editing = it }
@@ -276,7 +275,6 @@ private fun <S> SourcesStep(
     onMode: (BulkPick) -> Unit,
     carryProgress: Boolean,
     onCarryProgress: (Boolean) -> Unit,
-    withCategories: Boolean,
     carryCategories: Boolean,
     onCarryCategories: (Boolean) -> Unit,
     keepOriginal: Boolean,
@@ -295,7 +293,7 @@ private fun <S> SourcesStep(
             )
             GroupTitle(stringResource(R.string.migrate_include), modifier = Modifier.padding(horizontal = 20.dp))
             CheckRow(stringResource(R.string.migrate_chapters), null, carryProgress) { onCarryProgress(!carryProgress) }
-            if (withCategories) CheckRow(stringResource(R.string.migrate_categories), null, carryCategories) { onCarryCategories(!carryCategories) }
+            CheckRow(stringResource(R.string.migrate_categories), null, carryCategories) { onCarryCategories(!carryCategories) }
             CheckRow(
                 stringResource(R.string.migrate_keep),
                 stringResource(if (keepOriginal) R.string.migrate_keep_on else R.string.migrate_keep_off),

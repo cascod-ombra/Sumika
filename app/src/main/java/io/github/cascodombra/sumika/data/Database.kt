@@ -435,6 +435,11 @@ interface CategoryDao {
         clear(mangaId)
         link(ids.map { MangaCategory(mangaId, it) })
     }
+
+    /** The series [to] takes the categories of [from] (see [carriedCategories]). */
+    @Transaction
+    suspend fun carry(from: Long, to: Long) =
+        setCategories(to, carriedCategories(categoriesOf(from), categoriesOf(to), allOnce().filter { it.hidden }.mapTo(HashSet()) { it.id }))
 }
 
 /** Anime categories: kept apart from the manga ones, so each mode has its own list. */
@@ -500,6 +505,11 @@ interface AnimeCategoryDao {
         clear(animeId)
         link(ids.map { AnimeCategoryLink(animeId, it) })
     }
+
+    /** The series [to] takes the categories of [from] (see [carriedCategories]). */
+    @Transaction
+    suspend fun carry(from: Long, to: Long) =
+        setCategories(to, carriedCategories(categoriesOf(from), categoriesOf(to), allOnce().filter { it.hidden }.mapTo(HashSet()) { it.id }))
 }
 
 /** Ranked scanlator priority per manga series. Lower rank is preferred. */

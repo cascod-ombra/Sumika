@@ -80,7 +80,6 @@ fun <S, T> MigrateScreen(
     resultKey: (T) -> String,
     resultTitle: (T) -> String,
     card: @Composable (S, T, () -> Unit) -> Unit,
-    withCategories: Boolean,
     migrate: suspend (S, T, MigrationOptions) -> Long,
     onDone: (Long) -> Unit,
     onDismiss: () -> Unit,
@@ -128,7 +127,7 @@ fun <S, T> MigrateScreen(
             }
         }
         picked?.let { (s, t) ->
-            ConfirmMigration(resultTitle(t), sourceName(s), withCategories, onCancel = { picked = null }) { options -> migrate(s, t, options) }
+            ConfirmMigration(resultTitle(t), sourceName(s), onCancel = { picked = null }) { options -> migrate(s, t, options) }
                 ?.let { onDone(it) }
         }
     }
@@ -185,7 +184,6 @@ private fun <S, T> SourceResults(
 private fun ConfirmMigration(
     title: String,
     source: String,
-    withCategories: Boolean,
     onCancel: () -> Unit,
     run: suspend (MigrationOptions) -> Long,
 ): Long? {
@@ -209,7 +207,7 @@ private fun ConfirmMigration(
                 Spacer(Modifier.height(14.dp))
                 Text(stringResource(R.string.migrate_include), color = SumikaColors.textPrimary, fontWeight = FontWeight.SemiBold)
                 Check(stringResource(R.string.migrate_chapters), chapters, !busy) { chapters = it }
-                if (withCategories) Check(stringResource(R.string.migrate_categories), categories, !busy) { categories = it }
+                Check(stringResource(R.string.migrate_categories), categories, !busy) { categories = it }
                 Spacer(Modifier.height(8.dp))
                 Check(stringResource(R.string.migrate_keep), keep, !busy) { keep = it }
                 Text(
@@ -225,7 +223,7 @@ private fun ConfirmMigration(
                 error = null
                 scope.launch {
                     try {
-                        done = run(MigrationOptions(chapters, categories && withCategories, keep))
+                        done = run(MigrationOptions(chapters, categories, keep))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {

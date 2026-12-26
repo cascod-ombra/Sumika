@@ -37,6 +37,16 @@ fun <L> hiddenOnlySeries(
     return categoryLinkMap(links, seriesId, categoryId).filterValues { isSeriesHidden(it, hiddenCategoryIds) }.keys
 }
 
+/**
+ * Categories of a series moved onto another one, which may already have its own: both are kept.
+ * If either was hidden only the hidden ones stay, since a visible one would show the series again.
+ */
+fun carriedCategories(from: Collection<Long>, to: Collection<Long>, hiddenCategoryIds: Set<Long>): List<Long> {
+    val all = (to + from).distinct()
+    val hidden = listOf(from, to).any { isSeriesHidden(it.toSet(), hiddenCategoryIds) }
+    return if (hidden) all.filter { it in hiddenCategoryIds } else all
+}
+
 /** Excludes series belonging only to hidden categories unless [revealed] is true. */
 fun <T> filterHiddenSeries(
     items: List<T>,

@@ -331,7 +331,6 @@ private fun MangaBulkMigrate(rows: List<LibraryRow>, onDismiss: () -> Unit) {
             }
         },
         anime = false,
-        withCategories = true,
         migrate = { id, s, t, o -> library.migrate(id, s, t, o) },
         onDismiss = onDismiss,
     )

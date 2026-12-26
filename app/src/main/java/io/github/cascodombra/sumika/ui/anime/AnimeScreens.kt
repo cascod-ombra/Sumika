@@ -1255,7 +1255,6 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
             resultKey = { it.url },
             resultTitle = { it.title },
             card = { s, t, click -> AnimeCard(s, t, customCovers[s.id to t.url], click) },
-            withCategories = false,
             migrate = { s, t, o -> library.migrate(a.id, s, t, o) },
             onDone = { newId -> migrating = false; AnimeNav.openAnime = newId },
             onDismiss = { migrating = false },
@@ -1689,7 +1688,6 @@ private fun AnimeBulkMigrate(rows: List<io.github.cascodombra.sumika.data.AnimeL
             }
         },
         anime = true,
-        withCategories = false,
         migrate = { id, s, t, o -> library.migrate(id, s, t, o) },
         onDismiss = onDismiss,
     )

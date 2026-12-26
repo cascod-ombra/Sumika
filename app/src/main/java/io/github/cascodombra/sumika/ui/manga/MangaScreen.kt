@@ -519,7 +519,6 @@ fun MangaScreen(
             resultKey = { it.url },
             resultTitle = { it.title },
             card = { s, t, click -> io.github.cascodombra.sumika.ui.explore.MangaCard(s, t, customCovers[s.id to t.url], click) },
-            withCategories = true,
             migrate = { s, t, o -> library.migrate(m.id, s, t, o) },
             onDone = { newId -> migrating = false; onOpenManga(newId) },
             onDismiss = { migrating = false },

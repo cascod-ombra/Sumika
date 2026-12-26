@@ -201,21 +201,23 @@ class AnimeLibrary(
         val toId = open(source, target)
         if (toId == fromId) return@withContext toId
         refresh(toId)
-        val oldEpisodes = episodeDao.list(fromId)
-        val newEpisodes = episodeDao.list(toId)
-        if (newEpisodes.isEmpty() && oldEpisodes.isNotEmpty()) throw io.github.cascodombra.sumika.data.EmptyMigrationTarget()
-        if (options.chapters) {
-            val moved = io.github.cascodombra.sumika.data.transferProgress(
-                oldEpisodes.map { io.github.cascodombra.sumika.data.Progress(it.number, it.seen, it.positionMs, it.watchMillis, it.lastWatchedAt) },
-                newEpisodes.map { it.number },
-            )
-            val changed = newEpisodes.zip(moved).mapNotNull { (e, p) ->
-                p?.let { e.copy(seen = e.seen || it.done, positionMs = if (it.done) e.positionMs else it.position, watchMillis = e.watchMillis + it.millis, lastWatchedAt = maxOf(e.lastWatchedAt, it.lastAt)) }
-            }
-            if (changed.isNotEmpty()) episodeDao.update(changed)
-        }
-        // Both read again: they may have changed while the new source was answering.
+        // All or nothing, and seen by the pages at once: a series of a hidden category must never show up there on the way.
         db.withTransaction {
+            val oldEpisodes = episodeDao.list(fromId)
+            val newEpisodes = episodeDao.list(toId)
+            if (newEpisodes.isEmpty() && oldEpisodes.isNotEmpty()) throw io.github.cascodombra.sumika.data.EmptyMigrationTarget()
+            if (options.categories) categoryDao.carry(fromId, toId)
+            if (options.chapters) {
+                val moved = io.github.cascodombra.sumika.data.transferProgress(
+                    oldEpisodes.map { io.github.cascodombra.sumika.data.Progress(it.number, it.seen, it.positionMs, it.watchMillis, it.lastWatchedAt) },
+                    newEpisodes.map { it.number },
+                )
+                val changed = newEpisodes.zip(moved).mapNotNull { (e, p) ->
+                    p?.let { e.copy(seen = e.seen || it.done, positionMs = if (it.done) e.positionMs else it.position, watchMillis = e.watchMillis + it.millis, lastWatchedAt = maxOf(e.lastWatchedAt, it.lastAt)) }
+                }
+                if (changed.isNotEmpty()) episodeDao.update(changed)
+            }
+            // Both read again: they may have changed while the new source was answering.
             val old = animeDao.get(fromId) ?: old
             val fresh = animeDao.get(toId)!!
             animeDao.update(
@@ -227,12 +229,12 @@ class AnimeLibrary(
                     autoDownload = if (fresh.autoDownload == 0L && old.autoDownload > 0) System.currentTimeMillis() else fresh.autoDownload,
                 ),
             )
+            if (options.chapters) {
+                clearRealHistory(fromId)
+                activityDao.moveSeries(io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME, fromId, toId)
+            }
+            if (!options.keepOriginal) animeDao.setFavorite(fromId, false, old.dateAdded)
         }
-        if (options.chapters) {
-            clearRealHistory(fromId)
-            activityDao.moveSeries(io.github.cascodombra.sumika.data.ActivityEntity.KIND_ANIME, fromId, toId)
-        }
-        if (!options.keepOriginal) animeDao.setFavorite(fromId, false, old.dateAdded)
         toId
     }
 

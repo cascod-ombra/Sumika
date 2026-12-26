@@ -211,25 +211,27 @@ class Library(private val context: Context, private val extensions: ExtensionMan
         val toId = open(source, target)
         if (toId == fromId) return@withContext toId
         refresh(toId)
-        val oldChapters = chapterDao.list(fromId)
-        val newChapters = chapterDao.list(toId)
-        // Never swap a series for an empty one: the library entry and its progress would look lost.
-        if (newChapters.isEmpty() && oldChapters.isNotEmpty()) throw EmptyMigrationTarget()
-        if (options.chapters) {
-            val moved = transferProgress(
-                oldChapters.map { Progress(it.number, it.read, it.lastPage.toLong(), it.readMillis, it.lastReadAt) },
-                newChapters.map { it.number },
-            )
-            val marked = oldChapters.filter { it.bookmark && it.number >= 0 }.mapTo(HashSet()) { it.number }
-            val changed = newChapters.zip(moved).mapNotNull { (c, p) ->
-                val kept = if (c.number in marked) c.copy(bookmark = true) else c
-                if (p == null) kept.takeIf { it != c }
-                else p.let { kept.copy(read = c.read || it.done, lastPage = if (it.done) c.lastPage else it.position.toInt(), readMillis = c.readMillis + it.millis, lastReadAt = maxOf(c.lastReadAt, it.lastAt)) }
-            }
-            if (changed.isNotEmpty()) chapterDao.update(changed)
-        }
-        // Both read again: they may have changed while the new source was answering.
+        // All or nothing, and seen by the pages at once: a series of a hidden category must never show up there on the way.
         db.withTransaction {
+            val oldChapters = chapterDao.list(fromId)
+            val newChapters = chapterDao.list(toId)
+            // Never swap a series for an empty one: the library entry and its progress would look lost.
+            if (newChapters.isEmpty() && oldChapters.isNotEmpty()) throw EmptyMigrationTarget()
+            if (options.categories) categoryDao.carry(fromId, toId)
+            if (options.chapters) {
+                val moved = transferProgress(
+                    oldChapters.map { Progress(it.number, it.read, it.lastPage.toLong(), it.readMillis, it.lastReadAt) },
+                    newChapters.map { it.number },
+                )
+                val marked = oldChapters.filter { it.bookmark && it.number >= 0 }.mapTo(HashSet()) { it.number }
+                val changed = newChapters.zip(moved).mapNotNull { (c, p) ->
+                    val kept = if (c.number in marked) c.copy(bookmark = true) else c
+                    if (p == null) kept.takeIf { it != c }
+                    else p.let { kept.copy(read = c.read || it.done, lastPage = if (it.done) c.lastPage else it.position.toInt(), readMillis = c.readMillis + it.millis, lastReadAt = maxOf(c.lastReadAt, it.lastAt)) }
+                }
+                if (changed.isNotEmpty()) chapterDao.update(changed)
+            }
+            // Both read again: they may have changed while the new source was answering.
             val old = mangaDao.get(fromId) ?: old
             val fresh = mangaDao.get(toId)!!
             mangaDao.update(
@@ -242,14 +244,13 @@ class Library(private val context: Context, private val extensions: ExtensionMan
                     autoDownload = if (fresh.autoDownload == 0L && old.autoDownload > 0) System.currentTimeMillis() else fresh.autoDownload,
                 ),
             )
+            // Time is moved, not copied: counted once in stats even if the original stays or comes back later.
+            if (options.chapters) {
+                clearRealHistory(fromId)
+                activityDao.moveSeries(ActivityEntity.KIND_MANGA, fromId, toId)
+            }
+            if (!options.keepOriginal) mangaDao.setFavorite(fromId, false, old.dateAdded)
         }
-        // Time is moved, not copied: counted once in stats even if the original stays or comes back later.
-        if (options.chapters) {
-            clearRealHistory(fromId)
-            activityDao.moveSeries(ActivityEntity.KIND_MANGA, fromId, toId)
-        }
-        if (options.categories) categoryDao.setCategories(toId, categoryDao.categoriesOf(fromId))
-        if (!options.keepOriginal) mangaDao.setFavorite(fromId, false, old.dateAdded)
         toId
     }
 
