@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Everything goes through https, except what never leaves the phone: some extensions give their videos through a
+    small server here. The name is not a real one: only the video clients of LocalVideoServers know where it leads.
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">phone.invalid</domain>
+    </domain-config>
+</network-security-config>

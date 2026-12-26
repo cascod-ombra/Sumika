@@ -11,7 +11,7 @@ internal data class ServerOption(val label: String, val host: String, val height
 internal fun serverOptions(videos: List<VideoOption>): List<ServerOption> = videos.map {
     ServerOption(
         label = it.label,
-        host = it.video.videoUrl.substringAfter("://", "").substringBefore('/').substringAfterLast('@').lowercase(),
+        host = it.video.videoUrl.substringAfter("://", "").substringBefore('/').substringAfterLast('@').lowercase().let(LocalVideoServers::site),
         height = QualitySelector.parseHeight(it.label, it.video.resolution),
     )
 }

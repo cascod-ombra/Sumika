@@ -51,10 +51,11 @@ data class VideoOption(val hoster: String, val video: Video) {
 
 /** Anime, episodes and watch progress: the bridge between the database and anime extensions. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-class AnimeLibrary(
+class AnimeLibrary internal constructor(
     private val context: Context,
     private val db: SumikaDatabase,
     private val extensions: ExtensionManager,
+    internal val servers: LocalVideoServers,
     private val onEpisodesWatched: ((List<Long>) -> Unit)? = null,
 ) {
     private val animeDao = db.anime()
@@ -376,7 +377,7 @@ class AnimeLibrary(
             v = v.copy(videoUrl = http.getVideoUrl(v))
         }
         if (!v.initialized) v = http.resolveVideo(v) ?: return null
-        return v.takeIf { it.videoUrl.isNotBlank() && it.videoUrl != "null" }
+        return v.takeIf { it.videoUrl.isNotBlank() && it.videoUrl != "null" }?.let { servers.address(it, http.id) }
     }
 
     private fun hasHosters(source: AnimeHttpSource): Boolean {

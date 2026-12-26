@@ -77,7 +77,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
     val extensions = ExtensionManager(context, scope, ExtensionKind.ANIME).also { it.start() }
     private val downloadsLazy = lazy { AnimeDownloads(context, this) }
     val downloads: AnimeDownloads by downloadsLazy
-    val library = AnimeLibrary(context, db, extensions) { ids -> deleteWatchedDownloads(ids) }
+    val library = AnimeLibrary(context, db, extensions, LocalVideoServers(scope) { extensions.animeSource(it) }) { ids -> deleteWatchedDownloads(ids) }
     val updater = AnimeUpdater(library, context, this)
 
     private var cache: SimpleCache? = null
@@ -110,6 +110,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
             .callTimeout(0L, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .cache(null)
+            .let(library.servers::join)
             .build()
             .also { playbackClients[base] = it }
     }
@@ -125,6 +126,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
             .callTimeout(0L, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .cache(null)
+            .let(library.servers::join)
             .build()
             .also { downloadClients[base] = it }
     }
@@ -446,6 +448,7 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
     fun release() {
         scope.cancel()
         videoListCache.clear()
+        library.servers.close()
         if (downloadsLazy.isInitialized()) runCatching { downloads.release() }
         runCatching { cache?.release() }
         cache = null
