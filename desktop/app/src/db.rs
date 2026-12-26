@@ -1,5 +1,6 @@
 //! Library, repositories, extensions and settings, in one SQLite file.
 
+use crate::discover::Interest;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -533,10 +534,29 @@ impl Db {
         self.c.query_row("SELECT count(*) FROM chapter c JOIN manga m ON m.id=c.manga WHERE m.favorite=1 AND c.found>=?1 AND c.read=0", [at.max(1)], |r| r.get(0))
     }
 
-    /// The last series added to the library.
-    pub fn newest(&self, anime: bool, limit: i64) -> R<Vec<Manga>> {
-        let mut s = self.c.prepare(&format!("SELECT {MANGA} FROM manga m WHERE favorite=1 AND anime=?2 ORDER BY added DESC LIMIT ?1"))?;
-        s.query_map(params![limit, anime], manga)?.collect()
+    /// What says something about the user's taste: the library, what was opened, and what is known of it on their accounts.
+    /// Scores out of 100. AniList gives them as each user writes them: up to 5 they may be stars, and say nothing.
+    pub fn interests(&self, anime: bool) -> R<Vec<Interest>> {
+        let mut s = self.c.prepare(&format!(
+            "SELECT m.title, m.genres, ifnull(n.last,0), m.status=2 AND ifnull(n.unread,1)=0,
+                max(CASE WHEN t.service='ANILIST' THEN t.remote END), max(CASE WHEN t.service='MAL' THEN t.remote END), ifnull(max(CASE WHEN t.service='MAL' OR t.score>5 AND t.score<=10 THEN t.score*10 WHEN t.score>10 THEN t.score ELSE 0 END),0)
+             FROM manga m
+             LEFT JOIN (SELECT c.manga, max(c.read_at) last, sum(c.read=0) unread FROM chapter c WHERE {LISTED} GROUP BY c.manga) n ON n.manga=m.id
+             LEFT JOIN track t ON t.manga=m.id
+             WHERE m.anime=?1 AND (m.favorite=1 OR n.last>0) GROUP BY m.id ORDER BY 3 DESC"
+        ))?;
+        s.query_map([anime], |r| {
+            Ok(Interest {
+                title: r.get(0)?,
+                genres: serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(),
+                recent: r.get(2)?,
+                finished: r.get(3)?,
+                anilist: r.get(4)?,
+                mal: r.get(5)?,
+                score: r.get(6)?,
+            })
+        })?
+        .collect()
     }
 
     /// Series with something read, last one first, each with the chapter to go on with.
@@ -870,9 +890,9 @@ mod tests {
             d.progress(m, d.chapters(m).unwrap()[0].id, 5, 1440, false).unwrap();
         }
         for (title, anime) in [("1", false), ("2", true)] {
-            let (new, going) = (d.newest(anime, 9).unwrap(), d.reading(anime, 9).unwrap());
-            assert_eq!((new.len(), going.len()), (1, 1));
-            assert_eq!((new[0].title.as_str(), new[0].anime, going[0].0.title.as_str()), (title, anime, title));
+            let (taste, going) = (d.interests(anime).unwrap(), d.reading(anime, 9).unwrap());
+            assert_eq!((taste.len(), going.len()), (1, 1));
+            assert_eq!((taste[0].title.as_str(), going[0].0.anime, going[0].0.title.as_str()), (title, anime, title));
         }
         assert_eq!(d.library().unwrap().iter().map(|m| (m.anime, m.unread)).collect::<Vec<_>>(), [(false, 1), (true, 1)]);
     }

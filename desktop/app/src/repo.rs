@@ -18,8 +18,12 @@ pub struct Available {
     pub langs: Vec<String>,
     pub source_ids: Vec<i64>,
     pub nsfw: bool,
+    /// Address of its logo; may be empty.
+    pub icon: String,
 }
 
+const MAX_ICON: u64 = 2 * 1024 * 1024;
+const MAX_COVER: u64 = 8 * 1024 * 1024;
 const MAX_INDEX: u64 = 32 * 1024 * 1024;
 const MAX_EXTENSION: u64 = 100 * 1024 * 1024;
 
@@ -34,7 +38,12 @@ fn agent() -> ureq::Agent {
 }
 
 fn get(url: &str, max: u64) -> Result<Vec<u8>, String> {
-    let mut answer = agent().get(url).header("User-Agent", "Sumika").call().map_err(|e| match e {
+    get_through(url, max, 10)
+}
+
+/// `hops`: how many times the site may send elsewhere.
+fn get_through(url: &str, max: u64, hops: u32) -> Result<Vec<u8>, String> {
+    let mut answer = agent().get(url).config().max_redirects(hops).build().header("User-Agent", "Sumika").call().map_err(|e| match e {
         ureq::Error::StatusCode(code) => format!("HTTP {code}"),
         e => format!("NETWORK {e}"),
     })?;
@@ -47,6 +56,12 @@ fn read_at_most(r: impl Read, max: u64) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     r.take(max + 1).read_to_end(&mut out).map_err(|e| format!("NETWORK {e}"))?;
     if out.len() as u64 > max { Err("the repository sent a file that is too large".into()) } else { Ok(out) }
+}
+
+/// A cover from AniList's own servers; nowhere else.
+pub fn cover(url: &str) -> Result<Vec<u8>, String> {
+    let host = url.strip_prefix("https://").and_then(|u| u.split(['/', '?', '#', '@', ':', '\\']).next()).unwrap_or_default();
+    if host.ends_with(".anilist.co") { get_through(url, MAX_COVER, 0) } else { Err("not a cover of AniList".into()) }
 }
 
 /// Cleans a pasted link: no spaces, https only, GitHub "blob" pages become the file itself.
@@ -201,6 +216,10 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
     get(url, MAX_EXTENSION)
 }
 
+pub fn icon(url: &str) -> Result<Vec<u8>, String> {
+    get(url, MAX_ICON)
+}
+
 /// A Java package name: it also becomes a file name, so nothing else may pass.
 pub fn valid_pkg(pkg: &str) -> bool {
     pkg.len() <= 200
@@ -236,6 +255,7 @@ fn parse_legacy(base: &str, bytes: &[u8]) -> Result<Vec<Available>, String> {
                 langs: unique(langs),
                 source_ids: source_ids(e),
                 nsfw: e["nsfw"].as_i64() == Some(1),
+                icon: format!("{base}/icon/{}.png", s(&e["pkg"])),
             }
         })
         .collect())
@@ -296,6 +316,7 @@ fn json_entry(e: &Value) -> Available {
         langs: unique(e["sources"].as_array().into_iter().flatten().map(|x| s(&x["language"])).collect()),
         source_ids: source_ids(e),
         nsfw: e["contentWarning"].as_str() == Some("CONTENT_WARNING_NSFW") || e["contentWarning"].as_i64() == Some(3),
+        icon: s(&r["iconUrl"]),
     }
 }
 
@@ -310,6 +331,7 @@ fn proto_entry(b: &[u8]) -> Result<Available, ()> {
                 for r in fields(b) {
                     match r? {
                         (1, Wire::Bytes(b)) => apk = utf8(b),
+                        (2, Wire::Bytes(b)) => a.icon = utf8(b),
                         (501, Wire::Bytes(b)) => jar = utf8(b),
                         _ => {}
                     }
@@ -444,7 +466,7 @@ mod tests {
     }
 
     fn sample() -> Vec<u8> {
-        let res = [put(1, b"https://x/a.apk"), put(501, b"https://x/a.jar")].concat();
+        let res = [put(1, b"https://x/a.apk"), put(2, b"https://x/a.png"), put(501, b"https://x/a.jar")].concat();
         let entry = [put(1, b"Site"), put(2, b"a.b.site"), put(3, &res), vec![5 << 3, 7], put(6, b"1.6.7"), put(8, &put(3, b"en"))].concat();
         [put(1, b"Repo"), put(3, KEY.as_bytes()), put(4, &put(1, b"https://site")), put(101, &put(1, &entry))].concat()
     }
@@ -456,7 +478,14 @@ mod tests {
         let List::Here(l) = parse_list(&sample()).unwrap() else { panic!() };
         assert_eq!(l.len(), 1);
         assert_eq!((l[0].pkg.as_str(), l[0].file_url.as_str(), l[0].code), ("a.b.site", "https://x/a.jar", 7));
-        assert_eq!(l[0].langs, ["en"]);
+        assert_eq!((l[0].langs.as_slice(), l[0].icon.as_str()), (["en".to_string()].as_slice(), "https://x/a.png"));
+    }
+
+    #[test]
+    fn logos_in_the_other_two_indexes() {
+        assert_eq!(parse_legacy("https://x/repo", br#"[{"pkg":"a.b.site"}]"#).unwrap()[0].icon, "https://x/repo/icon/a.b.site.png");
+        let List::Here(l) = parse_list(br#"{"extensions":[{"resources":{"iconUrl":"https://x/i.png"}},{"name":"None"}]}"#).unwrap() else { panic!() };
+        assert_eq!([l[0].icon.as_str(), l[1].icon.as_str()], ["https://x/i.png", ""]);
     }
 
     #[test]
@@ -479,6 +508,13 @@ mod tests {
             let _ = parse_list(&full[..n]);
         }
         assert!(parse_list(&full[..full.len() - 3]).is_err());
+    }
+
+    #[test]
+    fn covers_come_only_from_anilist() {
+        for bad in ["https://example.com/a.jpg", "http://s4.anilist.co/a.jpg", "https://anilist.co.example.com/a", "https://x@example.com/.anilist.co", "https://example.com\\.anilist.co/", ""] {
+            assert_eq!(cover(bad), Err("not a cover of AniList".into()), "{bad}");
+        }
     }
 
     #[test]

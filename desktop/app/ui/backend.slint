@@ -1,19 +1,22 @@
 import { GridRow, Card } from "parts.slint";
 
-export struct ReadingCard { id: int, chapter: int, title: string, letter: string, info: string, cover: image, ready: bool, progress: float }
-export struct SourceItem { id: string, name: string, info: string, latest: bool, settings: bool, pinned: bool }
+export struct ReadingCard { id: int, chapter: int, title: string, letter: string, info: string, cover: image, ready: bool, progress: float, when: string, colour: color, coloured: bool }
+// A row of Home. `subs`: its covers have a second line.
+export struct HomeCard { card: Card, sub: string }
+export struct HomeSection { key: string, title: string, all: bool, chips: [string], chip: int, cards: [HomeCard], subs: bool, busy: bool, note: string }
+export struct SourceItem { id: string, pkg: string, icon: image, has-icon: bool, name: string, info: string, latest: bool, settings: bool, pinned: bool }
 // A line of a source's filters: 0 text, 1 title, 2 title that opens, 3 field, 4 choices.
 // How a choice looks: 0 off, 1 on, 2 left out, 3 downwards, 4 upwards.
 export struct FilterCell { id: int, name: string, look: int }
 export struct FilterRow { kind: int, id: int, name: string, note: string, open: bool, cells: [FilterCell] }
 // What a source found for words asked to all of them.
-export struct FindRow { name: string, info: string, note: string, busy: bool, cards: [Card] }
+export struct FindRow { pkg: string, icon: image, has-icon: bool, name: string, info: string, note: string, busy: bool, cards: [Card] }
 // kind: heading, switch, one, many, text, button, note
 export struct SettingItem {
     index: int, kind: string, title: string, summary: string, now: string, text: string, on: bool, enabled: bool,
     secret: bool, hint: string, message: string, entries: [string], chosen: [bool],
 }
-export struct ExtItem { pkg: string, name: string, info: string, letter: string, installed: bool, update: bool, busy: bool, nsfw: bool }
+export struct ExtItem { pkg: string, icon: image, has-icon: bool, name: string, info: string, installed: bool, update: bool, busy: bool, nsfw: bool }
 // A community repository offered in the Add sheet; never added on its own.
 export struct SuggestedRepo { name: string, kind: string, url: string, added: bool }
 export struct RepoItem { url: string, name: string, info: string }
@@ -52,7 +55,18 @@ export global Backend {
 
     // Home
     in property <[ReadingCard]> reading;
-    in property <[Card]> newest;
+    in property <[HomeSection]> home;
+    in property <bool> home-empty;
+    in property <int> home-turn; // another one each time its rows start over
+    in property <bool> home-hint;
+    in property <bool> home-busy;
+    in-out property <length> home-scroll;
+    callback home-seen(int, int);
+    callback home-open(int, int);
+    callback home-order(int, int);
+    callback home-again(int);
+    callback home-all(int);
+    callback home-refresh();
     callback resume(int, int);
 
     // Tiles: one size everywhere, in whole pixels of the screen, so covers are made for exactly that.
@@ -116,11 +130,10 @@ export global Backend {
     /// Whether an error is a site asking to check that a person is there.
     pure callback is-check(string) -> bool;
     callback open-check(string);
-    in property <[string]> languages;
-    in property <int> language;
+    /// The logo of an extension, for a row on screen.
+    callback want-icon(string);
     callback ext-refresh();
     callback ext-search(string);
-    callback ext-language(int);
     callback install(string);
     callback uninstall(string);
     in property <int> ext-updates;
@@ -325,6 +338,10 @@ export global Player {
     in property <bool> card-known;
     in property <bool> card-nvidia;
     callback pick-upscaling(int);
+    /// The size to reach: 0 the window, 1 1080p, 2 1440p, 3 4K. What it means on this screen.
+    in property <int> target;
+    in property <string> target-note;
+    callback pick-target(int);
     in property <bool> auto-next;
     in property <int> seen-at;
     in property <int> hide-after;

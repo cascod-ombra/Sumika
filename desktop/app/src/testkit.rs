@@ -151,6 +151,22 @@ fn run(ui: &AppWindow, line: &str) -> String {
             crate::app::with(move |a| drop(tx.send(a.inside())));
             return format!("- {}", rx.recv().unwrap_or_default());
         }
+        "engine" => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::app::with(move |a| drop(tx.send(a.engine())));
+            let ask = rx.recv().ok().flatten();
+            let name = rest.to_string();
+            return format!("- {}", std::thread::spawn(move || ask.map_or(String::new(), |f| f(&name))).join().unwrap_or_default());
+        }
+        "target" => ui.global::<Player>().invoke_pick_target(rest.parse().unwrap_or(0)),
+        "explore" => {
+            ui.global::<Backend>().set_explore_tab(rest.parse().unwrap_or(0));
+            ui.global::<Backend>().invoke_ext_refresh();
+        }
+        "langs" => ui.global::<crate::LangUi>().invoke_show(rest == "1"),
+        "lang" => ui.global::<crate::LangUi>().invoke_pick(rest.into()),
+        "lang-every" => ui.global::<crate::LangUi>().invoke_every(rest == "1"),
+        "lang-find" => ui.global::<crate::LangUi>().invoke_search(rest.into()),
         "seed" => {
             let v: serde_json::Value = serde_json::from_str(rest).unwrap_or_default();
             crate::app::with(move |a| a.seed(&v));
@@ -257,12 +273,18 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "note": b.get_settings_note().as_str(), "title": b.get_settings_title().as_str(),
                 "items": b.get_settings().iter().map(|s| serde_json::json!([s.index, s.kind.as_str(), s.title.as_str(), s.now.as_str(), s.on, s.enabled])).collect::<Vec<_>>(),
             });
+            let l = ui.global::<crate::LangUi>();
+            let languages = serde_json::json!({
+                "open": l.get_open(), "hidden": l.get_hidden(), "sources": [l.get_sources_now().as_str(), &l.get_sources_many().to_string()], "offers": [l.get_offers_now().as_str(), &l.get_offers_many().to_string()],
+                "rows": l.get_rows().iter().map(|r| serde_json::json!([r.code.as_str(), r.name.as_str(), r.own.as_str(), r.on])).collect::<Vec<_>>(),
+                "shown": b.get_sources().iter().map(|s| format!("{} · {}", s.name, s.info)).collect::<Vec<_>>(),
+            });
             let p = ui.global::<Player>();
             let player = serde_json::json!({
                 "open": p.get_open(), "tv": p.get_tv().as_str(), "video": p.get_video(), "busy": p.get_busy(), "error": p.get_error().as_str(), "note": p.get_note().as_str(),
                 "episode": p.get_episode().as_str(), "paused": p.get_paused(), "position": p.get_position().as_str(), "length": p.get_length().as_str(),
                 "part": p.get_part(), "volume": p.get_volume(), "muted": p.get_muted(), "next": p.get_has_next(), "previous": p.get_has_previous(),
-                "skip": p.get_skip_label().as_str(), "bars": p.get_bars(), "menu": p.get_menu().as_str(), "upscaling": p.get_upscaling(),
+                "skip": p.get_skip_label().as_str(), "bars": p.get_bars(), "menu": p.get_menu().as_str(), "upscaling": p.get_upscaling(), "target": [p.get_target().to_string(), p.get_target_note().to_string()],
                 "card": p.get_card_state().as_str(), "checking": p.get_card_checking(),
                 "rows": p.get_rows().iter().map(|r| serde_json::json!([r.text.as_str(), r.note.as_str(), r.on])).collect::<Vec<_>>(),
             });
@@ -276,7 +298,8 @@ fn run(ui: &AppWindow, line: &str) -> String {
             return serde_json::json!({
                 "shelves": crate::categories::state(ui), "auto": crate::autobackup::state(ui),
                 "downs": downs, "player": player, "anime": b.get_anime(), "tab": b.get_tab(), "catalog": b.get_catalog_open(), "series": b.get_series_open(), "reader": b.get_reader_open(),
-                "toast": b.get_toast().as_str(), "sources": b.get_sources().row_count(), "extensions": b.get_extensions().row_count(),
+                "icons": [b.get_sources().iter().filter(|s| s.has_icon).count(), b.get_extensions().iter().filter(|e| e.has_icon).count()],
+                "languages": languages, "toast": b.get_toast().as_str(), "sources": b.get_sources().row_count(), "extensions": b.get_extensions().row_count(),
                 "extLoading": b.get_ext_loading(), "extError": b.get_ext_error().as_str(),
                 "theme": ui.global::<crate::Theme>().get_choice(), "systemDark": ui.global::<crate::Theme>().get_system_dark(), "settingsPage": b.get_settings_page(), "settingsList": b.get_settings_list(), "repoSheet": b.get_repo_sheet(), "repoName": b.get_repo_name().as_str(), "repoKey": b.get_repo_key().as_str(), "repos": b.get_repos().iter().map(|r| r.url.to_string()).collect::<Vec<_>>(), "suggested": b.get_suggested_repos().iter().map(|r| (r.name.to_string(), r.added)).collect::<Vec<_>>(), "repoError": b.get_repo_error().as_str(), "repoBusy": b.get_repo_busy(),
                 "filters": b.get_filter_rows().iter().map(|r| serde_json::json!([r.kind, r.name.as_str(), r.note.as_str(), r.cells.iter().map(|c| format!("{}:{}", c.name, c.look)).collect::<Vec<_>>()])).collect::<Vec<_>>(),
@@ -287,6 +310,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "libraryPage": b.get_library_page(), "sort": b.get_library_sort(), "up": b.get_library_up(), "news": b.get_updates_new(),
                 "shown": b.get_library().iter().flat_map(|r| r.cells.iter().map(|c| c.title.to_string()).collect::<Vec<_>>()).collect::<Vec<_>>(),
                 "checking": b.get_checking(), "checkText": b.get_check_text().as_str(), "checkFailed": b.get_check_failed().as_str(),
+                "home": { "rows": b.get_home().iter().map(|s| serde_json::json!([s.title.as_str(), s.cards.row_count(), s.cards.iter().filter(|c| c.card.ready).count(), s.chips.iter().map(|c| c.to_string()).collect::<Vec<_>>(), s.chip, s.busy, s.note.as_str(), s.cards.row_data(0).map(|c| format!("{} | {} | {}", c.card.title, c.sub, c.card.badge))])).collect::<Vec<_>>(), "empty": b.get_home_empty(), "hint": b.get_home_hint(), "busy": b.get_home_busy(), "scroll": b.get_home_scroll() },
                 "library": b.get_library_size(), "reading": b.get_reading().row_count(),
                 "catalogBusy": b.get_catalog_busy(), "catalogRows": b.get_catalog().row_count(), "catalogError": b.get_catalog_error().as_str(),
                 "sheet": sheet,

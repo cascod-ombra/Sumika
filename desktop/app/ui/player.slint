@@ -154,17 +154,18 @@ export component PlayerScreen inherits Rectangle {
                 width: view.visible-width;
                 alignment: start;
                 for r[i] in Player.rows: Rectangle {
-                    height: r.heading ? 36px : r.note != "" ? 56px : 40px;
+                    height: r.heading ? 36px : max(40px, words.preferred-height + 14px);
                     border-radius: 12px;
                     background: !r.heading && t.has-hover ? #ffffff14 : transparent;
                     accessible-role: button; accessible-label: r.text;
                     accessible-action-default => { Player.pick(i); }
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 12px; spacing: 10px;
-                        VerticalLayout {
-                            alignment: center; horizontal-stretch: 1; spacing: 1px;
+                        words := VerticalLayout {
+                            width: view.visible-width - (r.on ? 52px : 24px);
+                            alignment: center; spacing: 1px;
                             Text { text: r.text; color: r.heading ? #aeaeb5 : white; font-size: r.heading ? 13px : 14px; font-weight: r.heading || r.on ? 600 : 400; overflow: elide; }
-                            if r.note != "": Text { text: r.note; color: #aeaeb5; font-size: 12px; overflow: elide; }
+                            if r.note != "": Text { text: r.note; color: #aeaeb5; font-size: 12px; wrap: word-wrap; }
                         }
                         if r.on: VerticalLayout { alignment: center; Icon { icon: Icons.done; size: 18px; tint: white; } }
                     }

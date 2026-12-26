@@ -156,13 +156,12 @@ fn merge(db: PathBuf, b: Backup, anime: bool) -> Result<()> {
     let db = Db::open(&db).map_err(|_| reload)?;
     let library = db.library().map_err(|_| reload)?;
     let recent = db.reading(anime, 8).map_err(|_| reload)?;
-    let newest = db.newest(anime, 12).map_err(|_| reload)?;
     let mode = Mode::from_stored(db.get("mode").and_then(|s| s.parse().ok()).unwrap_or(3));
     post(move |a| {
         a.load_theme();
         a.default_mode = mode;
         a.ui.global::<Backend>().set_default_mode(mode.index());
-        a.present_library(library, recent, newest);
+        a.present_library(library, recent);
         a.backup_status("Backup restored", &detail, false);
     });
     Ok(())

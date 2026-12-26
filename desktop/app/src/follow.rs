@@ -293,7 +293,7 @@ impl App {
         b.set_check_failed(failed.into());
     }
 
-    fn open_library_page(&mut self, page: i32) {
+    pub fn open_library_page(&mut self, page: i32) {
         self.f().set_library_page(page);
         self.show_feed();
         self.show_check();

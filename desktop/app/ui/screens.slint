@@ -1,12 +1,13 @@
 import { ShelfUi, CategoryChips } from "categories.slint";
 import { ListView } from "std-widgets.slint";
 import { TrackUi } from "tracking.slint";
+import { LangUi, LanguageButton } from "languages.slint";
 import { Theme, Icon } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
-import { Backend, ReadingCard, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow, FilterRow, FilterCell } from "backend.slint";
+import { Backend, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow, FilterRow, FilterCell } from "backend.slint";
 
-component Header inherits HorizontalLayout {
+export component Header inherits HorizontalLayout {
     in property <string> title;
     in property <bool> back;
     height: 72px;
@@ -21,75 +22,7 @@ component Header inherits HorizontalLayout {
     @children
 }
 
-component Mid inherits VerticalLayout { alignment: center; @children }
-
-component ReadingTile inherits Rectangle {
-    in property <ReadingCard> card;
-    callback clicked;
-    border-radius: 20px;
-    background: Theme.card;
-    accessible-role: button;
-    accessible-label: "Continue " + card.title;
-    accessible-action-default => { root.clicked(); }
-    HorizontalLayout {
-        padding: 14px; spacing: 16px;
-        Rectangle {
-            width: 84px; height: 126px; border-radius: 12px; background: Theme.elevated;
-            if !root.card.ready: Text { text: root.card.letter; color: Theme.muted; font-size: 26px; font-weight: 600; }
-            if root.card.ready: Image { width: 100%; height: 100%; source: root.card.cover; }
-        }
-        VerticalLayout {
-            alignment: center; spacing: 6px;
-            Text { text: root.card.title; color: Theme.text; font-size: 16px; font-weight: 600; wrap: word-wrap; overflow: elide; max-height: 44px; }
-            Label { text: root.card.info; color: Theme.muted; font-size: 13px; }
-            if root.card.progress > 0: Rectangle {
-                height: 14px;
-                Rectangle { x: 0; height: 4px; width: 100%; border-radius: 2px; background: Theme.elevated; }
-                Rectangle { x: 0; height: 4px; width: parent.width * root.card.progress; border-radius: 2px; background: Theme.accent; }
-            }
-        }
-    }
-    Rectangle { border-radius: 20px; background: t.has-hover ? Theme.hover : transparent; animate background { duration: Theme.quick; } }
-    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
-}
-
-export component HomeScreen inherits VerticalLayout {
-    Header { title: "Home"; Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } } }
-    if Backend.reading.length == 0 && Backend.newest.length == 0: Notice {
-        vertical-stretch: 1;
-        icon: Icons.book;
-        title: "Your library is empty";
-        body: Backend.anime ? "Add anime from Explore: this is where you will find what to keep watching." : "Add series from Explore: this is where you will find what to keep reading.";
-        action: "Open Explore";
-        clicked => { Backend.go-tab(1); }
-    }
-    if Backend.reading.length > 0 || Backend.newest.length > 0: flick := Flickable {
-        vertical-stretch: 1;
-        property <int> across: max(1, floor((self.width - 44px) / 340px));
-        property <length> tile: (self.width - 64px + 20px) / self.across - 20px;
-        property <int> shown: min(Backend.reading.length, self.across * 2);
-        property <length> reading-height: self.shown == 0 ? 0px : 44px + ceil(self.shown / self.across) * 174px;
-        content-height: self.reading-height + (Backend.newest.length > 0 ? 44px + Backend.cell * 1.5 + 70px : 0px) + 20px;
-        if Backend.reading.length > 0: Text { x: 32px; y: 0px; text: Backend.anime ? "Continue watching" : "Continue reading"; color: Theme.text; font-size: 20px; font-weight: 600; }
-        for c[i] in Backend.reading: ReadingTile {
-            visible: i < flick.shown;
-            x: 32px + mod(i, flick.across) * (flick.tile + 20px);
-            y: 44px + floor(i / flick.across) * 174px;
-            width: flick.tile; height: 154px;
-            card: c;
-            clicked => { Backend.resume(c.id, c.chapter); }
-        }
-        if Backend.newest.length > 0: Text { x: 32px; y: flick.reading-height; text: "Added lately"; color: Theme.text; font-size: 20px; font-weight: 600; }
-        for c[i] in Backend.newest: CoverCard {
-            visible: i < Backend.columns;
-            x: 32px + i * (Backend.cell + round(20px / 1phx) * 1phx);
-            y: flick.reading-height + 44px;
-            width: Backend.cell; height: Backend.cell * 1.5 + 50px;
-            card: c;
-            clicked => { Backend.open-manga(c.id); }
-        }
-    }
-}
+export component Mid inherits VerticalLayout { alignment: center; @children }
 
 // A button that says what is chosen and opens the other choices.
 component Choice inherits Button {
@@ -233,6 +166,20 @@ export component LibraryScreen inherits Rectangle {
     if Backend.library-page > 0: FeedScreen { width: 100%; height: 100%; }
 }
 
+// The logo of an extension, asked for when its row comes on screen; a piece of a puzzle without one.
+component ExtIcon inherits Rectangle {
+    in property <string> pkg;
+    in property <image> icon;
+    in property <bool> ready;
+    function ask() { if root.pkg != "" && !root.ready { Backend.want-icon(root.pkg); } }
+    // As `icons.rs` makes them.
+    width: 40px; height: 40px; border-radius: 10px;
+    background: root.ready ? transparent : Theme.elevated;
+    init => { root.ask(); }
+    changed pkg => { root.ask(); }
+    if root.ready: Image { width: 100%; height: 100%; source: root.icon; }
+    if !root.ready: Icon { icon: Icons.puzzle; size: 20px; tint: Theme.muted; }
+}
 component SourceRow inherits Rectangle {
     in property <SourceItem> item;
     height: 72px;
@@ -244,7 +191,7 @@ component SourceRow inherits Rectangle {
     Rectangle { border-radius: 20px; background: t.has-hover ? Theme.hover : transparent; }
     HorizontalLayout {
         padding-left: 16px; padding-right: 18px; spacing: 14px;
-        Mid { Rectangle { width: 42px; height: 42px; border-radius: 12px; background: Theme.elevated; Icon { icon: Icons.globe; } } }
+        Mid { ExtIcon { pkg: root.item.pkg; icon: root.item.icon; ready: root.item.has-icon; } }
         VerticalLayout {
             alignment: center; spacing: 2px; horizontal-stretch: 1;
             Label { text: root.item.name; font-size: 16px; font-weight: 600; }
@@ -277,7 +224,7 @@ component ExtRow inherits Rectangle {
             background: Theme.card;
             HorizontalLayout {
                 padding-left: 14px; padding-right: 14px; spacing: 14px;
-                Mid { Rectangle { width: 38px; height: 38px; border-radius: 11px; background: Theme.elevated; Text { text: root.item.letter; color: Theme.muted; font-weight: 700; font-size: 16px; } } }
+                Mid { ExtIcon { pkg: root.item.pkg; icon: root.item.icon; ready: root.item.has-icon; } }
                 VerticalLayout {
                     alignment: center; spacing: 2px; horizontal-stretch: 1;
                     Label { text: root.item.name; font-size: 15px; font-weight: 600; }
@@ -303,6 +250,7 @@ component FoundRow inherits Rectangle {
         ht := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.find-more(root.index); } }
         HorizontalLayout {
             padding-left: 12px; padding-right: 12px; spacing: 10px;
+            Mid { horizontal-stretch: 0; ExtIcon { pkg: root.found.pkg; icon: root.found.icon; ready: root.found.has-icon; } }
             Text { text: root.found.name; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; }
             Text { text: root.found.info; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
             if root.found.busy: Mid { horizontal-stretch: 0; Busy { } }
@@ -328,7 +276,15 @@ export component ExploreScreen inherits VerticalLayout {
         if Backend.explore-tab == 1 && Backend.ext-updates > 1: Mid { Button { small: true; primary: true; text: "Update all · " + Backend.ext-updates; clicked => { Backend.update-all(); } } }
         if Backend.explore-tab == 1: Mid { IconButton { icon: Icons.add; label: "Add repository"; clicked => { Backend.repo-sheet = 1; } } }
     }
-    if Backend.explore-tab == 0 && Backend.sources.length == 0: Notice {
+    if Backend.explore-tab == 0 && Backend.sources.length == 0 && LangUi.hidden > 0: Notice {
+        vertical-stretch: 1;
+        icon: Icons.globe;
+        title: "No source in these languages";
+        body: LangUi.hidden == 1 ? "One installed source is in a language that is turned off." : LangUi.hidden + " installed sources are in languages that are turned off.";
+        action: "Choose languages";
+        clicked => { LangUi.show(false); }
+    }
+    if Backend.explore-tab == 0 && Backend.sources.length == 0 && LangUi.hidden <= 0: Notice {
         vertical-stretch: 1;
         icon: Icons.puzzle;
         title: Backend.anime ? "No anime extensions yet" : "No manga extensions yet";
@@ -337,7 +293,7 @@ export component ExploreScreen inherits VerticalLayout {
         clicked => { if Backend.repo-count == 0 { Backend.repo-sheet = 1; } else { Backend.explore-tab = 1; Backend.ext-refresh(); } }
     }
     if Backend.explore-tab == 0 && Backend.sources.length > 0: HorizontalLayout {
-        padding-left: 32px; padding-right: 32px; padding-bottom: 16px;
+        padding-left: 32px; padding-right: 32px; padding-bottom: 16px; spacing: 12px;
         all := Field {
             hint: Backend.anime ? "Search in all anime sources" : "Search in all manga sources"; horizontal-stretch: 1;
             init => { self.text = Backend.find-words; }
@@ -346,6 +302,7 @@ export component ExploreScreen inherits VerticalLayout {
             accepted(t) => { Backend.find(t); }
             edited(t) => { if t == "" { Backend.find(""); } }
         }
+        if LangUi.sources-many: LanguageButton { offers: false; }
     }
     if Backend.explore-tab == 0 && Backend.find-words != "": HorizontalLayout {
         padding-left: 20px; vertical-stretch: 1;
@@ -378,28 +335,7 @@ export component ExploreScreen inherits VerticalLayout {
         HorizontalLayout {
             padding-left: 32px; padding-right: 32px; padding-bottom: 14px; spacing: 12px;
             Field { hint: "Search extensions"; horizontal-stretch: 1; edited(t) => { Backend.ext-search(t); } }
-            lang := Button {
-                width: 240px;
-                text: Backend.languages.length > 0 ? Backend.languages[Backend.language] : "All languages";
-                icon: Icons.down;
-                clicked => { menu.show(); }
-                menu := PopupWindow {
-                    x: lang.width - self.width; y: lang.height + 6px;
-                    width: 240px; height: min(380px, Backend.languages.length * 38px + 16px);
-                    Rectangle {
-                        border-radius: 18px; background: Theme.card; border-width: 1px; border-color: Theme.outline;
-                        ListView {
-                            x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
-                            for l[i] in Backend.languages: Rectangle {
-                                height: 38px; border-radius: 10px;
-                                background: i == Backend.language ? Theme.elevated : lt.has-hover ? Theme.hover : transparent;
-                                Label { x: 12px; width: parent.width - 24px; text: l; vertical-alignment: center; }
-                                lt := TouchArea { clicked => { Backend.ext-language(i); menu.close(); } }
-                            }
-                        }
-                    }
-                }
-            }
+            if LangUi.offers-many: LanguageButton { offers: true; }
         }
         if Backend.ext-error != "": HorizontalLayout {
             padding-left: 32px; padding-right: 32px; padding-bottom: 14px; spacing: 12px;

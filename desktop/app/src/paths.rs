@@ -80,6 +80,32 @@ pub fn system_dark() -> bool {
     r.is_ok() && light == 0
 }
 
+/// The language of Windows, as "it-IT"; empty when it does not say.
+pub fn system_language() -> &'static str {
+    use windows::Win32::Globalization::GetUserDefaultLocaleName;
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let mut b = [0u16; 85];
+        let n = unsafe { GetUserDefaultLocaleName(&mut b) }.max(1) as usize - 1;
+        String::from_utf16_lossy(&b[..n.min(b.len())])
+    })
+}
+
+/// The name Windows gives to a language, in English or in the language itself.
+pub fn locale_name(code: &str, own: bool) -> Option<String> {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, IsValidLocaleName, LOCALE_SENGLISHDISPLAYNAME, LOCALE_SNATIVEDISPLAYNAME};
+    let name = windows::core::HSTRING::from(code);
+    let mut b = [0u16; 128];
+    let n = unsafe {
+        if code.is_empty() || !IsValidLocaleName(&name).as_bool() {
+            return None;
+        }
+        GetLocaleInfoEx(&name, if own { LOCALE_SNATIVEDISPLAYNAME } else { LOCALE_SENGLISHDISPLAYNAME }, Some(&mut b))
+    };
+    // For a code it does not know Windows makes up a name like "Unknown Locale (xx)".
+    (n > 1).then(|| String::from_utf16_lossy(&b[..n as usize - 1])).filter(|s| !s.starts_with("Unknown "))
+}
+
 pub fn short_hash(s: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(s.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()

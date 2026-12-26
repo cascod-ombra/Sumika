@@ -103,7 +103,7 @@ pub enum Event {
 }
 
 /// What the player follows: numbers and texts (yes/no included).
-const NUMBERS: [&str; 7] = ["time-pos", "duration", "volume", "speed", "width", "height", "demuxer-cache-time"];
+const NUMBERS: [&str; 8] = ["frame-drop-count", "time-pos", "duration", "volume", "speed", "width", "height", "demuxer-cache-time"];
 const TEXTS: [&str; 7] = ["pause", "mute", "paused-for-cache", "eof-reached", "hwdec-current", "track-list", "seeking"];
 
 struct Shared {
@@ -267,6 +267,30 @@ impl Mpv {
     }
 }
 
+#[cfg(feature = "testkit")]
+impl Mpv {
+    /// Asks the engine, waiting for it: never on the thread of the interface.
+    pub fn asker(&self) -> impl Fn(&str) -> String + Send + use<> {
+        let state = self.state.clone();
+        move |name| {
+            // Kept until the answer is read: the engine cannot leave meanwhile.
+            let Ok(state) = state.lock() else { return String::new() };
+            let Some((api, handle)) = state.live.as_ref().map(|l| (l.api, l.handle)) else { return String::new() };
+            let name = CString::new(name).unwrap_or_default();
+            // SAFETY: the handle is destroyed only after the lock is had.
+            unsafe {
+                let v = (api.get)(handle, name.as_ptr());
+                if v.is_null() {
+                    return String::new();
+                }
+                let s = CStr::from_ptr(v).to_string_lossy().into_owned();
+                (api.free)(v as _);
+                s
+            }
+        }
+    }
+}
+
 impl Drop for Mpv {
     fn drop(&mut self) {
         self.window.show(false);
@@ -297,6 +321,11 @@ fn start(file: &Path, wid: isize, options: &[(String, String)]) -> Result<(&'sta
         #[cfg(feature = "testkit")]
         if let Ok(log) = std::env::var("SUMIKA_MPV_LOG") {
             set("log-file", &log);
+        }
+        // Another graphics card of this PC.
+        #[cfg(feature = "testkit")]
+        if let Ok(card) = std::env::var("SUMIKA_CARD") {
+            set("d3d11-adapter", &card);
         }
         set("wid", &(wid as u32).to_string());
         OPTIONS.iter().for_each(|(k, v)| set(k, v));

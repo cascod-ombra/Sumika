@@ -1,0 +1,232 @@
+import { Theme, Icon } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Label, Button, IconButton, Segments, Busy, Notice, CoverCard } from "parts.slint";
+import { Backend, ReadingCard, HomeSection } from "backend.slint";
+
+// The series to go on with, on the colour of its cover.
+component ReadingTile inherits Rectangle {
+    in property <ReadingCard> card;
+    callback clicked;
+    property <float> hue: root.card.colour.to-hsv().hue;
+    property <float> vivid: root.card.colour.to-hsv().saturation;
+    property <color> tint: !root.card.coloured ? Theme.elevated
+        : Theme.light ? hsv(root.hue, min(root.vivid, 0.9) * 0.6, 0.86) : hsv(root.hue, min(root.vivid, 0.72), 0.44);
+    border-radius: 16px;
+    background: @linear-gradient(90deg, root.tint 0%, Theme.card 100%);
+    accessible-role: button;
+    accessible-label: "Continue " + card.title;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding: 12px; spacing: 16px;
+        Rectangle {
+            width: 84px; height: 126px; border-radius: 12px; background: Theme.elevated;
+            if !root.card.ready: Text { text: root.card.letter; color: Theme.muted; font-size: 26px; font-weight: 600; }
+            if root.card.ready: Image { width: 100%; height: 100%; source: root.card.cover; }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 4px;
+            Text { text: root.card.title; color: Theme.text; font-size: 18px; font-weight: 700; wrap: word-wrap; overflow: elide; max-height: 48px; }
+            Label { text: root.card.info; color: Theme.text; font-size: 14px; opacity: 0.88; }
+            if root.card.when != "": Label { text: root.card.when; color: Theme.text; font-size: 12px; opacity: 0.75; }
+            if root.card.progress > 0: Rectangle {
+                height: 14px;
+                Rectangle { x: 0; height: 4px; width: 100%; border-radius: 2px; background: Theme.text.with-alpha(18%); }
+                Rectangle { x: 0; height: 4px; width: parent.width * root.card.progress; border-radius: 2px; background: Theme.accent; }
+            }
+        }
+    }
+    Rectangle { border-radius: 16px; background: t.has-hover ? Theme.hover : transparent; animate background { duration: Theme.quick; } }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component Heading inherits Text { color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+
+// "See all" and its arrow.
+component SeeAll inherits Rectangle {
+    in property <string> what;
+    callback clicked;
+    width: words.preferred-width + 34px; height: 34px; border-radius: 12px;
+    background: t.has-hover ? Theme.hover : transparent;
+    accessible-role: button; accessible-label: "See all: " + root.what; accessible-action-default => { root.clicked(); }
+    words := Text { x: 10px; height: 100%; text: "See all"; color: Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+    Icon { x: parent.width - 23px; y: 9px; icon: Icons.chevron; size: 16px; tint: Theme.muted; }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component OrderChips inherits TouchArea {
+    in property <[string]> names;
+    in property <int> chosen;
+    callback picked(int);
+    property <length> over: max(0px, chips.preferred-width - self.width);
+    property <length> at: 0px;
+    height: 34px;
+    scroll-event(e) => {
+        if root.over == 0px { return reject; }
+        root.at = max(-root.over, min(0px, root.at + e.delta-x + e.delta-y));
+        accept
+    }
+    Rectangle {
+        clip: true;
+        chips := HorizontalLayout {
+            x: max(-root.over, root.at); width: self.preferred-width;
+            spacing: 8px;
+            for name[i] in root.names: Rectangle {
+                property <bool> on: root.chosen == i;
+                height: 34px; width: min(words.preferred-width + 28px, 240px); border-radius: 12px;
+                background: self.on ? Theme.accent : t.has-hover ? Theme.elevated : Theme.card;
+                accessible-role: button; accessible-label: name; accessible-checkable: true; accessible-checked: self.on;
+                accessible-action-default => { root.picked(i); }
+                words := Text { x: 14px; width: parent.width - 28px; height: 100%; text: name; overflow: elide; horizontal-alignment: center; vertical-alignment: center; color: parent.on ? Theme.on-accent : Theme.text; font-size: 13px; font-weight: 600; }
+                t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); } }
+            }
+        }
+    }
+}
+
+// Covers side by side, a windowful at a time: with the arrows, or with a wheel that moves sideways.
+component SectionRow inherits Rectangle {
+    in property <HomeSection> section;
+    in property <int> index;
+    /// Whether it is on screen, or about to be.
+    in property <bool> near;
+    property <length> gap: round(20px / 1phx) * 1phx;
+    property <length> step: Backend.cell + root.gap;
+    property <int> across: max(1, Backend.columns);
+    property <int> last: max(0, root.section.cards.length - root.across);
+    property <int> first: 0;
+    property <int> from: min(root.first, root.last);
+    // What is in view from the start is noticed only a moment later.
+    property <bool> settled;
+    Timer { interval: 30ms; running: !root.settled; triggered => { root.settled = true; } }
+    property <int> upto: root.settled && root.near ? min(root.section.cards.length, root.from + root.across + 1) : 0;
+    property <length> cards-y: root.section.chips.length > 0 ? 90px : 46px;
+    height: self.cards-y + (self.section.cards.length > 0 ? Backend.cell * 1.5 + (self.section.subs ? 66px : 48px) : 52px);
+    changed upto => { Backend.home-seen(root.index, root.upto); }
+    // The same place on screen may be given to other covers: they have not been seen yet.
+    property <string> what: Backend.home-turn + " " + root.section.key;
+    changed what => { root.first = 0; Backend.home-seen(root.index, root.upto); }
+    function move(by: int) { root.first = max(0, min(root.last, root.from + by)); }
+    HorizontalLayout {
+        y: 0; height: 36px; spacing: 6px; padding-right: 32px;
+        Heading { text: root.section.title; horizontal-stretch: 1; min-width: 60px; }
+        if root.section.all && root.section.cards.length > 0: SeeAll { what: root.section.title; clicked => { Backend.home-all(root.index); } }
+        if root.last > 0: IconButton { size: 36px; icon: Icons.back; label: "Previous: " + root.section.title; enabled: root.from > 0; clicked => { root.move(-root.across); } }
+        if root.last > 0: IconButton { size: 36px; icon: Icons.chevron; label: "More: " + root.section.title; enabled: root.from < root.last; clicked => { root.move(root.across); } }
+    }
+    if root.section.chips.length > 0: OrderChips { x: 0; y: 44px; width: parent.width - 32px; names: root.section.chips; chosen: root.section.chip; picked(i) => { root.first = 0; Backend.home-order(root.index, i); } }
+    if root.section.cards.length == 0: HorizontalLayout {
+        y: root.cards-y; height: 44px; spacing: 12px; alignment: start;
+        if root.section.busy: Text { text: "Loading…"; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+        if root.section.note != "": Text { text: root.section.note; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+        if root.section.note != "": Button { small: true; text: "Try again"; clicked => { Backend.home-again(root.index); } }
+    }
+    if root.section.cards.length > 0: TouchArea {
+        y: root.cards-y; height: root.height - root.cards-y;
+        property <float> pushed;
+        scroll-event(e) => {
+            if root.last == 0 || abs(e.delta-x / 1px) <= abs(e.delta-y / 1px) { return reject; }
+            self.pushed += e.delta-x / 1px;
+            if abs(self.pushed) >= 60 { root.move(self.pushed > 0 ? -1 : 1); self.pushed = 0; }
+            accept
+        }
+        Rectangle {
+            clip: true;
+            strip := Rectangle {
+                x: -root.from * root.step; width: root.section.cards.length * root.step;
+                animate x { duration: 220ms; easing: ease-out; }
+                for c[i] in root.section.cards: CoverCard {
+                    x: i * root.step; y: 0;
+                    width: Backend.cell; height: Backend.cell * 1.5 + 46px;
+                    card: c.card;
+                    clicked => { Backend.home-open(root.index, i); }
+                    if c.sub != "": Text {
+                        y: Backend.cell * 1.5 + (parent.title-lines > 1 ? 46px : 28px); width: 100%;
+                        text: c.sub; color: Theme.muted; font-size: 12px; overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Empty inherits Notice {
+    icon: Backend.anime ? Icons.player : Icons.book;
+    title: Backend.anime ? "Nothing to watch yet" : "Your library is empty";
+    body: Backend.anime ? "Add series from Explore: this is where you will find what to keep watching and new episodes." : "Add series from Explore: this is where you will find what to keep reading and new chapters.";
+    action: "Open Explore";
+    clicked => { Backend.go-tab(1); }
+}
+
+export component HomeScreen inherits VerticalLayout {
+    Rectangle {
+        height: 72px;
+        Text { x: 32px; height: 100%; text: "Home"; color: Theme.text; font-size: 28px; font-weight: 700; vertical-alignment: center; }
+        // In the exact centre, as on the phone; the logo is in the bar on the left.
+        Segments {
+            x: max(150px, (parent.width - self.width) / 2); y: (parent.height - self.height) / 2; width: self.preferred-width;
+            options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); }
+        }
+        Rectangle {
+            x: parent.width - 126px; width: 44px;
+            if !Backend.home-busy: IconButton { icon: Icons.refresh; tint: Theme.muted; label: "Refresh Home"; clicked => { Backend.home-refresh(); } }
+            if Backend.home-busy: Busy { }
+        }
+        Rectangle {
+            x: parent.width - 74px; y: (parent.height - self.height) / 2; width: 42px; height: 42px; border-radius: 21px;
+            background: Backend.incognito ? Theme.accent : hidden.has-hover ? Theme.elevated : Theme.card;
+            accessible-role: switch; accessible-label: "Incognito"; accessible-checkable: true; accessible-checked: Backend.incognito;
+            accessible-action-default => { Backend.pick-incognito(!Backend.incognito); }
+            Icon { icon: Icons.incognito; size: 23px; tint: Backend.incognito ? Theme.on-accent : Theme.muted; }
+            hidden := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.pick-incognito(!Backend.incognito); } }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        if Backend.home-empty && Backend.home.length == 0: Empty { width: 100%; height: 100%; }
+        flick := Flickable {
+            width: 100%; height: 100%;
+            content-y <=> Backend.home-scroll;
+            content-height: max(self.height, rows.preferred-height);
+            // Fewer rows than before: never a place under the last one.
+            changed content-height => { self.content-y = max(self.content-y, min(0px, self.height - self.content-height)); }
+            property <int> across: max(1, min(4, floor((self.width - 44px) / 340px)));
+            property <int> shown: min(Backend.reading.length, self.across);
+            property <length> tile: (self.width - 64px + 20px) / self.shown - 20px;
+            rows := VerticalLayout {
+                padding-bottom: 24px; spacing: 24px; alignment: start;
+                if Backend.reading.length > 0: Rectangle {
+                    height: 196px;
+                    Heading { x: 32px; y: 0; height: 36px; text: Backend.anime ? "Continue watching" : "Continue"; }
+                    for c[i] in Backend.reading: ReadingTile {
+                        visible: i < flick.shown;
+                        x: 32px + i * (flick.tile + 20px); y: 46px;
+                        width: flick.tile; height: 150px;
+                        card: c;
+                        clicked => { Backend.resume(c.id, c.chapter); }
+                    }
+                }
+                for s[i] in Backend.home: Rectangle {
+                    height: row.height;
+                    row := SectionRow {
+                        x: 32px; y: 0; width: parent.width - 32px;
+                        section: s; index: i;
+                        near: parent.y + flick.content-y < flick.height + 200px;
+                    }
+                }
+                // Under the rows that need nothing of the user's.
+                if Backend.home-empty && Backend.home.length > 0: Empty { height: 260px; }
+                if Backend.home-hint: HorizontalLayout {
+                    padding-left: 32px; padding-right: 32px;
+                    Rectangle {
+                        border-radius: 20px; background: Theme.card;
+                        VerticalLayout {
+                            padding: 18px; spacing: 4px;
+                            Text { text: "Pick your favourite source"; color: Theme.text; font-size: 16px; font-weight: 700; }
+                            Text { text: Backend.anime ? "Tap the heart of an anime source in Explore: its most watched series will show up here." : "Tap the heart of a source in Explore: its most read series will show up here."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -427,7 +427,8 @@ export component SettingsScreen inherits HorizontalLayout {
                     if root.page == 1: Rectangle { height: 22px; }
                     if root.page == 1: CardGroup {
                         title: "Picture";
-                        ValueRow { title: "Upscaling"; hint: "For videos smaller than the window. Automatic uses the graphics card when its own upscaler works, and Anime4K otherwise."; options: ["Automatic", "Graphics card", "Anime4K", "Off"]; current: Player.upscaling; picked(i) => { Player.pick-upscaling(i); } }
+                        ValueRow { title: "Upscaling"; hint: "For videos smaller than the size below. Automatic uses the graphics card when its own upscaler works, and Anime4K otherwise."; options: ["Automatic", "Graphics card", "Anime4K", "Off"]; current: Player.upscaling; picked(i) => { Player.pick-upscaling(i); } }
+                        if Player.upscaling != 3: ValueRow { title: "Upscale to"; hint: Player.target-note; options: ["Screen", "1080p", "1440p", "4K"]; current: Player.target; picked(i) => { Player.pick-target(i); } }
                         Row {
                             title: Player.card-nvidia ? "Is RTX Video working?" : "Graphics card"; hint: Player.card-state;
                             if Player.card-known: Mid { Button { small: true; text: Player.card-checking ? "Checking…" : "Check now"; enabled: !Player.card-checking; clicked => { Player.check-card(); } } }

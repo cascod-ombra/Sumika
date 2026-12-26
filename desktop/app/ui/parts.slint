@@ -156,19 +156,19 @@ export component Segments inherits Rectangle {
     in property <int> current;
     callback picked(int);
     height: 40px;
-    border-radius: 14px;
+    border-radius: self.height / 2;
     background: Theme.card;
     HorizontalLayout {
         padding: 4px; spacing: 2px;
         for o[i] in root.options: Rectangle {
-            border-radius: 10px;
-            background: i == root.current ? Theme.elevated : t.has-hover ? Theme.hover : transparent;
+            border-radius: self.height / 2;
+            background: i == root.current ? Theme.accent : t.has-hover ? Theme.hover : transparent;
             accessible-role: tab;
             accessible-label: o;
             accessible-action-default => { root.picked(i); }
             HorizontalLayout {
                 padding-left: 16px; padding-right: 16px;
-                Text { text: o; color: i == root.current ? Theme.text : Theme.muted; font-size: 14px; font-weight: i == root.current ? 600 : 400; vertical-alignment: center; horizontal-alignment: center; }
+                Text { text: o; color: i == root.current ? Theme.on-accent : Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
             }
             t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); } }
         }
@@ -269,6 +269,9 @@ export component CoverCard inherits Rectangle {
             Icon { icon: Icons.heart-solid; size: 14px; tint: white; }
         }
     }
+    // How many lines the title takes, for what a list writes under it.
+    out property <int> title-lines: words.preferred-width > self.width ? 2 : 1;
+    words := Text { visible: false; text: root.card.title; font-size: 14px; }
     Text {
         y: root.cover-height + 8px;
         width: 100%; height: 38px;
@@ -292,7 +295,11 @@ export component CoverGrid inherits Rectangle {
     property <length> gap: round(20px / 1phx) * 1phx;
     in property <length> cell;
     property <length> row-height: root.cell * 1.5 + 66px;
-    property <bool> at-end: root.more && list.content-height + list.content-y < list.visible-height * 2;
+    // A first page too short to fill the window is already at the end when the list appears, and nobody could
+    // scroll it: only what changes is noticed, so it becomes true a moment later.
+    property <bool> settled;
+    Timer { interval: 50ms; running: !root.settled; triggered => { root.settled = true; } }
+    property <bool> at-end: root.settled && root.more && list.content-height + list.content-y < list.visible-height * 2;
     changed at-end => { if root.at-end { root.near-end(); } }
     list := ListView {
         width: 100%; height: 100%;

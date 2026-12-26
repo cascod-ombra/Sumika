@@ -3,6 +3,7 @@
 
 use crate::browser::Browser;
 use crate::confine::{self, Confined, Folder};
+use crate::local::{self, Locals};
 use crate::paths::Paths;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -58,6 +59,8 @@ struct Process {
     loaded: Mutex<HashMap<String, Slot>>,
     /// The pages its extensions open.
     browser: Arc<Browser>,
+    /// The servers its extensions run.
+    locals: Arc<Locals>,
 }
 
 pub struct Host {
@@ -113,7 +116,10 @@ impl Host {
         let mut p = lock(&self.process);
         // Checked under the lock `process()` takes after raising `busy`: no request can slip in.
         if p.is_some() && self.busy.load(Ordering::SeqCst) == 0 && lock(&self.last).elapsed() > IDLE {
-            if let Some(p) = p.take() {
+            // A video that goes through it, even paused: the minute starts again when it is over.
+            if p.as_ref().is_some_and(|p| p.locals.busy()) {
+                *lock(&self.last) = Instant::now();
+            } else if let Some(p) = p.take() {
                 p.stop();
             }
         }
@@ -144,12 +150,12 @@ impl Host {
     pub fn ask(&self, ext: &ExtFile, source: &str, cmd: &str, mut params: Value, cancel: &Cancel) -> Answer {
         self.working(|| {
             params["source"] = json!(source);
-            let p = self.process()?;
-            match self.load_in(&p, ext, cancel).and_then(|_| p.call(self.id(), cmd, params.clone(), cancel)) {
+            let mut p = self.process()?;
+            let got = match self.load_in(&p, ext, cancel).and_then(|_| p.call(self.id(), cmd, params.clone(), cancel)) {
                 // The process died half-way (killed, out of memory): once more, from scratch.
                 // Not after a wait that was already too long.
                 Err(e) if e != LATE && !p.alive.load(Ordering::SeqCst) && !cancel.is_cancelled() => {
-                    let p = self.process()?;
+                    p = self.process()?;
                     self.load_in(&p, ext, cancel)?;
                     p.call(self.id(), cmd, params, cancel)
                 }
@@ -160,8 +166,22 @@ impl Host {
                     p.call(self.id(), cmd, params, cancel)
                 }
                 r => r,
-            }
+            };
+            if cmd == "videos" { self.open_local(&p, ext, source, got?, cancel) } else { got }
         })
+    }
+
+    /// Videos that the extension serves by itself get the address of a door of the app that leads to it.
+    fn open_local(&self, p: &Process, ext: &ExtFile, source: &str, mut videos: Value, cancel: &Cancel) -> Answer {
+        let Some(list) = videos.as_array_mut().filter(|l| l.iter().any(|v| v["local"] == true)) else { return Ok(videos) };
+        let gate = p.locals.gate(&ext.pkg, source).map_err(|e| format!("The server of this extension could not be reached ({e})."));
+        match gate.and_then(|g| p.call(self.id(), "local", json!({ "source": source, "port": g.port }), cancel).map(|_| g)) {
+            Ok(g) => list.iter_mut().filter(|v| v["local"] == true).for_each(|v| local::place(v, g.port)),
+            // Those that come straight from the site are still good.
+            Err(_) if list.iter().any(|v| v["local"] != true) => list.retain(|v| v["local"] != true),
+            Err(e) => return Err(e),
+        }
+        Ok(videos)
     }
 
     /// Like `ask`, for requests that download a file: `to` appears only when it is complete.
@@ -205,6 +225,7 @@ impl Host {
         let _ = self.working(|| {
             let Some(p) = lock(&self.process).clone() else { return Ok(Value::Null) };
             lock(&p.loaded).remove(pkg);
+            p.locals.forget(pkg);
             p.call(self.id(), "unload", json!({ "pkg": pkg }), &Cancel::default())
         });
     }
@@ -328,6 +349,10 @@ impl Process {
                 let me = me.clone();
                 Browser::new(paths.dir("browser"), move |event, wait| me.upgrade().is_some_and(|p| p.tell(event, wait)))
             },
+            locals: {
+                let me = me.clone();
+                Locals::new(move |v| me.upgrade().is_some_and(|p| p.alive.load(Ordering::SeqCst) && p.send(&v)))
+            },
         });
         let reader = p.clone();
         std::thread::spawn(move || reader.read(stdout));
@@ -357,6 +382,10 @@ impl Process {
                 self.browser.order(v["browser"].take());
                 continue;
             }
+            if v["line"].is_u64() {
+                self.locals.heard(&v);
+                continue;
+            }
             let Some(tx) = v["id"].as_u64().and_then(|id| lock(&self.waiting).remove(&id)) else { continue };
             let _ = tx.send(if v["ok"].as_bool() == Some(true) {
                 Ok(v["result"].take())
@@ -368,6 +397,7 @@ impl Process {
         self.alive.store(false, Ordering::SeqCst);
         lock(&self.waiting).clear();
         self.browser.close();
+        self.locals.close();
         self.child.kill();
     }
 
@@ -430,6 +460,7 @@ impl Process {
         self.alive.store(false, Ordering::SeqCst);
         lock(&self.stdin).take();
         self.browser.close();
+        self.locals.close();
         let me = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));

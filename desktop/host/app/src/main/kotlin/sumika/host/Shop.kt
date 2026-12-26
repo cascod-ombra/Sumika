@@ -88,7 +88,7 @@ class AnimeDesk {
         var problem: Throwable? = null
         val list = (server.videoList ?: source.getVideoList(server)).mapNotNull { v ->
             try {
-                resolve(http, v)?.also { check(!it.usesHttpServer()) { "This server does not work on Windows yet." } }
+                resolve(http, v)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -101,6 +101,8 @@ class AnimeDesk {
             buildJsonObject {
                 put("title", v.videoTitle)
                 put("url", v.videoUrl)
+                // Its addresses still lack the port: the app opens it and puts it there.
+                if (v.usesHttpServer()) put("local", true)
                 put("height", v.resolution)
                 put("preferred", v.preferred)
                 val headers = v.headers ?: runCatching { http?.headers }.getOrNull()

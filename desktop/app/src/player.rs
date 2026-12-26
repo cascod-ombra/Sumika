@@ -18,8 +18,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 /// From here on it is the end.
@@ -30,6 +31,10 @@ const WATCHED: f64 = 10.0;
 const UNWATCHED: u32 = 2;
 /// Failed servers left behind before giving up.
 const SWITCHES: usize = 8;
+/// Pictures lost by the card in so little time are too many; not counted while a new upscaling settles.
+const LOST: f64 = 20.0;
+const LOST_IN: Duration = Duration::from_secs(5);
+const SETTLE: Duration = Duration::from_secs(3);
 /// Subtitles turned off by choice; "no" is Norwegian.
 const OFF: &str = "off";
 
@@ -51,6 +56,8 @@ enum Pick {
     Track(&'static str, String, String),
     Speed(f64),
     Upscaling(i32),
+    /// One of `TARGETS`.
+    Target(i32),
 }
 
 pub struct Player {
@@ -68,6 +75,8 @@ pub struct Player {
     servers: Vec<String>,
     server: usize,
     videos: Vec<Value>,
+    /// The way to the extension, for the videos it serves by itself.
+    gate: Option<std::sync::Arc<crate::local::Gate>>,
     video: usize,
     failed: HashSet<usize>,
     /// Asked once more for fresh addresses: they often expire.
@@ -101,6 +110,9 @@ pub struct Player {
     /// What the engine was last told about enlarging.
     tuned: String,
     pub method: String,
+    /// Pictures the card lost in the last few seconds: since when, and how many before them.
+    lost: (Instant, f64),
+    slow: bool,
     picks: Vec<Pick>,
     saved: (i64, bool),
     held: bool,
@@ -151,15 +163,36 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
-/// What to ask the engine for a picture of `size` in a window of `room`: a filter or shaders.
+/// How large the picture is made: as the window, or always the same. One larger than the screen is
+/// made all the same, then shrunk to fit.
+pub const TARGETS: [(&str, Option<(f64, f64)>); 4] = [("Screen", None), ("1080p", Some((1920.0, 1080.0))), ("1440p", Some((2560.0, 1440.0))), ("4K", Some((3840.0, 2160.0)))];
+
+/// What a size chosen gives on this screen, and what it costs.
+fn target_note(target: usize, screen: (f64, f64)) -> String {
+    let Some(to) = TARGETS.get(target).and_then(|t| t.1) else { return "As large as the window: the lightest that fills it.".into() };
+    let here = format!("{}×{} screen", screen.0, screen.1);
+    if screen.0 < 1.0 || (to.0 - screen.0).abs() < 1.0 {
+        "The size of your screen, also when the window is smaller.".into()
+    } else if to.0 > screen.0 {
+        format!("More than your {here}: edges a little cleaner, more work for the graphics card.")
+    } else {
+        format!("Less than your {here}: a little softer, less work for the graphics card.")
+    }
+}
+
+/// What to ask the engine for a picture of `size` to fill `room`: a filter or shaders.
 #[derive(Debug, PartialEq)]
 pub enum Enlarge {
     Plain,
     Card(String),
-    Shaders,
+    /// How many times to double the picture; 0 is once, only if the window needs it.
+    Shaders(u32),
 }
 
-pub fn enlarge(choice: i32, vendor: u32, works: Option<bool>, decoder: &str, size: (f64, f64), room: (f64, f64)) -> Enlarge {
+/// `target` is one of `TARGETS`, `window` the size of ours.
+pub fn enlarge(choice: i32, vendor: u32, works: Option<bool>, decoder: &str, size: (f64, f64), target: usize, window: (f64, f64)) -> Enlarge {
+    let fixed = TARGETS.get(target).and_then(|t| t.1);
+    let room = fixed.unwrap_or(window);
     if size.0 < 1.0 || size.1 < 1.0 || room.0 < 1.0 || room.1 < 1.0 {
         return Enlarge::Plain;
     }
@@ -175,7 +208,8 @@ pub fn enlarge(choice: i32, vendor: u32, works: Option<bool>, decoder: &str, siz
             let even = |v: f64| ((v * ratio / 2.0).round() * 2.0).max(2.0);
             Enlarge::Card(format!("d3d11vpp=scale={:.4}:scaling-mode={m}", even(size.0) / size.0))
         }
-        None => Enlarge::Shaders,
+        None if fixed.is_some() => Enlarge::Shaders(if ratio > 2.1 { 2 } else { 1 }),
+        None => Enlarge::Shaders(0),
     }
 }
 
@@ -294,6 +328,7 @@ impl App {
             servers: Vec::new(),
             server: 0,
             videos: Vec::new(),
+            gate: None,
             video: 0,
             failed: HashSet::new(),
             refreshed: false,
@@ -320,6 +355,8 @@ impl App {
             tracks: Value::Null,
             tuned: String::new(),
             method: String::new(),
+            lost: (Instant::now(), 0.0),
+            slow: false,
             picks: Vec::new(),
             saved: (-1, false),
             held: false,
@@ -461,6 +498,7 @@ impl App {
                     }
                     let same = like.and_then(|l| all.iter().position(|v| text(&v["title"]) == l));
                     p.video = same.or_else(|| all.iter().position(|v| v["preferred"] == true)).unwrap_or(0);
+                    p.gate = all.iter().find_map(crate::local::hold);
                     p.videos = all;
                     p.asked_again = false;
                     a.play();
@@ -663,6 +701,7 @@ impl App {
                         self.show_time();
                     }
                     "demuxer-cache-time" => p.cached = v,
+                    "frame-drop-count" => self.lost_pictures(v),
                     "width" | "height" => {
                         if n == "width" { p.size.0 = v } else { p.size.1 = v }
                         self.tune_soon();
@@ -936,7 +975,8 @@ impl App {
 
     fn fill_menu(&mut self) {
         let menu = self.p().get_menu().to_string();
-        let choice = self.upscaling;
+        let (choice, target) = (self.upscaling, self.target);
+        let about = if menu == "more" { target_note(target, self.screen()) } else { String::new() };
         let Some(p) = &mut self.player else { return };
         let mut rows: Vec<(PlayerRow, Pick)> = Vec::new();
         let head = |t: &str| (PlayerRow { text: t.into(), heading: true, ..Default::default() }, Pick::Nothing);
@@ -987,7 +1027,14 @@ impl App {
                 rows.push(head("Upscaling"));
                 for (i, t) in ["Automatic", "Graphics card", "Anime4K", "Off"].into_iter().enumerate() {
                     let on = i as i32 == choice;
-                    rows.push(row(t, if on { &p.method } else { "" }, on, Pick::Upscaling(i as i32)));
+                    let note = if p.slow { format!("{}. Your graphics card cannot keep up: pictures are lost.", p.method) } else { p.method.clone() };
+                    rows.push(row(t, if on { &note } else { "" }, on, Pick::Upscaling(i as i32)));
+                }
+                if choice <= SHADERS {
+                    rows.push(head("Upscale to"));
+                    for (i, (t, _)) in TARGETS.iter().enumerate() {
+                        rows.push(row(t, if i == target { &about } else { "" }, i == target, Pick::Target(i as i32)));
+                    }
                 }
             }
             _ => {}
@@ -1030,6 +1077,7 @@ impl App {
                 let _ = self.db.set("speed", &s.to_string());
             }
             Pick::Upscaling(i) => self.pick_upscaling(i),
+            Pick::Target(i) => self.pick_target(i),
         }
         self.fill_menu();
     }
@@ -1136,34 +1184,50 @@ impl App {
 
     pub fn tune(&mut self) {
         let s = self.ui.window().size();
-        let (choice, works) = (self.upscaling, self.card_works);
+        let (choice, works, target) = (self.upscaling, self.card_works, self.target);
+        let made = self.paths.dir("shaders");
         let (name, vendor, memory) = self.card.get_or_insert_with(mpv::card).clone();
         let dir = self.paths.video.join("shaders");
         let Some(p) = &mut self.player else { return };
         if p.decoder.is_empty() || p.size.0 < 1.0 {
             return;
         }
-        let how = enlarge(choice, vendor, works, &p.decoder, p.size, (s.width as f64, s.height as f64));
+        let how = enlarge(choice, vendor, works, &p.decoder, p.size, target, (s.width as f64, s.height as f64));
+        let to = TARGETS[target].1.map_or(String::new(), |r| {
+            let k = (r.0 / p.size.0).min(r.1 / p.size.1);
+            // The shaders only double.
+            let k = if let Enlarge::Shaders(n) = how { 2f64.powi(n as i32) } else { k };
+            format!(" to {}×{}", (p.size.0 * k).round(), (p.size.1 * k).round())
+        });
         let from = format!("{}×{}", p.size.0, p.size.1);
         p.method = match &how {
             Enlarge::Plain if choice > SHADERS => String::new(),
             Enlarge::Plain => format!("Not needed: the video is already {from}"),
-            Enlarge::Card(_) => format!("{} · from {from}", card_label(&name, vendor)),
-            Enlarge::Shaders => format!("Anime4K · from {from}"),
+            Enlarge::Card(_) => format!("{} · from {from}{to}", card_label(&name, vendor)),
+            Enlarge::Shaders(_) => format!("Anime4K · from {from}{to}"),
         };
         let key = format!("{how:?}");
         if key != p.tuned {
             p.tuned = key;
+            // A moment to settle, then the count starts again.
+            (p.slow, p.lost) = (false, (Instant::now() + SETTLE, -1.0));
             p.mpv.set("glsl-shaders", "");
             match how {
                 Enlarge::Plain => p.mpv.set("vf", ""),
                 Enlarge::Card(filter) => p.mpv.set("vf", &filter),
-                Enlarge::Shaders => {
+                Enlarge::Shaders(times) => {
                     p.mpv.set("vf", "");
                     // Graphics inside the processor get the light version.
                     let k = if memory >= 2048 { "M" } else { "S" };
-                    for f in ["Clamp_Highlights", &format!("Restore_CNN_{k}"), &format!("Upscale_CNN_x2_{k}")] {
-                        p.mpv.command(&["change-list", "glsl-shaders", "append", &dir.join(format!("Anime4K_{f}.glsl")).to_string_lossy()]);
+                    let mut files: Vec<PathBuf> = ["Clamp_Highlights", &format!("Restore_CNN_{k}")].map(|f| dir.join(format!("Anime4K_{f}.glsl"))).into();
+                    let double = |k: &str| dir.join(format!("Anime4K_Upscale_CNN_x2_{k}.glsl"));
+                    match times {
+                        0 => files.push(double(k)),
+                        // The second time there is four times as much to do: the light version is enough.
+                        n => files.extend([k, "S"].into_iter().take(n as usize).map(|k| always(&double(k), &made).unwrap_or_else(|_| double(k)))),
+                    }
+                    for f in files {
+                        p.mpv.command(&["change-list", "glsl-shaders", "append", &f.to_string_lossy()]);
                     }
                 }
             }
@@ -1171,6 +1235,39 @@ impl App {
         if self.p().get_menu() == "more" {
             self.fill_menu();
         }
+    }
+
+    /// Too much for this card: said once, and the choice stays with the person.
+    fn lost_pictures(&mut self, count: f64) {
+        let Some(p) = &mut self.player else { return };
+        let (since, before) = p.lost;
+        if p.slow || p.tuned == "Plain" || p.tuned.is_empty() || Instant::now() < since {
+            return;
+        }
+        if before < 0.0 || p.paused || p.seeking || p.waiting || since.elapsed() > LOST_IN {
+            p.lost = (Instant::now(), count);
+        } else if count - before >= LOST {
+            p.slow = true;
+            self.toast("Your graphics card cannot keep up with this upscaling. Pick a lower resolution in the settings of the player.");
+            self.fill_menu();
+        }
+    }
+
+    pub fn pick_target(&mut self, i: i32) {
+        self.target = (i.max(0) as usize).min(TARGETS.len() - 1);
+        let _ = self.db.set("upscaling-to", &self.target.to_string());
+        self.show_upscaling();
+        self.tune();
+    }
+
+    /// The whole screen the window is on.
+    fn screen(&self) -> (f64, f64) {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let window = HWND(self.window_id().unwrap_or_default() as _);
+        // SAFETY: the structure says its own size.
+        let ok = unsafe { GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut i) }.as_bool();
+        if ok { ((i.rcMonitor.right - i.rcMonitor.left) as f64, (i.rcMonitor.bottom - i.rcMonitor.top) as f64) } else { (0.0, 0.0) }
     }
 
     pub fn pick_upscaling(&mut self, i: i32) {
@@ -1195,6 +1292,8 @@ impl App {
         };
         let u = self.p();
         u.set_upscaling(self.upscaling);
+        u.set_target(self.target as i32);
+        u.set_target_note(target_note(self.target, self.screen()).into());
         u.set_card_state(state.into());
         u.set_card_checking(self.card_checking);
         u.set_card_known(card_mode(vendor).is_some());
@@ -1254,6 +1353,10 @@ impl App {
         self.choose_tv(tv::Link::pretend(port));
     }
 
+    pub fn engine(&self) -> Option<impl Fn(&str) -> String + Send + use<>> {
+        self.player.as_ref().map(|p| p.mpv.asker())
+    }
+
     pub fn inside(&self) -> String {
         self.player.as_ref().map_or(String::new(), |p| format!("{} | {} | {} {:?} | at {:.1}/{:.1} | server {} of {:?} | failed {}", p.tuned, p.method, p.decoder, p.size, p.position, p.duration, p.server, p.servers, p.failed.len()))
     }
@@ -1267,6 +1370,19 @@ fn card_label(name: &str, vendor: u32) -> &'static str {
         0x10DE => "NVIDIA upscaling",
         _ => "Intel upscaling",
     }
+}
+
+/// A copy of a shader that works at any size of the window: Anime4K has it stop when the window is not
+/// larger than the video.
+fn always(shader: &Path, dir: &Path) -> std::io::Result<PathBuf> {
+    let to = dir.join(shader.file_name().unwrap_or_default());
+    let text: String = std::fs::read_to_string(shader)?.split_inclusive('\n').filter(|l| !l.starts_with("//!WHEN")).collect();
+    if std::fs::read_to_string(&to).is_ok_and(|t| t == text) {
+        return Ok(to);
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(&to, text)?;
+    Ok(to)
 }
 
 /// The part to skip at this moment, if the site told where it is: what to call it and where it ends.
@@ -1340,16 +1456,47 @@ mod tests {
     const NVIDIA: u32 = 0x10DE;
 
     #[test]
+    fn sizes_to_reach() {
+        let (hd, window) = ((1280.0, 720.0), (1920.0, 1080.0));
+        let with = |choice, size, target| enlarge(choice, NVIDIA, Some(true), "d3d11va", size, target, window);
+        let card = |k: &str| Enlarge::Card(format!("d3d11vpp=scale={k}:scaling-mode=nvidia"));
+        assert_eq!([0, 1, 2, 3].map(|t| with(AUTO, hd, t)), [card("1.5000"), card("1.5000"), card("2.0000"), card("3.0000")]);
+        // Larger than the screen, and a video that already fills it.
+        assert_eq!((with(AUTO, window, 0), with(AUTO, window, 3)), (Enlarge::Plain, card("2.0000")));
+        assert_eq!(with(AUTO, (3840.0, 2160.0), 3), Enlarge::Plain);
+        // A wide film stops at the width.
+        assert_eq!(with(AUTO, (1280.0, 534.0), 3), card("3.0000"));
+        assert_eq!([0, 1, 2, 3].map(|t| with(SHADERS, hd, t)), [0, 1, 1, 2].map(Enlarge::Shaders));
+        assert_eq!((with(3, hd, 3), with(AUTO, hd, 9)), (Enlarge::Plain, card("1.5000")));
+        assert!(target_note(3, window).starts_with("More than your 1920×1080 screen"));
+        assert!(target_note(1, (3840.0, 2160.0)).starts_with("Less than"));
+        assert!(target_note(1, window).starts_with("The size of your screen"));
+    }
+
+    #[test]
+    fn shaders_at_any_size() {
+        let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let f = from.path().join("a.glsl");
+        std::fs::write(&f, "//!HOOK MAIN\r\n//!WHEN OUTPUT.w MAIN.w >\r\nvec4 hook() {}\n").unwrap();
+        let dir = to.path().join("new");
+        for _ in 0..2 {
+            assert_eq!(std::fs::read_to_string(always(&f, &dir).unwrap()).unwrap(), "//!HOOK MAIN\r\nvec4 hook() {}\n");
+        }
+        assert!(always(&from.path().join("none.glsl"), &dir).is_err());
+    }
+
+    #[test]
     fn how_to_enlarge() {
         let (hd, screen) = ((1280.0, 720.0), (2560.0, 1440.0));
+        let enlarge = |c, v, w, d: &str, s, r| super::enlarge(c, v, w, d, s, 0, r);
         let card = |m: &str| Enlarge::Card(format!("d3d11vpp=scale=2.0000:scaling-mode={m}"));
         assert_eq!(enlarge(AUTO, NVIDIA, None, "d3d11va", hd, screen), card("nvidia"));
         assert_eq!(enlarge(AUTO, 0x8086, Some(true), "d3d11va", hd, screen), card("intel"));
-        assert_eq!(enlarge(AUTO, NVIDIA, Some(false), "d3d11va", hd, screen), Enlarge::Shaders);
+        assert_eq!(enlarge(AUTO, NVIDIA, Some(false), "d3d11va", hd, screen), Enlarge::Shaders(0));
         assert_eq!(enlarge(CARD, NVIDIA, Some(false), "d3d11va", hd, screen), card("nvidia"));
-        assert_eq!(enlarge(CARD, 0x1002, None, "d3d11va", hd, screen), Enlarge::Shaders);
-        assert_eq!(enlarge(AUTO, NVIDIA, Some(true), "no", hd, screen), Enlarge::Shaders);
-        assert_eq!(enlarge(SHADERS, NVIDIA, Some(true), "d3d11va", hd, screen), Enlarge::Shaders);
+        assert_eq!(enlarge(CARD, 0x1002, None, "d3d11va", hd, screen), Enlarge::Shaders(0));
+        assert_eq!(enlarge(AUTO, NVIDIA, Some(true), "no", hd, screen), Enlarge::Shaders(0));
+        assert_eq!(enlarge(SHADERS, NVIDIA, Some(true), "d3d11va", hd, screen), Enlarge::Shaders(0));
         assert_eq!(enlarge(3, NVIDIA, Some(true), "d3d11va", hd, screen), Enlarge::Plain);
         assert_eq!(enlarge(AUTO, NVIDIA, Some(true), "d3d11va", screen, hd), Enlarge::Plain);
         assert_eq!(enlarge(AUTO, NVIDIA, Some(true), "d3d11va", (0.0, 0.0), hd), Enlarge::Plain);

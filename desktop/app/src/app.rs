@@ -3,7 +3,7 @@
 
 use crate::db::{Chapter, Db, Extension, Manga, Source, now};
 use crate::downloads::Downloads;
-use crate::grid::{Cover, Covers, Entry, GridModel, card, letter, want};
+use crate::grid::{Cover, Covers, Entry, GridModel, letter, want};
 use crate::host::{Cancel, ExtFile, Host, friendly, is_cancelled};
 use crate::sitecheck;
 use crate::layout::Mode;
@@ -15,7 +15,7 @@ use crate::settings;
 use crate::tracking::store::{last_chapter, reached};
 use crate::mpv;
 use crate::player::Player;
-use crate::{AppWindow, Backend, Card, ChapterItem, ExtItem, Player as PlayerUi, ReadingCard, RepoItem, SeriesInfo, SettingItem, SourceItem, SuggestedRepo, Theme};
+use crate::{AppWindow, Backend, ChapterItem, ExtItem, Player as PlayerUi, ReadingCard, RepoItem, SeriesInfo, SettingItem, SourceItem, SuggestedRepo, Theme};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
@@ -31,6 +31,7 @@ const COVER_SMALL: (f32, f32) = (84.0, 126.0);
 const COVER_RADIUS: f32 = 12.0;
 const MAX_PAGES: u64 = 1 << 30;
 const MAX_COVERS: u64 = 200 << 20;
+const MAX_ICONS: u64 = 40 << 20;
 /// A series opened again after this long asks the source for news.
 const STALE: i64 = 6 * 3_600_000;
 
@@ -117,7 +118,7 @@ pub struct App {
     /// Settings of sources, in order: an older change must not come after a newer one.
     prefs_net: Pool,
     /// Covers have their own threads: a slow cover server must not hold up a chapter.
-    cover_net: Pool,
+    pub cover_net: Pool,
     cover_cancel: Cancel,
     pub cpu: Pool,
     pub session: u64,
@@ -135,6 +136,8 @@ pub struct App {
     pub find: crate::find::Find,
     pub filters: crate::filters::Filters,
     pub upscaling: i32,
+    /// How large it makes the picture: one of `player::TARGETS`.
+    pub target: usize,
     /// Name, maker and memory of the graphics card, once needed.
     pub card: Option<(String, u32, u64)>,
     /// Whether its upscaler really changes the picture; asked once per start.
@@ -144,8 +147,8 @@ pub struct App {
     pub anime: bool,
     pub default_mode: Mode,
     pub zoom: f32,
-    exts: HashMap<String, ExtFile>,
-    sources: Vec<Source>,
+    pub exts: HashMap<String, ExtFile>,
+    pub sources: Vec<Source>,
     pub covers: Rc<RefCell<Covers>>,
     cover_busy: HashSet<String>,
     cover_failed: HashSet<String>,
@@ -156,7 +159,7 @@ pub struct App {
     catalog: Option<Catalog>,
     series: Option<Series>,
     chapters: Rc<VecModel<ChapterItem>>,
-    available: Vec<Available>,
+    pub available: Vec<Available>,
     available_at: Option<Instant>,
     /// Changes with the repositories: a list asked before that is asked again.
     repos_turn: u64,
@@ -164,8 +167,9 @@ pub struct App {
     ext_loading: bool,
     ext_query: String,
     ext_rows: Rc<VecModel<ExtItem>>,
-    langs: Vec<String>,
-    lang: String,
+    pub icons: crate::icons::Icons,
+    pub home: crate::home::Home,
+    pub langs: crate::langs::Langs,
     installing: HashSet<String>,
     pending_repo: Option<crate::db::Repo>,
     /// The repository sheet in use: a slow answer for a closed one is ignored.
@@ -215,6 +219,7 @@ impl App {
             find: Default::default(),
             filters: Default::default(),
             upscaling: 0,
+            target: 0,
             card: None,
             card_works: None,
             card_checking: false,
@@ -238,8 +243,9 @@ impl App {
             ext_loading: false,
             ext_query: String::new(),
             ext_rows: Default::default(),
-            langs: Vec::new(),
-            lang: String::new(),
+            icons: Default::default(),
+            home: Default::default(),
+            langs: Default::default(),
             installing: HashSet::new(),
             pending_repo: None,
             repo_turn: 0,
@@ -271,8 +277,8 @@ impl App {
         let number = |k: &str| self.db.get(k).and_then(|v| v.parse::<i64>().ok());
         let mode = Mode::from_stored(number("mode").unwrap_or(3));
         b.set_default_mode(mode.index());
-        self.lang = self.db.get("language").unwrap_or_default();
         self.upscaling = number("upscaling").unwrap_or(0).clamp(0, 3) as i32;
+        self.target = number("upscaling-to").unwrap_or(0).clamp(0, crate::player::TARGETS.len() as i64 - 1) as usize;
         self.anime = self.db.get("kind").as_deref() == Some("anime");
         self.b().set_anime(self.anime);
         self.default_mode = mode;
@@ -284,6 +290,9 @@ impl App {
         self.show_watch();
         self.begin_follow();
         self.begin_find();
+        self.begin_icons();
+        self.begin_home();
+        self.begin_langs();
         self.begin_filters();
         self.begin_categories();
         self.begin_auto_backup();
@@ -292,6 +301,7 @@ impl App {
         self.set_tiles(columns, cell.round() as u32);
         self.load_extensions();
         self.load_repos();
+        self.ask_home();
         self.load_library();
         self.begin_downloads();
         self.begin_tracking();
@@ -308,6 +318,7 @@ impl App {
             }
             prune(&paths.dir("pages"), MAX_PAGES);
             prune(&paths.dir("covers"), MAX_COVERS);
+            prune(&paths.dir("icons"), MAX_ICONS);
             prune(&paths.dir("host").join("dex2jar"), MAX_COVERS);
         });
     }
@@ -317,6 +328,7 @@ impl App {
         self.connect_player();
         let p = self.ui.global::<PlayerUi>();
         p.on_pick_upscaling(|i| with(move |a| a.pick_upscaling(i)));
+        p.on_pick_target(|i| with(move |a| a.pick_target(i)));
         p.on_check_card(|| with(|a| a.check_card(true)));
         let b = self.b();
         b.on_pick_kind(|i| with(move |a| a.pick_kind(i == 1)));
@@ -326,13 +338,7 @@ impl App {
         b.on_open_check(|m| with(move |a| a.open_check(m.to_string())));
         b.on_toggle_fullscreen(|| with(|a| a.toggle_fullscreen()));
         b.on_fullscreen_off(|| with(|a| a.set_fullscreen(false)));
-        b.on_resume(|m, c| with(move |a| {
-            if a.db.manga(m as i64).ok().flatten().is_some_and(|s| a.ext_of(&s.source).is_none()) && a.saved(c as i64).is_none() {
-                a.open_series(m as i64);
-            } else {
-                a.read(m as i64, c as i64);
-            }
-        }));
+        b.on_resume(|m, c| with(move |a| a.resume(m as i64, c as i64)));
         b.on_library_search(|t| {
             with(move |a| {
                 a.b().set_library_words(t.clone());
@@ -360,13 +366,6 @@ impl App {
         b.on_ext_search(|t| {
             with(move |a| {
                 a.ext_query = t.trim().to_lowercase();
-                a.show_extensions();
-            })
-        });
-        b.on_ext_language(|i| {
-            with(move |a| {
-                a.lang = a.langs.get(i as usize).cloned().unwrap_or_default();
-                let _ = a.db.set("language", &a.lang);
                 a.show_extensions();
             })
         });
@@ -487,6 +486,7 @@ impl App {
             with(move |a| {
                 a.db.quiet = on;
                 a.b().set_incognito(on);
+                a.home_quiet(on);
                 a.toast(if on { "Incognito is on until you turn it off or close Sumika" } else { "Incognito is off" });
             })
         });
@@ -575,16 +575,30 @@ impl App {
 
     // Getting around
 
-    fn go_tab(&mut self, i: i32) {
+    pub fn go_tab(&mut self, i: i32) {
         self.close_series();
         self.close_catalog();
         self.b().set_tab(i);
+        if i != 0 {
+            self.leave_home();
+            self.b().set_reading(Default::default());
+            self.reading_covers.clear();
+        }
         self.b().set_library_page(0);
         self.show_feed();
         self.show_downloads();
         self.track_look();
         match i {
-            1 if self.b().get_explore_tab() == 1 => self.refresh_available(),
+            0 => {
+                self.ask_home();
+                self.load_library();
+            }
+            1 => {
+                self.icons_again();
+                if self.b().get_explore_tab() == 1 {
+                    self.refresh_available();
+                }
+            }
             3 => {
                 self.measure_cache();
                 self.show_upscaling();
@@ -612,12 +626,24 @@ impl App {
         self.b().set_anime(anime);
         self.show_sources();
         self.show_extensions();
+        self.leave_home();
+        self.b().set_home_scroll(0.0);
+        self.ask_home();
         self.load_library();
     }
 
     fn update_all(&mut self) {
         for e in self.b().get_extensions().iter().filter(|e| e.update && !e.busy).collect::<Vec<_>>() {
             self.install(&e.pkg);
+        }
+    }
+
+    /// Goes on with a chapter; without its extension only the series can be shown.
+    pub fn resume(&mut self, m: i64, c: i64) {
+        if self.db.manga(m).ok().flatten().is_some_and(|s| self.ext_of(&s.source).is_none()) && self.saved(c).is_none() {
+            self.open_series(m);
+        } else {
+            self.read(m, c);
         }
     }
 
@@ -759,13 +785,14 @@ impl App {
                 return post(move |a| a.got_cover(source, url, Ok(p)));
             }
             net.run(move || {
-                let got = ext.ok_or_else(|| "NO_SOURCE".to_string()).and_then(|ext| {
+                let loose = source == crate::home::ANILIST;
+                let got = if loose { repo::cover(&url).and_then(|b| std::fs::write(&file, b).map_err(|e| e.to_string())).and_then(|_| make(&file)) } else { ext.ok_or_else(|| "NO_SOURCE".to_string()).and_then(|ext| {
                     let _ = std::fs::remove_file(&file);
                     host.download(&ext, &source, "fetch", json!({ "url": url }), &file, &cancel)?;
                     make(&file).inspect_err(|_| {
                         let _ = std::fs::remove_file(&file);
                     })
-                });
+                }) };
                 post(move |a| a.got_cover(source, url, got));
             });
         });
@@ -786,7 +813,7 @@ impl App {
             // Left with its catalogue, but it may be needed elsewhere too.
             Err(e) if is_cancelled(&e) => {
                 let needed = self.library.iter().any(|m| m.cover == url) || self.series.as_ref().is_some_and(|s| s.manga.cover == url);
-                if needed || self.catalog.is_some() {
+                if needed || self.catalog.is_some() || self.home_waits(&url) {
                     self.want_cover(source, url);
                 }
             }
@@ -803,17 +830,12 @@ impl App {
         self.feed_cover(url, &cover.small);
         self.found_cover(url, i);
         let b = self.b();
-        for (n, m) in self.library_newest().iter().enumerate().filter(|(_, m)| m.cover == url) {
-            let _ = m;
-            if let Some(mut c) = b.get_newest().row_data(n) {
-                (c.cover, c.ready) = (i.clone(), true);
-                b.get_newest().set_row_data(n, c);
-            }
-        }
+        self.home_cover(url, cover);
         for n in 0..b.get_reading().row_count() {
             let Some(mut c) = b.get_reading().row_data(n) else { continue };
             if self.reading_covers.get(n).is_some_and(|c| c == url) {
                 (c.cover, c.ready) = (cover.small.clone(), true);
+                (c.colour, c.coloured) = tint(&cover.small);
                 b.get_reading().set_row_data(n, c);
             }
         }
@@ -827,20 +849,20 @@ impl App {
         }
     }
 
-    fn library_newest(&self) -> Vec<Manga> {
-        self.db.newest(self.anime, 12).unwrap_or_default()
-    }
-
     // Home and library
 
     pub fn load_library(&mut self) {
-        self.present_library(self.db.library().unwrap_or_default(), self.db.reading(self.anime, 8).unwrap_or_default(), self.library_newest());
+        self.present_library(self.db.library().unwrap_or_default(), self.db.reading(self.anime, 4).unwrap_or_default());
     }
 
-    pub(crate) fn present_library(&mut self, library: Vec<Manga>, recent: Vec<(Manga, Chapter)>, newest: Vec<Manga>) {
+    pub(crate) fn present_library(&mut self, library: Vec<Manga>, recent: Vec<(Manga, Chapter)>) {
         self.library = library;
         self.show_library();
         self.show_feed();
+        // The rest is for Home, which makes it when it opens.
+        if !self.home_on() {
+            return;
+        }
         let covers = self.covers.clone();
         let image = |m: &Manga| {
             let covers = covers.borrow();
@@ -850,11 +872,13 @@ impl App {
             covers.get(&m.cover)
         };
         let mut reading_covers = Vec::new();
+        let last: HashMap<i64, i64> = self.db.history(self.anime, 8).unwrap_or_default().iter().map(|f| (f.manga.id, f.at)).collect();
         let reading: Vec<ReadingCard> = recent
             .into_iter()
             .map(|(m, c)| {
                 let i = image(&m).map(|c| c.small);
                 reading_covers.push(m.cover.clone());
+                let (colour, coloured) = i.as_ref().map(tint).unwrap_or_default();
                 ReadingCard {
                     id: m.id as i32,
                     chapter: c.id as i32,
@@ -862,16 +886,19 @@ impl App {
                     title: m.title.into(),
                     info: if m.anime && c.pages > 0 && c.page > 0 { format!("{} · {} min left", c.name, (c.pages - c.page + 59) / 60) } else if c.pages > 0 && c.page > 0 { format!("{} · page {} of {}", c.name, c.page + 1, c.pages) } else { c.name }.into(),
                     progress: if c.pages > 0 && c.page > 0 { (c.page + 1) as f32 / c.pages as f32 } else { 0.0 },
+                    when: crate::home::when(last.get(&m.id).copied().unwrap_or(0), m.anime).into(),
+                    colour,
+                    coloured,
                     ready: i.is_some(),
                     cover: i.unwrap_or_default(),
                 }
             })
             .collect();
-        let newest: Vec<Card> = newest.iter().map(|m| card(&entry(m), image(m).map(|c| c.tile))).collect();
         self.reading_covers = reading_covers;
         let b = self.b();
         b.set_reading(ModelRc::new(VecModel::from(reading)));
-        b.set_newest(ModelRc::new(VecModel::from(newest)));
+        self.home_tastes();
+        self.show_home();
     }
 
     pub fn show_library(&self) {
@@ -907,10 +934,10 @@ impl App {
         self.show_extensions();
     }
 
-    /// Manga or anime, favourites first.
+    /// Manga or anime, in the languages chosen, favourites first.
     pub fn shown_sources(&self) -> Vec<Source> {
-        let pinned = self.pinned();
-        let mut all: Vec<Source> = self.sources.iter().filter(|s| s.anime == self.anime).cloned().collect();
+        let (pinned, on) = (self.pinned(), self.spoken(false));
+        let mut all: Vec<Source> = self.sources.iter().filter(|s| s.anime == self.anime && on.contains(crate::langs::code(&s.lang))).cloned().collect();
         all.sort_by_key(|s| !pinned.contains(&s.id));
         all
     }
@@ -920,9 +947,13 @@ impl App {
         let rows: Vec<SourceItem> = self
             .shown_sources()
             .iter()
-            .map(|s| SourceItem { id: s.id.as_str().into(), name: s.name.as_str().into(), info: lang_name(&s.lang).into(), latest: s.latest, settings: s.settings, pinned: pinned.contains(&s.id) })
+            .map(|s| {
+                let (icon, has_icon) = self.icon(&s.pkg);
+                SourceItem { id: s.id.as_str().into(), pkg: s.pkg.as_str().into(), name: s.name.as_str().into(), info: lang_name(&s.lang).into(), latest: s.latest, settings: s.settings, pinned: pinned.contains(&s.id), icon, has_icon }
+            })
             .collect();
         self.b().set_sources(ModelRc::new(VecModel::from(rows)));
+        self.show_lang_buttons();
     }
 
     pub fn load_theme(&mut self) {
@@ -975,7 +1006,7 @@ impl App {
         self.b().set_repos(ModelRc::new(VecModel::from(rows)));
     }
 
-    fn refresh_available(&mut self) {
+    pub fn refresh_available(&mut self) {
         let fresh = self.available_at.is_some_and(|t| t.elapsed() < Duration::from_secs(600));
         let repos = self.db.repos().unwrap_or_default();
         if self.ext_loading || (fresh && self.b().get_ext_error().is_empty()) || repos.is_empty() {
@@ -1008,6 +1039,7 @@ impl App {
                     a.available = all;
                     a.available_at = Some(Instant::now());
                 }
+                a.icons_known();
                 a.show_extensions();
                 if let Some(s) = &a.series {
                     if a.ext_of(&s.manga.source).is_none() {
@@ -1018,7 +1050,7 @@ impl App {
         });
     }
 
-    fn show_extensions(&mut self) {
+    pub fn show_extensions(&mut self) {
         let installed = self.db.extensions().unwrap_or_default();
         let mine: HashMap<&str, &Extension> = installed.iter().map(|e| (e.pkg.as_str(), e)).collect();
         // The best offer for each package: from the repository it was installed from, or the first.
@@ -1030,18 +1062,8 @@ impl App {
             offers.entry(&a.pkg).and_modify(|o| if a.key == o.key && a.code > o.code { *o = a }).or_insert(a);
         }
 
-        let mut langs: Vec<String> = offers.values().flat_map(|a| a.langs.iter().cloned()).collect::<HashSet<_>>().into_iter().collect();
-        langs.sort_by_key(|l| lang_name(l));
-        langs.insert(0, String::new());
-        let at = langs.iter().position(|l| *l == self.lang).unwrap_or(0);
-        let names: Vec<SharedString> = langs.iter().map(|l| if l.is_empty() { "All languages".into() } else { lang_name(l).into() }).collect();
-        self.langs = langs;
-        let b = self.b();
-        b.set_languages(ModelRc::new(VecModel::from(names)));
-        b.set_language(at as i32);
-
+        let on = self.spoken(true);
         let q = &self.ext_query;
-        let lang = self.langs[at].as_str();
         let mut rows: Vec<(u8, String, ExtItem)> = Vec::new();
         for e in installed.iter().filter(|e| repo::is_anime(&e.pkg) == self.anime) {
             if !e.name.to_lowercase().contains(q) {
@@ -1055,7 +1077,7 @@ impl App {
             rows.push((!update as u8, e.name.to_lowercase(), self.ext_row(&e.pkg, &e.name, info, true, update, e.nsfw)));
         }
         for o in offers.values().filter(|o| !mine.contains_key(o.pkg.as_str())) {
-            if !o.name.to_lowercase().contains(q) || !(lang.is_empty() || o.langs.iter().any(|l| l == lang)) {
+            if !o.name.to_lowercase().contains(q) || !(o.langs.is_empty() || o.langs.iter().any(|l| on.contains(crate::langs::code(l)))) {
                 continue;
             }
             let l = if o.langs.len() > 1 { format!("{} languages", o.langs.len()) } else { o.langs.first().map(|l| lang_name(l)).unwrap_or_default() };
@@ -1075,14 +1097,17 @@ impl App {
         } else {
             self.ext_rows.set_vec(rows);
         }
+        self.show_lang_buttons();
     }
 
     fn ext_row(&self, pkg: &str, name: &str, info: String, installed: bool, update: bool, nsfw: bool) -> ExtItem {
+        let (icon, has_icon) = self.icon(pkg);
         ExtItem {
             pkg: pkg.into(),
             name: name.into(),
             info: info.into(),
-            letter: letter(name).into(),
+            icon,
+            has_icon,
             installed,
             update,
             busy: self.installing.contains(pkg),
@@ -1124,6 +1149,7 @@ impl App {
     fn installed(&mut self, o: Available, file: String, got: Result<Value, String>) {
         self.installing.remove(&o.pkg);
         let old = self.exts.get(&o.pkg).cloned();
+        let mine_before = old.is_some();
         let dir = self.paths.dir("extensions");
         let result = got.map_err(|e| friendly(&e)).and_then(|v| {
             let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
@@ -1159,6 +1185,9 @@ impl App {
             Ok(()) => {
                 if let Some(old) = old.filter(|f| f.file != file) {
                     let _ = std::fs::remove_file(dir.join(old.file));
+                }
+                if mine_before {
+                    self.icon_changed(&o.pkg);
                 }
                 // Covers refused because the extension was missing deserve another try.
                 self.cover_failed.clear();
@@ -1369,7 +1398,7 @@ impl App {
         }
     }
 
-    fn open_source(&mut self, id: &str) {
+    pub fn open_source(&mut self, id: &str) {
         let Some(source) = self.sources.iter().find(|s| s.id == id).cloned() else { return };
         let Some(ext) = self.ext_of(id) else { return };
         let b = self.b();
@@ -1691,6 +1720,11 @@ fn scaled(size: (f32, f32), k: f32) -> (u32, u32) {
     ((size.0 * k).round() as u32, (size.1 * k).round() as u32)
 }
 
+/// The colour of a cover, and whether it has one.
+fn tint(cover: &Image) -> (slint::Color, bool) {
+    crate::home::colour_of(cover).map_or_else(Default::default, |c| (c, true))
+}
+
 fn entry(m: &Manga) -> Entry {
     Entry { id: m.id as i32, title: m.title.clone(), source: m.source.clone(), cover: m.cover.clone(), ..Default::default() }
 }
@@ -1754,7 +1788,7 @@ pub(crate) fn calendar_day(d: i64, m: i64, y: i64) -> String {
 pub fn lang_name(code: &str) -> String {
     let base = code.split(['-', '_']).next().unwrap_or(code);
     let name = match base {
-        "all" | "" | "multi" => return "Many languages".into(),
+        "all" | "" | "multi" | "mul" => return "Many languages".into(),
         "ar" => "Arabic",
         "bg" => "Bulgarian",
         "ca" => "Catalan",
@@ -1784,7 +1818,7 @@ pub fn lang_name(code: &str) -> String {
         "uk" => "Ukrainian",
         "vi" => "Vietnamese",
         "zh" => "Chinese",
-        _ => return code.to_uppercase(),
+        _ => return crate::paths::locale_name(code, false).unwrap_or_else(|| code.to_uppercase()),
     };
     if base == code { name.into() } else { format!("{name} ({})", &code[base.len() + 1..]) }
 }

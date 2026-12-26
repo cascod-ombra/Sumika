@@ -10,6 +10,8 @@ AniList and MyAnimeList.
 - `app/`: the application. The window is in `ui/`, everything else in `src/`.
   - `app.rs` is what happens on screen, `reader.rs` and `layout.rs` the reader, `grid.rs` the cover lists.
   - `db.rs` is the library (SQLite), `repo.rs` reads extension repositories, `pictures.rs` decodes images.
+  - `home.rs` makes the rows of Home and `discover.rs` asks AniList for its suggestions; `icons.rs` has the logos of the
+    extensions, `langs.rs` the languages that Explore shows.
   - `follow.rs` looks for new chapters and keeps updates and history, `find.rs` searches every source, `filters.rs` shows
     the filters of one, `categories.rs` the shelves of the library, `autobackup.rs` the backups made by themselves.
   - `reader/` has the options of the reader and what they do to a page, `watch.rs` those of the player.
@@ -17,6 +19,7 @@ AniList and MyAnimeList.
   - `player.rs` is the player, `mpv.rs` the engine under it.
   - `downloads.rs` is the queue, `save.rs` brings one chapter or episode to the disk, `hls.rs` reads the playlists of videos.
   - `tracking.rs` and `tracking/` are the accounts: `store.rs` in the library, `api.rs` the requests, `signin.rs` the sign-in window.
+  - `local.rs` stands in for the video servers of the extensions, see below.
   - `host.rs` talks to the process below, `confine.rs` keeps it apart, `sitecheck.rs` is the check window.
 - `host/`: a small Java process that runs the extensions, which are Android code. It starts when a source is
   needed and leaves after a minute without work. The two speak JSON, one message a line.
@@ -68,6 +71,26 @@ A page that asks "are you human?" is closed, and the person is asked as below.
 Not there: values that a Java object returns to the page, `shouldOverrideUrlLoading`, messages of the console.
 All extensions share the cookies, those of their pages too, as on Android.
 
+## Videos that an extension serves by itself
+
+Some extensions give their videos through a small server of their own (`createHttpServer`), which on a phone listens on
+the phone itself. Here nobody can reach the extension process, and it stays so: the app listens in its place (`local.rs`),
+on 127.0.0.1 and ::1 only, and hands each request to the process over the same channel as everything else. There
+`LocalServers.kt` gives it to the server of the extension as if it came from a connection, made only of memory.
+
+The way is narrow: GET and HEAD only, one request for each connection, limits on how many and how much, and Windows is
+asked which program is at the other end: only this one passes, not a browser nor another program. The port is there
+from the first of these videos until the process of the extensions leaves, a minute after nobody needs it.
+
+## Home
+
+The rows of Android in the same order; they exist only while Home is open, and a cover is asked for when it comes into
+view. Lists from the network are kept for half an hour. The suggestions come from the public lists of AniList: what is
+sent are the numbers of a few series the person linked to an account, never titles or who is asking, and in
+incognito only the list of what is trending is asked for.
+
+Not there yet: "Coming soon", and choosing the rows in Settings.
+
 ## Videos
 
 mpv draws in a window of its own over ours. The controls are Slint's, drawn underneath: a picture of them is handed to
@@ -76,7 +99,7 @@ mpv, which puts it over the video, and only while something is to be seen. The e
 Addresses come from strangers: the engine opens only the web, reads no settings, scripts or local files.
 The one exception are the videos Sumika saved itself, see below.
 
-**Upscaling**, only when a video is smaller than the window: RTX Video Super Resolution on NVIDIA cards and Intel's
+**Upscaling**, only when a video is smaller than what is wanted, which is the window or a size chosen in the player ("Upscale to"): RTX Video Super Resolution on NVIDIA cards and Intel's
 own on theirs, through Direct3D; Anime4K on the others. Asking the card never fails, even when it does nothing, so
 `mpv::card_works` enlarges a picture with and without it and compares: the same picture means that it is off.
 
@@ -85,7 +108,7 @@ own on theirs, through Direct3D; Anime4K on the others. Asking the card never fa
 1. In Sumika: Settings, Watching, **Check now**.
 2. In the NVIDIA app: System, Video, **Super Resolution** on. The same page says whether it is active while a video plays.
 3. While watching, the gear of the player says what is in use. "Not needed" means that the video is not smaller than the
-   window: try full screen, or a lower quality from the globe.
+   window: try full screen, a lower quality from the globe, or a larger size in "Upscale to".
 
 ## On a TV
 
@@ -152,5 +175,5 @@ have it. Never test with a real account.
   beside the download is safer, because those pages can change.
 - Slint is free of charge as long as its box stays in About, which opens from the sidebar.
 - The Android classes in `host/shim` were written for Sumika from what 300 extensions refer to. An extension that needs
-  another one fails alone, with a message. Not there yet: seasons of anime and videos that an extension serves by itself.
+  another one fails alone, with a message. Not there yet: seasons of anime.
 - Some extensions published only as APK do not work: their converted code is refused by Java.

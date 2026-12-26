@@ -86,7 +86,10 @@ impl App {
             .find
             .found
             .iter()
-            .map(|f| FindRow { name: f.source.name.as_str().into(), info: crate::app::lang_name(&f.source.lang).into(), busy: true, note: "".into(), cards: ModelRc::from(f.cards.clone()) })
+            .map(|f| {
+                let (icon, has_icon) = self.icon(&f.source.pkg);
+                FindRow { pkg: f.source.pkg.as_str().into(), name: f.source.name.as_str().into(), info: crate::app::lang_name(&f.source.lang).into(), busy: true, note: "".into(), cards: ModelRc::from(f.cards.clone()), icon, has_icon }
+            })
             .collect();
         self.find.rows.set_vec(rows);
         self.go_on_finding();

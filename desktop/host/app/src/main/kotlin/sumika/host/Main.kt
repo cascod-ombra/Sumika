@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.source.Source
@@ -104,7 +105,8 @@ fun main(args: Array<String>) {
     val libDir = File(Host::class.java.protectionDomain.codeSource.location.toURI()).parentFile
     System.setSecurityManager(Sandbox(listOf(File(System.getProperty("java.home")), libDir, extDir, dataDir), dataDir))
 
-    val host = Host(ExtensionLoader(File(dataDir, "dex2jar").apply { mkdirs() }))
+    val locals = LocalServers(::answer)
+    val host = Host(ExtensionLoader(File(dataDir, "dex2jar").apply { mkdirs() }), locals)
 
     // Large stacks: Java's regex engine recurses where Android's (ICU) does not, and some extensions'
     // patterns overflow the default 1 MB on long pages. Only the part really used takes memory.
@@ -130,6 +132,11 @@ fun main(args: Array<String>) {
         if (cmd == "browser") {
             // Here too: extensions wait for some of these.
             runCatching { pages.event(req) }.onFailure { it.printStackTrace(System.err) }
+            continue
+        }
+        if (cmd == "line") {
+            // Here too: they are many and quick, and the pool is for what takes time.
+            runCatching { locals.event(req) }.onFailure { it.printStackTrace(System.err) }
             continue
         }
         if (cmd == "cancel") {
@@ -199,7 +206,7 @@ private fun describe(e: Throwable, job: Job): String {
     return "${root.javaClass.simpleName}: ${root.message.orEmpty()}"
 }
 
-class Host(private val loader: ExtensionLoader) {
+internal class Host(private val loader: ExtensionLoader, private val locals: LocalServers) {
     private val settings = Settings()
     private val desk = AnimeDesk()
     private val sources = ConcurrentHashMap<Long, Shop>()
@@ -229,6 +236,7 @@ class Host(private val loader: ExtensionLoader) {
         "manga" -> shop(r).open({ manga(it, r) }, { desk.title(it, r.anime()) })
         "servers" -> desk.servers(anime(r), r.episode())
         "videos" -> desk.videos(anime(r), r.str("chapter"), r.int("server", 0))
+        "local" -> JsonNull.also { locals.start(anime(r) as? AnimeHttpSource ?: error("not an online source"), r.int("port", 0)) }
         "pages" -> pages(r)
         "image" -> image(r)
         "fetch" -> fetch(r)
@@ -286,6 +294,7 @@ class Host(private val loader: ExtensionLoader) {
             old.sources.forEach {
                 sources.remove(it.id)
                 settings.forget(it.id)
+                locals.stop(it.id)
             }
             synchronized(pageCache) { pageCache.clear() }
             desk.forget()

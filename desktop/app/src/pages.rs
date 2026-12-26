@@ -1076,7 +1076,7 @@ fn webview_bytes(o: &Value) -> Vec<u8> {
     unbase64(str(o, "body"))
 }
 
-fn unbase64(s: &str) -> Vec<u8> {
+pub(crate) fn unbase64(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() / 4 * 3);
     let (mut bits, mut n) = (0u32, 0);
     for c in s.bytes() {

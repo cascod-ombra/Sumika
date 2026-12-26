@@ -614,6 +614,8 @@ impl Job {
             .collect();
         let same = videos.iter().position(|v| old["server"] == server && old["title"] == v["title"] && old["wanted"] == json!(self.height));
         let v = &videos[same.unwrap_or_else(|| hls::choose(&choices, self.height))];
+        // The way to the extension, when it serves the video by itself: open until the end of the work.
+        let _gate = crate::local::hold(v);
         let web = Web::new(&v["headers"], &text(&v["url"]), &self.cancel);
         let who = json!({ "server": server, "title": v["title"], "wanted": self.height });
 
@@ -1079,8 +1081,8 @@ impl ureq::unversioned::resolver::Resolver for Public {
         -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
         use ureq::unversioned::resolver::DefaultResolver;
         let addresses = DefaultResolver::default().resolve(uri, config, timeout)?;
-        // The tests have their sites on this PC.
-        let ours = |a: &std::net::SocketAddr| crate::player::LOCAL && a.ip().is_loopback();
+        // The servers of extensions, through the app; the tests have their sites on this PC.
+        let ours = |a: &std::net::SocketAddr| crate::local::ours(a) || crate::player::LOCAL && a.ip().is_loopback();
         if addresses.iter().any(|a| !ours(a) && (!crate::proxy::public(a.ip()) || crate::proxy::neighbour(a))) {
             return Err(ureq::Error::HostNotFound);
         }
