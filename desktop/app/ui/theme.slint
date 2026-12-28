@@ -1,0 +1,66 @@
+import { Drawing } from "icons.slint";
+
+// The six palettes of the Android app (SumikaTheme.kt), by hand and not computed from an accent.
+export global Theme {
+    in-out property <int> picked: 0;
+    // Dark theme at night and light theme by day, as Windows says: the two are chosen together.
+    in-out property <bool> follow: false;
+    in-out property <int> dark-pick: 0;
+    in-out property <int> light-pick: 3;
+    in property <bool> system-dark: true;
+    out property <int> choice: !follow ? picked : system-dark ? dark-pick : light-pick;
+    out property <bool> light: choice >= 3;
+    out property <color> background: [#18181a, #0b1220, #160f1b, #ffffff, #f8dfe0, #ddebdd][choice];
+    out property <color> card: [#262629, #141f33, #231829, #f1f1f4, #fdefef, #eff7ee][choice];
+    out property <color> elevated: [#3a3a3f, #23324e, #38283f, #dedee4, #e9bfc3, #bfd6c1][choice];
+    out property <color> text: [#ffffff, #eef3fc, #f7f0fa, #111114, #37131e, #13271b][choice];
+    out property <color> muted: [#aeaeb5, #a0aec8, #b7a7c2, #5e5e66, #74404d, #445c4c][choice];
+    out property <color> accent: [#ffffff, #8fb8ff, #e3a6f5, #111114, #a3183f, #1c613c][choice];
+    out property <color> on-accent: light ? #ffffff : background;
+    out property <color> surface: background.mix(card, 50%);
+    out property <color> outline: elevated.mix(text, 88%);
+    out property <color> danger: light ? #a81b14 : #ff8f94;
+    out property <color> hover: text.with-alpha(7%);
+    out property <duration> quick: 120ms;
+}
+
+export component Icon inherits Rectangle {
+    in property <Drawing> icon;
+    in property <color> tint: Theme.text;
+    in property <length> size: 22px;
+    in property <length> line: 1.8px * (root.size / 24px);
+    width: root.size;
+    height: root.size;
+    if root.icon.shape != "": Path {
+        width: 100%; height: 100%;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: root.icon.shape;
+        stroke: root.tint;
+        stroke-width: root.icon.solid ? 0.6px : root.line;
+        stroke-line-cap: round;
+        fill: root.icon.solid ? root.tint : transparent;
+        fill-rule: evenodd;
+    }
+    if root.icon.lines != "": Path {
+        width: 100%; height: 100%;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: root.icon.lines;
+        stroke: root.tint;
+        stroke-width: root.line;
+        stroke-line-cap: round;
+    }
+}
+
+// "Panels": a page of comic panels, in the accent of the theme.
+export component Mark inherits Rectangle {
+    in property <length> size: 28px;
+    in property <color> tint: Theme.accent;
+    width: root.size;
+    height: root.size;
+    Path {
+        width: 100%; height: 100%;
+        viewbox-x: 11; viewbox-y: 11; viewbox-width: 78; viewbox-height: 78;
+        commands: "M26 11H89V28L38 40V49L89 37V74A15 15 0 0 1 74 89H11V72L62 60V51L11 63V26A15 15 0 0 1 26 11Z";
+        fill: root.tint;
+    }
+}

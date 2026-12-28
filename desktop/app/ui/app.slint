@@ -1,0 +1,213 @@
+import { Theme, Icon, Mark } from "theme.slint";
+import { Icons, Drawing } from "icons.slint";
+import { Backend, Player, MigrateUi } from "backend.slint";
+import { MoveScreen } from "migrate.slint";
+import { SettingsScreen } from "settings.slint";
+import { LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, DownloadsScreen, RepoSheet, SourceSheet, FilterSheet, QuestionSheet } from "screens.slint";
+import { HomeScreen } from "home.slint";
+import { ReaderScreen } from "reader.slint";
+import { PlayerScreen } from "player.slint";
+import { Button } from "parts.slint";
+import { AboutSheet } from "about.slint";
+import { BackupUi, BackupSheet } from "backup.slint";
+import { TrackUi, TrackSheet, LeaveSheet } from "tracking.slint";
+import { ShelfUi, CategorySheet } from "categories.slint";
+import { AutoUi } from "autobackup.slint";
+import { LangUi, LanguageSheet } from "languages.slint";
+export { Theme, Backend, Player, BackupUi, TrackUi, ShelfUi, AutoUi, LangUi, MigrateUi }
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <Drawing> icon;
+    in property <Drawing> solid;
+    in property <int> index;
+    in property <bool> narrow;
+    property <bool> on: Backend.tab == root.index;
+    height: 46px;
+    border-radius: 16px;
+    background: root.on ? Theme.elevated : t.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => { Backend.go-tab(root.index); }
+    Icon { x: root.narrow ? (parent.width - self.width) / 2 : 15px; icon: root.on ? root.solid : root.icon; tint: root.on ? Theme.accent : Theme.muted; }
+    if !root.narrow: Text { x: 51px; text: root.text; color: root.on ? Theme.text : Theme.muted; font-size: 15px; font-weight: root.on ? 600 : 500; }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.go-tab(root.index); } }
+}
+
+export component AppWindow inherits Window {
+    title: "Sumika";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1280px; preferred-height: 820px;
+    min-width: 760px; min-height: 520px;
+    // Under the video only the controls are drawn: the engine shows them over its pictures.
+    background: Player.open && Player.video ? transparent : Backend.reader-open || Player.open ? #0c0c0d : Theme.background;
+    default-font-family: "Segoe UI";
+    property <bool> narrow: self.width < 1000px;
+    property <length> page: self.width - (self.narrow ? 76px : 216px);
+    property <int> columns: max(2, floor((self.page - 44px) / 184px));
+    property <length> cell: floor(((self.page - 44px) / self.columns - 20px) / 2phx) * 2phx;
+    property <int> cell-pixels: round(self.cell / 1phx);
+    property <bool> stacked: self.width < 1060px;
+    changed stacked => { Backend.narrow = self.stacked; }
+    changed cell => { self.tiles(); }
+    changed cell-pixels => { self.tiles(); }
+    init => { self.tiles(); Backend.narrow = self.stacked; }
+    function tiles() {
+        Backend.columns = self.columns;
+        Backend.cell = self.cell;
+        Backend.tiles(self.columns, self.cell-pixels);
+    }
+    property <bool> in-page: Backend.tab == 3 && Backend.narrow && !Backend.settings-list && !Backend.series-open && !Backend.reader-open && !Player.open;
+    public function take-focus() { keys.focus(); }
+    forward-focus: keys;
+    changed background => { keys.focus(); }
+    // A field that goes away takes the keyboard with it.
+    property <int> setting: Backend.settings-open;
+    changed setting => { keys.focus(); }
+    property <int> repo-step: Backend.repo-sheet;
+    changed repo-step => { if self.repo-step != 1 { keys.focus(); } }
+    property <bool> finding: TrackUi.open && !TrackUi.linked && TrackUi.tabs.length > 0;
+    changed finding => { if !self.finding { keys.focus(); } }
+    property <bool> filtering: Backend.filter-sheet;
+    changed filtering => { keys.focus(); }
+    property <bool> speaking: LangUi.open;
+    changed speaking => { keys.focus(); }
+    property <int> shelf-sheet: ShelfUi.sheet;
+    changed shelf-sheet => { keys.focus(); }
+    // A click on a result, or a step onwards: Escape and Backspace are for the page again.
+    property <int> moving: Backend.moving * 100 + MigrateUi.step * 10 + (MigrateUi.asking || MigrateUi.editing ? 1 : 0);
+    changed moving => { keys.focus(); }
+    property <bool> renaming: ShelfUi.renaming != 0;
+    changed renaming => { if !self.renaming { keys.focus(); } }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if Backend.reader-auto { Backend.reader-advance(false); return accept; }
+            if Backend.reader-panel != 0 {
+                if e.text == Key.Escape { Backend.reader-panel = 0; }
+                return accept;
+            }
+            if BackupUi.title != "" {
+                if e.text == Key.Escape { BackupUi.dismiss(); }
+                return accept;
+            }
+            if e.text == Key.F11 { Backend.toggle-fullscreen(); return accept; }
+            if e.text == Key.Escape {
+                if Backend.question != "" { Backend.question = ""; }
+                else if Backend.about { Backend.about = false; }
+                else if TrackUi.leaving >= 0 { TrackUi.leaving = -1; }
+                else if TrackUi.open { TrackUi.close(); }
+                else if ShelfUi.sheet > 0 { ShelfUi.close(); }
+                else if Backend.settings-sheet { Backend.close-settings(); }
+                else if Backend.filter-sheet { Backend.filter-sheet = false; }
+                else if LangUi.open { LangUi.open = false; }
+                else if Backend.repo-sheet > 0 { Backend.repo-sheet = 0; }
+                else if Player.menu != "" { Player.open-menu(""); }
+                else if Backend.fullscreen { Backend.fullscreen-off(); }
+                else if root.in-page { Backend.settings-list = true; }
+                else { Backend.back(); }
+                return accept;
+            }
+            if Player.open {
+                if e.text == Key.LeftArrow { return Player.key("left") ? accept : reject; }
+                if e.text == Key.RightArrow { return Player.key("right") ? accept : reject; }
+                if e.text == Key.UpArrow { return Player.key("up") ? accept : reject; }
+                if e.text == Key.DownArrow { return Player.key("down") ? accept : reject; }
+                if e.text == Key.Home { return Player.key("home") ? accept : reject; }
+                return Player.key(e.text) ? accept : reject;
+            }
+            if Backend.reader-open {
+                if e.text == Key.LeftArrow { return Backend.reader-key("left") ? accept : reject; }
+                if e.text == Key.RightArrow { return Backend.reader-key("right") ? accept : reject; }
+                if e.text == Key.UpArrow { return Backend.reader-key("up") ? accept : reject; }
+                if e.text == Key.DownArrow { return Backend.reader-key("down") ? accept : reject; }
+                if e.text == Key.PageUp { return Backend.reader-key("pageup") ? accept : reject; }
+                if e.text == Key.PageDown { return Backend.reader-key("pagedown") ? accept : reject; }
+                if e.text == Key.Home { return Backend.reader-key("home") ? accept : reject; }
+                if e.text == Key.End { return Backend.reader-key("end") ? accept : reject; }
+                if e.text == " " { return Backend.reader-key(e.modifiers.shift ? "pageup" : "pagedown") ? accept : reject; }
+                return Backend.reader-key(e.text) ? accept : reject;
+            }
+            if e.text == Key.Backspace && !Backend.filter-sheet && !LangUi.open && !Backend.settings-sheet && Backend.repo-sheet == 0 && ShelfUi.sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { if root.in-page { Backend.settings-list = true; } else { Backend.back(); } return accept; }
+            reject
+        }
+        if !Backend.reader-open && !Player.open: HorizontalLayout {
+            Rectangle {
+                width: root.narrow ? 76px : 216px;
+                background: Theme.surface;
+                VerticalLayout {
+                    padding: 14px; spacing: 6px; alignment: start;
+                    Rectangle {
+                        height: 58px;
+                        Mark { x: root.narrow ? (parent.width - self.width) / 2 : 12px; size: 28px; }
+                        if !root.narrow: Text { x: 51px; text: "Sumika"; color: Theme.text; font-size: 20px; font-weight: 700; }
+                    }
+                    NavItem { index: 0; narrow: root.narrow; text: "Home"; icon: Icons.home; solid: Icons.home-solid; }
+                    NavItem { index: 1; narrow: root.narrow; text: "Explore"; icon: Icons.compass; solid: Icons.compass-solid; }
+                    NavItem { index: 2; narrow: root.narrow; text: "Library"; icon: Icons.library; solid: Icons.library-solid; }
+                    NavItem { index: 4; narrow: root.narrow; text: "Downloads"; icon: Icons.download; solid: Icons.download; }
+                    NavItem { index: 3; narrow: root.narrow; text: "Settings"; icon: Icons.settings; solid: Icons.settings-solid; }
+                }
+                if Backend.incognito: Rectangle {
+                    x: 14px; y: parent.height - self.height - 14px; width: parent.width - 28px; height: 44px; border-radius: 16px;
+                    background: Theme.accent;
+                    accessible-role: button; accessible-label: "Turn incognito off"; accessible-action-default => { Backend.pick-incognito(false); }
+                    HorizontalLayout {
+                        alignment: center; spacing: 10px;
+                        VerticalLayout { alignment: center; Icon { icon: Icons.incognito; tint: Theme.on-accent; } }
+                        if !root.narrow: Text { text: "Incognito"; color: Theme.on-accent; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                    }
+                    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.pick-incognito(false); } }
+                }
+            }
+            Rectangle {
+                clip: true;
+                horizontal-stretch: 1;
+                if Backend.tab == 0 && !Backend.series-open: HomeScreen { width: 100%; height: 100%; }
+                if Backend.tab == 1 && !Backend.catalog-open && !Backend.series-open: ExploreScreen { width: 100%; height: 100%; }
+                if Backend.tab == 2 && !Backend.series-open: LibraryScreen { width: 100%; height: 100%; }
+                if Backend.tab == 3 && !Backend.series-open: SettingsScreen { width: 100%; height: 100%; }
+                if Backend.tab == 4 && !Backend.series-open: DownloadsScreen { width: 100%; height: 100%; }
+                // Kept alive under the series, so the place in the list is not lost.
+                if Backend.catalog-open: CatalogScreen { width: 100%; height: 100%; }
+                if Backend.series-open: SeriesScreen { width: 100%; height: 100%; }
+                if Backend.moving > 0: MoveScreen { width: 100%; height: 100%; }
+            }
+        }
+        if Backend.reader-open: ReaderScreen { width: 100%; height: 100%; }
+        if Player.open: PlayerScreen { width: 100%; height: 100%; }
+        if Backend.repo-sheet > 0: RepoSheet { width: 100%; height: 100%; }
+        if Backend.settings-sheet: SourceSheet { width: 100%; height: 100%; }
+        if Backend.filter-sheet: FilterSheet { width: 100%; height: 100%; }
+        if LangUi.open: LanguageSheet { width: 100%; height: 100%; }
+        if Backend.about: AboutSheet { width: 100%; height: 100%; }
+        if ShelfUi.sheet > 0: CategorySheet { width: 100%; height: 100%; }
+        if TrackUi.open: TrackSheet { width: 100%; height: 100%; }
+        if TrackUi.leaving >= 0: LeaveSheet { width: 100%; height: 100%; }
+        if BackupUi.title != "": BackupSheet { width: 100%; height: 100%; }
+        if Backend.question != "": QuestionSheet { width: 100%; height: 100%; }
+        if Backend.toast != "": Rectangle {
+            y: parent.height - self.height - 28px;
+            width: min(note.preferred-width + 44px, parent.width - 60px); height: note.preferred-height + 24px;
+            border-radius: 18px; background: Theme.elevated; border-width: 1px; border-color: Theme.outline;
+            note := Text { width: min(self.preferred-width, root.width - 120px); text: Backend.toast; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        }
+    }
+}
+
+// Shown alone when the app cannot start.
+export component MessageWindow inherits Window {
+    in property <string> message;
+    title: "Sumika";
+    icon: @image-url("../assets/icon.png");
+    background: Theme.background;
+    default-font-family: "Segoe UI";
+    width: 460px;
+    callback closed;
+    VerticalLayout {
+        padding: 28px; spacing: 20px;
+        Text { text: root.message; color: Theme.text; font-size: 15px; wrap: word-wrap; }
+        HorizontalLayout { alignment: end; Button { text: "Close"; primary: true; clicked => { root.closed(); } } }
+    }
+}

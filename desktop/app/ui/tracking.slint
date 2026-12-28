@@ -1,0 +1,149 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Label, Button, Field, Segments, Switch, Busy, Sheet } from "parts.slint";
+
+export struct TrackAccount { service: int, label: string, state: string, error: string, connected: bool, ready: bool, busy: bool, pull: bool, note: string }
+export struct TrackResult { title: string, info: string }
+
+export global TrackUi {
+    in property <[TrackAccount]> accounts;
+    in property <string> failed;
+    /// The account to confirm the end of, or -1.
+    in-out property <int> leaving: -1;
+    callback connect(int);
+    callback cancel();
+    callback disconnect(int);
+    callback pull(int, bool);
+
+    // The sheet of a series.
+    in property <bool> open;
+    in property <[string]> tabs;
+    in property <int> tab;
+    in property <bool> linked;
+    in property <string> title;
+    in property <string> status;
+    in property <string> progress;
+    in property <string> score;
+    in property <string> waiting;
+    in property <string> query;
+    in property <string> message;
+    in property <bool> busy;
+    in property <[TrackResult]> results;
+    callback show();
+    callback close();
+    callback pick-tab(int);
+    callback search(string);
+    callback link(int);
+    callback unlink();
+}
+
+component Mid inherits VerticalLayout { alignment: center; @children }
+
+export component TrackSettings inherits VerticalLayout {
+    spacing: 14px;
+    for a in TrackUi.accounts: VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 16px;
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1;
+                Label { text: a.label; font-size: 16px; }
+                Label { text: a.state; color: Theme.muted; font-size: 13px; }
+                if a.error != "" && !a.busy: Text { text: a.error; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+            }
+            if a.busy: Mid { Button { small: true; text: "Cancel"; clicked => { TrackUi.cancel(); } } }
+            if !a.busy && !a.ready: Mid { Button { small: true; text: a.connected ? "Sign in again" : "Connect"; clicked => { TrackUi.connect(a.service); } } }
+            if !a.busy && a.connected: Mid { Button { small: true; danger: true; text: "Disconnect"; clicked => { TrackUi.leaving = a.service; } } }
+        }
+        if a.ready: Rectangle {
+            accessible-role: checkbox; accessible-label: "Update Sumika from " + a.label; accessible-checked: a.pull;
+            accessible-action-default => { TrackUi.pull(a.service, !a.pull); }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { TrackUi.pull(a.service, !a.pull); } }
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                    Label { text: "Update Sumika from " + a.label; }
+                    Text { text: "What " + a.label + " says you finished is marked here too, for the series you linked. Nothing goes back to unread."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                    if a.note != "": Text { text: a.note; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                }
+                Mid { Switch { on: a.pull; } }
+            }
+        }
+    }
+    if TrackUi.failed != "": Text { text: TrackUi.failed; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+    Text { text: "Chapters and episodes you finish are marked on the connected accounts, for the series you link from their page."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+}
+
+export component LeaveSheet inherits Sheet {
+    property <string> label: TrackUi.leaving == 1 ? "MyAnimeList" : "AniList";
+    dismissed => { TrackUi.leaving = -1; }
+    Text { text: "Disconnect " + root.label + "?"; color: Theme.text; font-size: 22px; font-weight: 700; }
+    Text { text: "Progress will stop syncing with this account. What waits to be sent is forgotten."; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: end; spacing: 10px; padding-top: 6px;
+        Button { text: "Cancel"; clicked => { TrackUi.leaving = -1; } }
+        Button { danger: true; text: "Disconnect"; clicked => { TrackUi.disconnect(TrackUi.leaving); TrackUi.leaving = -1; } }
+    }
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    spacing: 12px;
+    Text { width: 90px; text: root.name; color: Theme.muted; font-size: 14px; }
+    Text { text: root.value; color: Theme.text; font-size: 14px; horizontal-stretch: 1; wrap: word-wrap; }
+}
+
+component Finder inherits HorizontalLayout {
+    spacing: 10px;
+    init => { field.begin(TrackUi.query); }
+    field := Field { horizontal-stretch: 1; hint: "Series title"; background: Theme.background; accepted(t) => { TrackUi.search(t); } }
+    Button { text: "Search"; enabled: field.text != ""; clicked => { TrackUi.search(field.text); } }
+}
+
+export component TrackSheet inherits Sheet {
+    from-top: true;
+    sheet-width: 540px;
+    dismissed => { TrackUi.close(); }
+    Text { text: "Tracking"; color: Theme.text; font-size: 22px; font-weight: 700; }
+    if TrackUi.tabs.length > 1: HorizontalLayout {
+        alignment: start;
+        Segments { background: Theme.background; options: TrackUi.tabs; current: TrackUi.tab; picked(i) => { TrackUi.pick-tab(i); } }
+    }
+    if TrackUi.linked: VerticalLayout {
+        spacing: 8px;
+        Text { text: TrackUi.title; color: Theme.text; font-size: 17px; font-weight: 600; wrap: word-wrap; overflow: elide; max-height: 70px; }
+        Fact { name: "Status"; value: TrackUi.status; }
+        Fact { name: "Progress"; value: TrackUi.progress; }
+        Fact { name: "Score"; value: TrackUi.score; }
+        if TrackUi.waiting != "": Fact { name: ""; value: TrackUi.waiting; }
+    }
+    if !TrackUi.linked && TrackUi.tabs.length > 0: Finder { }
+    if TrackUi.message != "" || TrackUi.busy: HorizontalLayout {
+        spacing: 12px;
+        if TrackUi.message != "": Text { text: TrackUi.message; color: Theme.muted; font-size: 14px; wrap: word-wrap; horizontal-stretch: 1; }
+        if TrackUi.busy: HorizontalLayout { alignment: end; Busy { } }
+    }
+    if !TrackUi.linked && TrackUi.results.length > 0: ListView {
+        height: min(TrackUi.results.length * 56px, root.height * 0.82 - 260px);
+        for r[i] in TrackUi.results: Rectangle {
+            height: 56px;
+            border-radius: 12px;
+            background: t.has-hover ? Theme.hover : transparent;
+            accessible-role: button; accessible-label: "Link " + r.title;
+            accessible-action-default => { TrackUi.link(i); }
+            VerticalLayout {
+                padding-left: 12px; padding-right: 20px; alignment: center; spacing: 2px;
+                Label { text: r.title; font-size: 15px; font-weight: 600; }
+                Label { text: r.info; color: Theme.muted; font-size: 13px; }
+            }
+            t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { TrackUi.link(i); } }
+        }
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 10px; padding-top: 6px;
+        if TrackUi.linked: Button { danger: true; text: "Unlink"; clicked => { TrackUi.unlink(); } }
+        Button { text: "Close"; clicked => { TrackUi.close(); } }
+    }
+}

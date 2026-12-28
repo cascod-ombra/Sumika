@@ -1,0 +1,157 @@
+// The categories of the library: the chips above it, and the sheet to edit them or to choose those of a series.
+import { Theme, Icon } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Button, IconButton, Field, Sheet } from "parts.slint";
+
+export struct Shelf { id: int, name: string, on: bool }
+
+export global ShelfUi {
+    /// All (0), every category, and Uncategorised (-1) when some series are in none. Empty without categories.
+    in property <[Shelf]> chips;
+    in property <int> chosen;
+    in property <[Shelf]> list;
+    /// 0 closed, 1 editing the categories, 2 those of one series.
+    in property <int> sheet;
+    in property <string> note;
+    in property <string> error;
+    /// The category being renamed, and the one asked about before deleting.
+    in-out property <int> renaming;
+    in-out property <int> asking;
+    in-out property <string> draft;
+    in-out property <string> new-name;
+    callback choose(int);
+    callback manage();
+    callback pick();
+    callback add();
+    callback rename();
+    callback move(int, bool);
+    callback delete(int);
+    callback toggle(int);
+    callback save();
+    callback close();
+}
+
+export component CategoryChips inherits Rectangle {
+    height: 46px;
+    // The wheel moves along the chips when they do not all fit.
+    TouchArea {
+        x: 32px; y: 0; width: parent.width - 64px; height: 34px;
+        scroll-event(e) => {
+            if strip.content-width <= strip.width { return reject; }
+            strip.content-x = max(strip.width - strip.content-width, min(0px, strip.content-x + e.delta-x + e.delta-y));
+            accept
+        }
+        strip := Flickable {
+            content-width: chips.preferred-width;
+            content-height: self.height;
+            chips := HorizontalLayout {
+                spacing: 8px; alignment: start;
+                for c in ShelfUi.chips: Rectangle {
+                    property <bool> on: ShelfUi.chosen == c.id;
+                    height: 34px; width: min(words.preferred-width + 28px, 240px); border-radius: 12px;
+                    background: self.on ? Theme.accent : t.has-hover ? Theme.hover : Theme.card;
+                    accessible-role: button; accessible-label: c.name; accessible-checkable: true; accessible-checked: self.on;
+                    accessible-action-default => { ShelfUi.choose(c.id); }
+                    words := Text {
+                        x: 14px; width: parent.width - 28px; height: 100%;
+                        text: c.name; overflow: elide; horizontal-alignment: center; vertical-alignment: center;
+                        color: parent.on ? Theme.on-accent : Theme.text; font-size: 13px; font-weight: 600;
+                    }
+                    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { ShelfUi.choose(c.id); } }
+                }
+            }
+        }
+    }
+}
+
+// One category in the sheet that edits them.
+component EditRow inherits VerticalLayout {
+    in property <Shelf> shelf;
+    in property <bool> first;
+    in property <bool> last;
+    if ShelfUi.renaming != root.shelf.id && ShelfUi.asking != root.shelf.id: HorizontalLayout {
+        height: 44px; spacing: 2px;
+        Text { text: root.shelf.name; color: Theme.text; font-size: 15px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 40px; }
+        VerticalLayout { alignment: center; IconButton { size: 36px; icon: Icons.up; label: "Move " + root.shelf.name + " up"; enabled: !root.first; clicked => { ShelfUi.move(root.shelf.id, false); } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; icon: Icons.down; label: "Move " + root.shelf.name + " down"; enabled: !root.last; clicked => { ShelfUi.move(root.shelf.id, true); } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; icon: Icons.edit; label: "Rename " + root.shelf.name; clicked => { ShelfUi.draft = root.shelf.name; ShelfUi.asking = 0; ShelfUi.renaming = root.shelf.id; } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; icon: Icons.delete; label: "Delete " + root.shelf.name; clicked => { ShelfUi.renaming = 0; ShelfUi.asking = root.shelf.id; } } }
+    }
+    if ShelfUi.renaming == root.shelf.id: HorizontalLayout {
+        spacing: 8px; padding-top: 2px; padding-bottom: 2px;
+        Field { horizontal-stretch: 1; icon: Icons.edit; hint: "Category name"; init => { self.begin(ShelfUi.draft); } edited(t) => { ShelfUi.draft = t; } accepted => { ShelfUi.rename(); } }
+        VerticalLayout { alignment: center; Button { small: true; primary: true; text: "Rename"; clicked => { ShelfUi.rename(); } } }
+        VerticalLayout { alignment: center; Button { small: true; text: "Cancel"; clicked => { ShelfUi.renaming = 0; } } }
+    }
+    if ShelfUi.asking == root.shelf.id: VerticalLayout {
+        padding-top: 8px; padding-bottom: 8px; spacing: 8px;
+        Text { text: "Delete “" + root.shelf.name + "”? The series in it stay in your library."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: end; spacing: 8px;
+            Button { small: true; text: "Keep"; clicked => { ShelfUi.asking = 0; } }
+            Button { small: true; danger: true; text: "Delete"; clicked => { ShelfUi.delete(root.shelf.id); } }
+        }
+    }
+}
+
+// One category a series can be in.
+component PickRow inherits Rectangle {
+    in property <Shelf> shelf;
+    height: 44px; border-radius: 12px;
+    background: t.has-hover ? Theme.hover : transparent;
+    accessible-role: checkbox; accessible-label: root.shelf.name; accessible-checkable: true; accessible-checked: root.shelf.on;
+    accessible-action-default => { ShelfUi.toggle(root.shelf.id); }
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 10px; spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 22px; height: 22px; border-radius: 6px;
+                background: root.shelf.on ? Theme.accent : transparent;
+                border-width: root.shelf.on ? 0px : 1.5px; border-color: Theme.muted;
+                if root.shelf.on: Icon { x: 3px; y: 3px; size: 16px; icon: Icons.check; tint: Theme.on-accent; }
+            }
+        }
+        Text { text: root.shelf.name; color: Theme.text; font-size: 15px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 40px; }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { ShelfUi.toggle(root.shelf.id); } }
+}
+
+export component CategorySheet inherits Sheet {
+    sheet-width: 520px; from-top: true;
+    dismissed => { ShelfUi.close(); }
+    HorizontalLayout {
+        spacing: 12px;
+        Text { text: "Categories"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; IconButton { size: 36px; icon: Icons.close; label: "Close"; clicked => { ShelfUi.close(); } } }
+    }
+    Text { text: ShelfUi.note; color: Theme.muted; font-size: 14px; overflow: elide; }
+    if ShelfUi.list.length == 0: Text {
+        text: "Categories split your library into groups, such as Favourites or To finish.";
+        color: Theme.muted; font-size: 14px; wrap: word-wrap;
+    }
+    if ShelfUi.list.length > 0: Flickable {
+        vertical-stretch: 1; min-height: 100px;
+        preferred-height: rows.preferred-height;
+        content-height: rows.preferred-height;
+        rows := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            for c[i] in ShelfUi.list: VerticalLayout {
+                if ShelfUi.sheet == 1: EditRow { shelf: c; first: i == 0; last: i == ShelfUi.list.length - 1; }
+                if ShelfUi.sheet == 2: PickRow { shelf: c; }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Field { horizontal-stretch: 1; icon: Icons.tag; hint: "New category"; text <=> ShelfUi.new-name; accepted => { ShelfUi.add(); } }
+        VerticalLayout { alignment: center; Button { small: true; text: "Add"; enabled: ShelfUi.new-name != ""; clicked => { ShelfUi.add(); } } }
+    }
+    if ShelfUi.error != "": Text { text: ShelfUi.error; color: Theme.danger; font-size: 14px; wrap: word-wrap; }
+    if ShelfUi.sheet == 2: HorizontalLayout {
+        alignment: end; spacing: 10px; padding-top: 4px;
+        Button { text: "Cancel"; clicked => { ShelfUi.close(); } }
+        Button { primary: true; text: "Save"; clicked => { ShelfUi.save(); } }
+    }
+}

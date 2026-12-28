@@ -1,0 +1,339 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Icon } from "theme.slint";
+import { Icons, Drawing } from "icons.slint";
+
+export struct Card { id: int, title: string, letter: string, cover: image, ready: bool, badge: string, kept: bool }
+export struct GridRow { cells: [Card] }
+
+// Size 13 hint, 14 value, 16 row, 20 heading, 22 page, 28 tab: the scale of the Android app.
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    overflow: elide;
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <Drawing> icon;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <bool> small;
+    callback clicked;
+    property <color> ink: root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text;
+    height: root.small ? 34px : 44px;
+    min-width: row.preferred-width;
+    border-radius: root.small ? 12px : 18px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: root.primary ? Theme.accent : Theme.elevated;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    row := HorizontalLayout {
+        padding-left: root.small ? 14px : 20px;
+        padding-right: self.padding-left;
+        spacing: 8px;
+        alignment: center;
+        if root.icon.shape != "" || root.icon.lines != "": VerticalLayout {
+            alignment: center;
+            Icon { icon: root.icon; size: root.small ? 16px : 20px; tint: root.ink; }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.ink;
+            font-size: root.small ? 13px : 15px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        border-radius: parent.border-radius;
+        background: root.primary ? Theme.on-accent : Theme.text;
+        opacity: touch.pressed ? 0.14 : touch.has-hover ? 0.07 : 0;
+        animate opacity { duration: Theme.quick; }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <Drawing> icon;
+    in property <string> label;
+    in property <color> tint: Theme.text;
+    in property <length> size: 44px;
+    in property <bool> enabled: true;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: touch.has-hover && root.enabled ? root.tint.with-alpha(touch.pressed ? 18% : 10%) : transparent;
+    opacity: root.enabled ? 1 : 0.35;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Icon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; icon: root.icon; tint: root.tint; size: root.size * 0.5; }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+export component Field inherits Rectangle {
+    in property <string> hint;
+    in property <Drawing> icon: Icons.search;
+    in-out property <string> text <=> input.text;
+    in property <bool> secret;
+    callback edited(string);
+    callback accepted(string);
+    public function take-focus() { input.focus(); }
+    /// Starts from a text already there, to go on from its end.
+    public function begin(text: string) { input.text = text; input.focus(); input.set-selection-offsets(100000, 100000); }
+    height: 44px;
+    min-width: 180px;
+    border-radius: 14px;
+    background: Theme.card;
+    border-width: input.has-focus ? 1.5px : 0px;
+    border-color: Theme.accent;
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 6px; spacing: 10px;
+        if root.icon.shape != "" || root.icon.lines != "": VerticalLayout { alignment: center; Icon { icon: root.icon; size: 18px; tint: Theme.muted; } }
+        Rectangle {
+            clip: true;
+            horizontal-stretch: 1;
+            Text {
+                visible: input.text == "";
+                x: 0; width: 100%; height: 100%;
+                text: root.hint; color: Theme.muted; font-size: 14px;
+                vertical-alignment: center; overflow: elide;
+            }
+            input := TextInput {
+                x: 0; width: 100%; height: 100%;
+                single-line: true;
+                input-type: root.secret ? InputType.password : InputType.text;
+                color: Theme.text;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on-accent;
+                font-size: 14px;
+                vertical-alignment: center;
+                accessible-role: text-input;
+                accessible-label: root.hint;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                visible: input.text != "";
+                size: 32px; icon: Icons.close; label: "Clear"; tint: Theme.muted;
+                clicked => { input.text = ""; root.edited(""); input.focus(); }
+            }
+        }
+    }
+}
+
+// Shows a state; whoever holds it does the clicking.
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    width: 46px; height: 28px;
+    border-radius: 14px;
+    background: root.on ? Theme.accent : Theme.elevated;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: root.on ? 21px : 3px; y: 3px;
+        width: 22px; height: 22px; border-radius: 11px;
+        background: root.on ? Theme.on-accent : Theme.muted;
+        animate x { duration: Theme.quick; easing: ease-out; }
+    }
+}
+
+export component Segments inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    callback picked(int);
+    height: 40px;
+    border-radius: self.height / 2;
+    background: Theme.card;
+    HorizontalLayout {
+        padding: 4px; spacing: 2px;
+        for o[i] in root.options: Rectangle {
+            border-radius: self.height / 2;
+            background: i == root.current ? Theme.accent : t.has-hover ? Theme.hover : transparent;
+            accessible-role: tab;
+            accessible-label: o;
+            accessible-action-default => { root.picked(i); }
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 16px;
+                Text { text: o; color: i == root.current ? Theme.on-accent : Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
+            }
+            t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); } }
+        }
+    }
+}
+
+export component Tag inherits Rectangle {
+    in property <string> text;
+    height: 26px;
+    border-radius: 13px;
+    background: Theme.elevated;
+    HorizontalLayout {
+        padding-left: 11px; padding-right: 11px;
+        Text { text: root.text; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+    }
+}
+
+// Three dots that breathe, only while something is loading.
+export component Busy inherits HorizontalLayout {
+    in property <color> tint: Theme.muted;
+    spacing: 7px;
+    alignment: center;
+    for i in 3: Rectangle {
+        width: 8px; height: 8px;
+        border-radius: 4px;
+        background: root.tint;
+        opacity: 0.35 + 0.65 * abs(sin(360deg * mod(animation-tick() / 1.4s - i * 0.15, 1) / 2));
+    }
+}
+
+// How much is done, as a ring; a faint one while waiting.
+export component Ring inherits Rectangle {
+    in property <float> part;
+    in property <length> size: 20px;
+    property <angle> to: 360deg * clamp(root.part, 0, 0.999);
+    width: root.size; height: root.size;
+    Rectangle { border-radius: root.size / 2; border-width: 2px; border-color: Theme.elevated; }
+    if root.part > 0: Path {
+        width: 100%; height: 100%;
+        viewbox-width: 20; viewbox-height: 20;
+        stroke: Theme.accent; stroke-width: 2px; stroke-line-cap: round;
+        MoveTo { x: 10; y: 1; }
+        ArcTo { x: 10 + 9 * sin(root.to); y: 10 - 9 * cos(root.to); radius-x: 9; radius-y: 9; large-arc: root.part > 0.5; sweep: true; }
+    }
+}
+
+export component Notice inherits VerticalLayout {
+    in property <Drawing> icon: Icons.book;
+    in property <string> title;
+    in property <string> body;
+    in property <string> action;
+    in property <bool> busy;
+    callback clicked;
+    alignment: center;
+    spacing: 10px;
+    padding: 24px;
+    if !root.busy: HorizontalLayout { alignment: center; Icon { icon: root.icon; size: 40px; tint: Theme.muted; } }
+    if root.busy: Busy { }
+    if root.title != "": Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; }
+    if root.body != "": HorizontalLayout {
+        Rectangle { horizontal-stretch: 1; }
+        Text { text: root.body; max-width: 460px; horizontal-stretch: 100; color: Theme.muted; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if root.action != "": HorizontalLayout { alignment: center; padding-top: 8px; Button { text: root.action; primary: true; clicked => { root.clicked(); } } }
+}
+
+export component CoverCard inherits Rectangle {
+    in property <Card> card;
+    callback clicked;
+    property <length> cover-height: self.width * 1.5;
+    accessible-role: button;
+    accessible-label: card.title;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        y: 0;
+        height: root.cover-height;
+        border-radius: 12px;
+        background: root.card.ready ? transparent : Theme.card;
+        if !root.card.ready: Text { text: root.card.letter; color: Theme.muted; font-size: 34px; font-weight: 600; }
+        if root.card.ready: Image { width: 100%; height: 100%; source: root.card.cover; image-fit: fill; }
+        Rectangle {
+            border-radius: 12px;
+            background: #ffffff;
+            opacity: touch.pressed ? 0.16 : touch.has-hover ? 0.09 : 0;
+            animate opacity { duration: Theme.quick; }
+        }
+        if root.card.badge != "": Rectangle {
+            x: 8px; y: 8px;
+            width: max(24px, badge-text.preferred-width + 14px); height: 24px;
+            border-radius: 12px;
+            background: Theme.accent;
+            badge-text := Text { text: root.card.badge; color: Theme.on-accent; font-size: 12px; font-weight: 700; }
+        }
+        if root.card.kept: Rectangle {
+            x: parent.width - 34px; y: 8px; width: 26px; height: 26px; border-radius: 13px;
+            background: #000000b0;
+            Icon { icon: Icons.heart-solid; size: 14px; tint: white; }
+        }
+    }
+    // How many lines the title takes, for what a list writes under it.
+    out property <int> title-lines: words.preferred-width > self.width ? 2 : 1;
+    words := Text { visible: false; text: root.card.title; font-size: 14px; }
+    Text {
+        y: root.cover-height + 8px;
+        width: 100%; height: 38px;
+        text: root.card.title;
+        color: Theme.text;
+        font-size: 14px;
+        wrap: word-wrap;
+        overflow: elide;
+        vertical-alignment: top;
+    }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// Wide grid: as many columns as fit, only the rows on screen exist.
+export component CoverGrid inherits Rectangle {
+    in property <[GridRow]> rows;
+    in property <bool> more;
+    callback opened(int);
+    callback near-end;
+    in-out property <length> scroll <=> list.content-y;
+    property <length> gap: round(20px / 1phx) * 1phx;
+    in property <length> cell;
+    property <length> row-height: root.cell * 1.5 + 66px;
+    // A first page too short to fill the window is already at the end when the list appears, and nobody could
+    // scroll it: only what changes is noticed, so it becomes true a moment later.
+    property <bool> settled;
+    Timer { interval: 50ms; running: !root.settled; triggered => { root.settled = true; } }
+    property <bool> at-end: root.settled && root.more && list.content-height + list.content-y < list.visible-height * 2;
+    changed at-end => { if root.at-end { root.near-end(); } }
+    list := ListView {
+        width: 100%; height: 100%;
+        for row in root.rows: Rectangle {
+            height: root.row-height;
+            for c[i] in row.cells: CoverCard {
+                x: i * (root.cell + root.gap);
+                y: 0;
+                width: root.cell;
+                height: root.row-height - 16px;
+                card: c;
+                clicked => { root.opened(c.id); }
+            }
+        }
+    }
+}
+
+export component Sheet inherits Rectangle {
+    in property <length> sheet-width: 480px;
+    /// For what changes size while in use: it grows downwards and nothing moves under the mouse.
+    in property <bool> from-top;
+    property <length> top: max(24px, round(root.height / 1px * 0.09) * 1px);
+    callback dismissed;
+    background: #00000099;
+    TouchArea { clicked => { root.dismissed(); } scroll-event => { accept } }
+    Rectangle {
+        y: root.from-top ? root.top : (parent.height - self.height) / 2;
+        width: min(root.sheet-width, root.width - 48px);
+        height: min(content.preferred-height, root.height - (root.from-top ? 2 * root.top : 48px));
+        border-radius: 26px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.outline;
+        TouchArea { }
+        content := VerticalLayout { padding: 26px; spacing: 14px; @children }
+    }
+}

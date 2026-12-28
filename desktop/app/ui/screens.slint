@@ -1,0 +1,931 @@
+import { ShelfUi, CategoryChips } from "categories.slint";
+import { ListView } from "std-widgets.slint";
+import { TrackUi } from "tracking.slint";
+import { LangUi, LanguageButton } from "languages.slint";
+import { Theme, Icon } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
+import { Backend, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow, FilterRow, FilterCell, MigrateUi } from "backend.slint";
+
+export component Header inherits HorizontalLayout {
+    in property <string> title;
+    in property <bool> back;
+    height: 72px;
+    padding-left: root.back ? 18px : 32px;
+    padding-right: 32px;
+    spacing: 12px;
+    if root.back: VerticalLayout { alignment: center; IconButton { icon: Icons.back; label: "Back"; clicked => { Backend.back(); } } }
+    Text {
+        text: root.title; color: Theme.text; font-size: root.back ? 22px : 28px; font-weight: 700;
+        vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 60px;
+    }
+    @children
+}
+
+export component Mid inherits VerticalLayout { alignment: center; @children }
+
+// A button that says what is chosen and opens the other choices.
+component Choice inherits Button {
+    in property <[string]> options;
+    in property <int> current;
+    in property <string> mark; // beside the chosen one
+    callback picked(int);
+    small: true;
+    clicked => { menu.show(); }
+    menu := PopupWindow {
+        y: root.height + 6px; width: 230px; height: options-list.preferred-height;
+        Rectangle {
+            border-radius: 18px; background: Theme.elevated; border-width: 1px; border-color: Theme.outline;
+            options-list := VerticalLayout {
+                padding: 6px;
+                for o[i] in root.options: Rectangle {
+                    height: 40px; border-radius: 12px;
+                    background: i == root.current ? Theme.text.with-alpha(10%) : ot.has-hover ? Theme.hover : transparent;
+                    accessible-role: button; accessible-label: o;
+                    accessible-action-default => { root.picked(i); menu.close(); }
+                    HorizontalLayout {
+                        padding-left: 14px; padding-right: 12px;
+                        Text { text: o; color: Theme.text; font-size: 14px; font-weight: i == root.current ? 600 : 400; vertical-alignment: center; horizontal-stretch: 1; }
+                        if i == root.current: Text { text: root.mark; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                    }
+                    ot := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); menu.close(); } }
+                }
+            }
+        }
+    }
+}
+
+component FeedLine inherits Rectangle {
+    in property <FeedRow> item;
+    border-radius: 16px;
+    background: ft.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: item.title + ", " + item.line;
+    accessible-action-default => { Backend.resume(root.item.id, root.item.chapter); }
+    ft := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.resume(root.item.id, root.item.chapter); } }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 10px; spacing: 16px;
+        Mid {
+            horizontal-stretch: 0;
+            Rectangle {
+                width: 52px; height: 78px; border-radius: 9px; background: Theme.elevated; clip: true;
+                if !root.item.ready: Text { text: root.item.letter; color: Theme.muted; font-size: 20px; font-weight: 600; }
+                if root.item.ready: Image { width: 100%; height: 100%; source: root.item.cover; image-fit: cover; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 3px; horizontal-stretch: 1;
+            Label { text: root.item.title; font-size: 16px; font-weight: 600; }
+            Label { text: root.item.line; font-size: 14px; color: root.item.fresh ? Theme.text : Theme.muted; }
+            Label { text: root.item.note; color: Theme.muted; font-size: 13px; }
+        }
+        Mid { horizontal-stretch: 0; IconButton { size: 40px; icon: Icons.info; tint: Theme.muted; label: "Open series"; clicked => { Backend.open-manga(root.item.id); } } }
+        if Backend.library-page == 2: Mid { horizontal-stretch: 0; IconButton { size: 40px; icon: Icons.close; tint: Theme.muted; label: "Remove from history"; clicked => { Backend.forget(root.item.id); } } }
+    }
+}
+
+component FeedScreen inherits VerticalLayout {
+    property <bool> news: Backend.library-page == 1;
+    Header {
+        back: true;
+        title: root.news ? "Updates" : "History";
+        if root.news: Mid { horizontal-stretch: 0; Button { small: true; icon: Backend.checking ? Icons.close : Icons.refresh; text: Backend.checking ? "Stop" : "Check now"; clicked => { if Backend.checking { Backend.stop-check(); } else { Backend.check-library(); } } } }
+    }
+    if root.news: VerticalLayout {
+        padding-left: 32px; padding-right: 32px; padding-bottom: 12px; spacing: 6px;
+        Text { text: Backend.check-text; color: Theme.muted; font-size: 14px; }
+        if Backend.checking: Rectangle {
+            height: 4px; border-radius: 2px; background: Theme.elevated;
+            Rectangle { x: 0; width: parent.width * Backend.check-part; border-radius: 2px; background: Theme.accent; }
+        }
+        if Backend.check-failed != "": Text { text: Backend.check-failed; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+    }
+    if Backend.feed.length == 0: Notice {
+        vertical-stretch: 1;
+        icon: root.news ? Icons.updates : Icons.history;
+        title: root.news ? (Backend.anime ? "No new episodes" : "No new chapters") : Backend.anime ? "Nothing watched yet" : "Nothing read yet";
+        body: root.news ? "What comes out in the series of your library shows up here." : Backend.anime ? "Episodes you watch will show up here." : "Chapters you read will show up here.";
+    }
+    if Backend.feed.length > 0: HorizontalLayout {
+        padding-left: 20px; vertical-stretch: 1;
+        ListView { for f in Backend.feed: Rectangle { height: 98px; FeedLine { x: 0; y: 0; height: 94px; width: parent.width - 24px; item: f; } } }
+    }
+}
+
+component LibraryGrid inherits VerticalLayout {
+    Header {
+        title: "Library";
+        Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } }
+        Mid { Field { width: 300px; hint: "Search your library"; init => { self.text = Backend.library-words; } edited(t) => { Backend.library-search(t); } } }
+    }
+    HorizontalLayout {
+        padding-left: 32px; padding-right: 32px; padding-bottom: 16px; spacing: 10px;
+        if Backend.library-size > 0: Choice {
+            property <[string]> names: Backend.anime ? ["Everything", "Watching", "Unwatched", "Downloaded", "Completed"] : ["Everything", "Reading", "Unread", "Downloaded", "Completed"];
+            horizontal-stretch: 0; icon: Icons.down; text: self.names[Backend.library-filter]; options: self.names; current: Backend.library-filter;
+            picked(i) => { Backend.library-pick-filter(i); }
+        }
+        if Backend.library-size > 0: Choice {
+            property <[string]> names: [Backend.anime ? "Last watched" : "Last read", "Title", Backend.anime ? "Unwatched episodes" : "Unread chapters", Backend.anime ? "Latest episode" : "Latest chapter", "Date added"];
+            horizontal-stretch: 0; icon: Icons.sort; text: self.names[Backend.library-sort]; options: self.names; current: Backend.library-sort;
+            mark: Backend.library-sort == 1 ? (Backend.library-up ? "A to Z" : "Z to A") : Backend.library-up ? "Lowest first" : "Highest first";
+            picked(i) => { Backend.library-pick-sort(i); }
+        }
+        if Backend.library-size > 0: Button {
+            small: true; horizontal-stretch: 0; icon: Icons.tag; accessible-label: "Categories";
+            text: root.width > 860px ? "Categories" : "";
+            clicked => { ShelfUi.manage(); }
+        }
+        if Backend.library-size > 0: Button {
+            small: true; horizontal-stretch: 0; icon: Icons.migrate; accessible-label: "Move series to another source";
+            text: root.width > 1010px ? "Migrate" : "";
+            clicked => { MigrateUi.many(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button { small: true; horizontal-stretch: 0; icon: Icons.updates; primary: Backend.updates-new > 0; text: Backend.updates-new > 0 ? "Updates · " + Backend.updates-new : "Updates"; clicked => { Backend.library-open-page(1); } }
+        Button { small: true; horizontal-stretch: 0; icon: Icons.history; text: "History"; clicked => { Backend.library-open-page(2); } }
+    }
+    if Backend.library-size > 0 && ShelfUi.chips.length > 0: CategoryChips { }
+    if Backend.library-size == 0: Notice {
+        vertical-stretch: 1;
+        icon: Icons.library;
+        title: "Nothing here yet";
+        body: "Series you add from Explore will show up here.";
+        action: "Open Explore";
+        clicked => { Backend.go-tab(1); }
+    }
+    if Backend.library-size > 0 && Backend.library-shown == 0: Notice { vertical-stretch: 1; icon: Icons.search; title: ShelfUi.chosen != 0 && Backend.library-words == "" && Backend.library-filter == 0 ? "No series in this category" : Backend.library-filter == 0 ? "No series match this search" : "No series like this"; }
+    if Backend.library-shown > 0: HorizontalLayout {
+        padding-left: 32px;
+        vertical-stretch: 1;
+        CoverGrid {
+            rows: Backend.library;
+            cell: Backend.cell;
+            opened(id) => { Backend.open-manga(id); }
+        }
+    }
+}
+
+export component LibraryScreen inherits Rectangle {
+    if Backend.library-page == 0: LibraryGrid { width: 100%; height: 100%; }
+    if Backend.library-page > 0: FeedScreen { width: 100%; height: 100%; }
+}
+
+// The logo of an extension, asked for when its row comes on screen; a piece of a puzzle without one.
+export component ExtIcon inherits Rectangle {
+    in property <string> pkg;
+    in property <image> icon;
+    in property <bool> ready;
+    function ask() { if root.pkg != "" && !root.ready { Backend.want-icon(root.pkg); } }
+    // As `icons.rs` makes them.
+    width: 40px; height: 40px; border-radius: 10px;
+    background: root.ready ? transparent : Theme.elevated;
+    init => { root.ask(); }
+    changed pkg => { root.ask(); }
+    if root.ready: Image { width: 100%; height: 100%; source: root.icon; }
+    if !root.ready: Icon { icon: Icons.puzzle; size: 20px; tint: Theme.muted; }
+}
+component SourceRow inherits Rectangle {
+    in property <SourceItem> item;
+    height: 72px;
+    border-radius: 20px;
+    background: Theme.card;
+    accessible-role: button;
+    accessible-label: item.name;
+    accessible-action-default => { Backend.open-source(root.item.id); }
+    Rectangle { border-radius: 20px; background: t.has-hover ? Theme.hover : transparent; }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 18px; spacing: 14px;
+        Mid { ExtIcon { pkg: root.item.pkg; icon: root.item.icon; ready: root.item.has-icon; } }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Label { text: root.item.name; font-size: 16px; font-weight: 600; }
+            Label { text: root.item.info; color: Theme.muted; font-size: 13px; }
+        }
+        Rectangle { width: root.item.settings ? 66px : 26px; }
+        Mid { Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.open-source(root.item.id); } }
+    IconButton {
+        x: parent.width - (root.item.settings ? 126px : 86px); y: (parent.height - self.height) / 2;
+        size: 40px; icon: root.item.pinned ? Icons.heart-solid : Icons.heart; tint: root.item.pinned ? Theme.accent : Theme.muted;
+        label: root.item.pinned ? "Remove from favourites" : "Keep at the top";
+        clicked => { Backend.pin-source(root.item.id); }
+    }
+    if root.item.settings: IconButton {
+        x: parent.width - 86px; y: (parent.height - self.height) / 2;
+        size: 40px; icon: Icons.settings; tint: Theme.muted; label: "Settings of " + root.item.name;
+        clicked => { Backend.open-settings(root.item.id); }
+    }
+}
+
+component ExtRow inherits Rectangle {
+    in property <ExtItem> item;
+    HorizontalLayout {
+        padding-right: 32px;
+        Rectangle {
+            y: 0; height: 64px;
+            border-radius: 18px;
+            background: Theme.card;
+            HorizontalLayout {
+                padding-left: 14px; padding-right: 14px; spacing: 14px;
+                Mid { ExtIcon { pkg: root.item.pkg; icon: root.item.icon; ready: root.item.has-icon; } }
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                    Label { text: root.item.name; font-size: 15px; font-weight: 600; }
+                    Label { text: root.item.info; color: Theme.muted; font-size: 13px; }
+                }
+                if root.item.nsfw: Mid { Tag { text: "18+"; } }
+                if root.item.busy: Mid { width: 90px; Busy { } }
+                if !root.item.busy && root.item.update: Mid { Button { small: true; primary: true; text: "Update"; clicked => { Backend.install(root.item.pkg); } } }
+                if !root.item.busy && root.item.installed: Mid { Button { small: true; danger: true; text: "Remove"; clicked => { Backend.uninstall(root.item.pkg); } } }
+                if !root.item.busy && !root.item.installed: Mid { Button { small: true; text: "Install"; clicked => { Backend.install(root.item.pkg); } } }
+            }
+        }
+    }
+}
+
+component FoundHead inherits HorizontalLayout {
+    in property <FindRow> found;
+    spacing: 10px;
+    Mid { horizontal-stretch: 0; ExtIcon { pkg: root.found.pkg; icon: root.found.icon; ready: root.found.has-icon; } }
+    Text { text: root.found.name; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; }
+    Text { text: root.found.info; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+    if root.found.busy: Mid { horizontal-stretch: 0; Busy { } }
+    Text { text: root.found.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+}
+
+export component FoundRow inherits Rectangle {
+    in property <FindRow> found;
+    in property <int> index;
+    in property <bool> fixed; // the name of the source opens nothing
+    callback opened(int);
+    if root.fixed: HorizontalLayout {
+        x: 0; y: 0; height: 44px; width: parent.width - 24px; padding-left: 12px; padding-right: 12px; spacing: 10px;
+        FoundHead { found: root.found; }
+    }
+    if !root.fixed: Rectangle {
+        x: 0; y: 0; height: 44px; width: parent.width - 24px; border-radius: 14px;
+        background: ht.has-hover ? Theme.hover : transparent;
+        accessible-role: button; accessible-label: "Open " + root.found.name; accessible-action-default => { Backend.find-more(root.index); }
+        ht := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.find-more(root.index); } }
+        HorizontalLayout {
+            padding-left: 12px; padding-right: 12px; spacing: 10px;
+            FoundHead { found: root.found; }
+            Mid { horizontal-stretch: 0; Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
+        }
+    }
+    for c[i] in root.found.cards: CoverCard {
+        visible: i < Backend.columns;
+        x: 12px + i * (Backend.cell + round(20px / 1phx) * 1phx); y: 50px;
+        width: Backend.cell; height: Backend.cell * 1.5 + 50px;
+        card: c;
+        clicked => { root.opened(i); }
+    }
+}
+
+export component ExploreScreen inherits VerticalLayout {
+    private property <bool> menu;
+    Header {
+        title: "Explore";
+        Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } }
+        Mid { Segments { options: ["Sources", "Extensions"]; current: Backend.explore-tab; picked(i) => { Backend.explore-tab = i; if i == 1 { Backend.ext-refresh(); } else { Backend.find-seen(); } } } }
+        if Backend.explore-tab == 1 && Backend.ext-updates > 1: Mid { Button { small: true; primary: true; text: "Update all · " + Backend.ext-updates; clicked => { Backend.update-all(); } } }
+        if Backend.explore-tab == 1: Mid { IconButton { icon: Icons.add; label: "Add repository"; clicked => { Backend.repo-sheet = 1; } } }
+    }
+    if Backend.explore-tab == 0 && Backend.sources.length == 0 && LangUi.hidden > 0: Notice {
+        vertical-stretch: 1;
+        icon: Icons.globe;
+        title: "No source in these languages";
+        body: LangUi.hidden == 1 ? "One installed source is in a language that is turned off." : LangUi.hidden + " installed sources are in languages that are turned off.";
+        action: "Choose languages";
+        clicked => { LangUi.show(false); }
+    }
+    if Backend.explore-tab == 0 && Backend.sources.length == 0 && LangUi.hidden <= 0: Notice {
+        vertical-stretch: 1;
+        icon: Icons.puzzle;
+        title: Backend.anime ? "No anime extensions yet" : "No manga extensions yet";
+        body: "Sumika ships without sources. Add an extension repository you trust, then install the extensions you want.";
+        action: Backend.repo-count == 0 ? "Add repository" : "Open Extensions";
+        clicked => { if Backend.repo-count == 0 { Backend.repo-sheet = 1; } else { Backend.explore-tab = 1; Backend.ext-refresh(); } }
+    }
+    if Backend.explore-tab == 0 && Backend.sources.length > 0: HorizontalLayout {
+        padding-left: 32px; padding-right: 32px; padding-bottom: 16px; spacing: 12px;
+        all := Field {
+            hint: Backend.anime ? "Search in all anime sources" : "Search in all manga sources"; horizontal-stretch: 1;
+            init => { self.text = Backend.find-words; }
+            property <string> words: Backend.find-words;
+            changed words => { if self.words == "" { self.text = ""; } }
+            accepted(t) => { Backend.find(t); }
+            edited(t) => { if t == "" { Backend.find(""); } }
+        }
+        if LangUi.sources-many: LanguageButton { offers: false; }
+    }
+    if Backend.explore-tab == 0 && Backend.find-words != "": HorizontalLayout {
+        padding-left: 20px; vertical-stretch: 1;
+        ListView {
+            for r[i] in Backend.find-rows: FoundRow { height: r.cards.length > 0 ? 50px + Backend.cell * 1.5 + 66px : 52px; found: r; index: i; opened(n) => { Backend.find-open(i, n); } }
+        }
+    }
+    if Backend.explore-tab == 0 && Backend.find-words == "" && Backend.sources.length > 0: src := Flickable {
+        vertical-stretch: 1;
+        property <int> across: max(1, floor((self.width - 48px) / 336px));
+        property <length> tile: (self.width - 64px + 16px) / self.across - 16px;
+        content-height: ceil(Backend.sources.length / self.across) * 88px + 16px;
+        for s[i] in Backend.sources: SourceRow {
+            x: 32px + mod(i, src.across) * (src.tile + 16px);
+            y: floor(i / src.across) * 88px;
+            width: src.tile;
+            item: s;
+        }
+    }
+    if Backend.explore-tab == 1 && Backend.repo-count == 0 && Backend.extensions.length == 0: Notice {
+        vertical-stretch: 1;
+        icon: Icons.repository;
+        title: "No repositories yet";
+        body: "Paste the link of an extension repository you trust. Extensions stay inside Sumika: nothing is installed in Windows.";
+        action: "Add repository";
+        clicked => { Backend.repo-sheet = 1; }
+    }
+    if Backend.explore-tab == 1 && (Backend.repo-count > 0 || Backend.extensions.length > 0): VerticalLayout {
+        vertical-stretch: 1;
+        HorizontalLayout {
+            padding-left: 32px; padding-right: 32px; padding-bottom: 14px; spacing: 12px;
+            Field { hint: "Search extensions"; horizontal-stretch: 1; edited(t) => { Backend.ext-search(t); } }
+            if LangUi.offers-many: LanguageButton { offers: true; }
+        }
+        if Backend.ext-error != "": HorizontalLayout {
+            padding-left: 32px; padding-right: 32px; padding-bottom: 14px; spacing: 12px;
+            Text { text: Backend.ext-error; color: Theme.danger; font-size: 14px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+            Button { small: true; text: "Try again"; clicked => { Backend.ext-refresh(); } }
+        }
+        if Backend.extensions.length == 0: Notice { vertical-stretch: 1; busy: Backend.ext-loading; icon: Icons.search; title: Backend.ext-loading ? "" : "No extension found"; }
+        if Backend.extensions.length > 0: HorizontalLayout {
+            padding-left: 32px; vertical-stretch: 1;
+            ListView { for e in Backend.extensions: ExtRow { height: 74px; item: e; } }
+        }
+    }
+}
+
+component FilterChip inherits Rectangle {
+    in property <FilterCell> cell;
+    border-radius: 12px; height: 40px;
+    property <bool> on: cell.look == 1 || cell.look >= 3;
+    background: root.on ? Theme.accent : cell.look == 2 ? Theme.danger.with-alpha(20%) : ch.has-hover ? Theme.hover : Theme.elevated;
+    border-width: cell.look == 2 ? 1px : 0px; border-color: Theme.danger;
+    accessible-role: button; accessible-label: cell.name + ["", ", chosen", ", left out", ", downwards", ", upwards"][cell.look];
+    accessible-action-default => { Backend.filter-pick(root.cell.id); }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 12px; spacing: 6px;
+        Text { text: root.cell.name; color: root.on ? Theme.on-accent : root.cell.look == 2 ? Theme.danger : Theme.text; font-size: 14px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+        if root.cell.look > 0: Text { text: ["", "", "×", "↓", "↑"][root.cell.look]; color: root.on ? Theme.on-accent : Theme.danger; font-size: 14px; vertical-alignment: center; }
+    }
+    ch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.filter-pick(root.cell.id); } }
+}
+
+export component FilterSheet inherits Rectangle {
+    background: #00000080;
+    TouchArea { clicked => { Backend.filter-sheet = false; } scroll-event => { accept } }
+    Rectangle {
+        width: min(620px, root.width - 48px); height: min(720px, root.height - 48px);
+        border-radius: 24px; background: Theme.background; border-width: 1px; border-color: Theme.outline; clip: true;
+        TouchArea { }
+        VerticalLayout {
+            padding: 22px; padding-right: 12px; spacing: 14px;
+            HorizontalLayout {
+                padding-right: 10px; spacing: 10px;
+                Text { text: "Filters"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { small: true; text: "Reset"; enabled: Backend.filter-rows.length > 0; clicked => { Backend.filter-reset(); } }
+                Button { small: true; primary: true; text: "Apply"; enabled: Backend.filter-rows.length > 0; clicked => { Backend.filter-apply(); } }
+            }
+            if Backend.filter-rows.length == 0: Notice { vertical-stretch: 1; busy: Backend.filter-busy; icon: Icons.filter; title: ""; body: Backend.filter-error; }
+            if Backend.filter-rows.length > 0: ListView {
+                vertical-stretch: 1;
+                for f in Backend.filter-rows: Rectangle {
+                    height: f.kind == 0 ? note.preferred-height + 12px : f.kind == 1 ? 42px : f.kind == 3 ? 78px : f.kind == 2 ? 54px : 48px;
+                    property <length> room: parent.width - 14px;
+                    note := Text { visible: f.kind == 0; x: 0; y: 4px; width: parent.room; text: f.kind == 0 ? f.name : ""; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                    if f.kind == 1: Text { x: 0; y: 14px; width: parent.room; text: f.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                    if f.kind == 2: Rectangle {
+                        x: 0; y: 4px; width: parent.room; height: 46px; border-radius: 14px; background: gt.has-hover ? Theme.hover : Theme.card;
+                        accessible-role: button; accessible-label: f.name; accessible-action-default => { Backend.filter-pick(f.id); }
+                        HorizontalLayout {
+                            padding-left: 14px; padding-right: 14px; spacing: 10px;
+                            Text { text: f.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+                            Text { text: f.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                            Mid { horizontal-stretch: 0; Icon { icon: f.open ? Icons.down : Icons.chevron; size: 18px; tint: Theme.muted; } }
+                        }
+                        gt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.filter-pick(f.id); } }
+                    }
+                    if f.kind == 3: VerticalLayout {
+                        x: 0; width: parent.room; padding-top: 4px; spacing: 6px;
+                        Text { text: f.name; color: Theme.text; font-size: 15px; font-weight: 600; }
+                        Field { hint: ""; init => { self.text = f.note; } edited(t) => { Backend.filter-text(f.id, t); } accepted(t) => { Backend.filter-text(f.id, t); Backend.filter-apply(); } }
+                    }
+                    if f.kind == 4: Rectangle {
+                        x: 0; width: parent.room;
+                        for c[i] in f.cells: FilterChip { x: i * (parent.width + 8px) / 3; y: 4px; width: (parent.width - 16px) / 3; cell: c; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component CatalogScreen inherits Rectangle {
+    background: Theme.background;
+    TouchArea { }
+    VerticalLayout {
+        Header {
+            back: true;
+            title: Backend.catalog-title;
+            if Backend.catalog-mode < 2: Mid { Segments { options: Backend.catalog-latest ? ["Popular", "Latest"] : ["Popular"]; current: Backend.catalog-mode; picked(i) => { Backend.catalog-pick(i); } } }
+            Mid { Field { width: 300px; hint: "Search " + Backend.catalog-title; text <=> Backend.catalog-query; accepted(t) => { Backend.catalog-search(t); } edited(t) => { if t == "" { Backend.catalog-search(""); } } } }
+            Mid { horizontal-stretch: 0; Button { small: true; icon: Icons.filter; primary: Backend.filter-count > 0; text: Backend.filter-count > 0 ? "Filters · " + Backend.filter-count : "Filters"; clicked => { Backend.open-filters(); } } }
+            if Backend.catalog-source != "": Mid { IconButton { icon: Icons.settings; label: "Settings of " + Backend.catalog-title; clicked => { Backend.open-settings(Backend.catalog-source); } } }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            if Backend.catalog-error != "" && Backend.catalog-empty: Notice {
+                width: 100%; height: 100%;
+                icon: Icons.warning; title: Backend.is-check(Backend.catalog-error) ? "One step first" : "The source did not answer"; body: Backend.catalog-error;
+                action: Backend.is-check(Backend.catalog-error) ? "Open the check" : "Try again";
+                clicked => { if Backend.is-check(Backend.catalog-error) { Backend.open-check(Backend.catalog-error); } else { Backend.catalog-next(); } }
+            }
+            if Backend.catalog-error == "" && Backend.catalog-empty: Notice {
+                width: 100%; height: 100%;
+                busy: Backend.catalog-busy; icon: Icons.search;
+                title: Backend.catalog-busy ? "" : "Nothing here"; body: Backend.catalog-busy ? "" : Backend.catalog-mode == 2 ? "No series match this search." : "This source returned no titles.";
+            }
+            if !Backend.catalog-empty: CoverGrid {
+                x: 32px; width: parent.width - 32px; height: 100%;
+                rows: Backend.catalog;
+                more: Backend.catalog-more && !Backend.catalog-busy && Backend.catalog-error == "";
+                scroll <=> Backend.catalog-scroll;
+                cell: Backend.cell;
+                near-end => { Backend.catalog-next(); }
+                opened(i) => { Backend.catalog-open-item(i); }
+            }
+            if !Backend.catalog-empty && (Backend.catalog-busy || Backend.catalog-error != ""): Rectangle {
+                y: parent.height - self.height - 20px;
+                height: 44px; width: foot.preferred-width;
+                border-radius: 22px; background: Theme.card; border-width: 1px; border-color: Theme.outline;
+                foot := HorizontalLayout {
+                    padding-left: 20px; padding-right: Backend.catalog-error != "" ? 5px : 20px; spacing: 12px;
+                    if Backend.catalog-error == "": Busy { }
+                    if Backend.catalog-error != "": Text { text: Backend.catalog-error; color: Theme.text; vertical-alignment: center; }
+                    if Backend.catalog-error != "": Mid { Button { small: true; text: Backend.is-check(Backend.catalog-error) ? "Open the check" : "Try again"; clicked => { if Backend.is-check(Backend.catalog-error) { Backend.open-check(Backend.catalog-error); } else { Backend.catalog-next(); } } } }
+                }
+            }
+        }
+    }
+}
+
+component ChapterRow inherits Rectangle {
+    in property <ChapterItem> item;
+    accessible-role: button;
+    accessible-label: item.name;
+    accessible-action-default => { Backend.open-chapter(root.item.id); }
+    border-radius: 14px;
+    background: t.has-hover || tick.hovered || below.hovered || save.hovered ? Theme.hover : transparent;
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.open-chapter(root.item.id); } }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 10px; spacing: 4px;
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Label { text: root.item.name; font-size: 15px; font-weight: root.item.read ? 400 : 600; color: root.item.read ? Theme.muted : Theme.text; }
+            Label { text: root.item.info; color: Theme.muted; font-size: 13px; visible: self.text != ""; height: self.text == "" ? 0px : self.preferred-height; }
+        }
+        if root.item.progress != "": Text { text: root.item.progress; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        Mid {
+            below := IconButton {
+                opacity: t.has-hover || tick.hovered || self.hovered || save.hovered ? 1 : 0;
+                size: 38px; icon: Icons.done-all; label: Backend.series.anime ? "Mark this and older as seen" : "Mark this and older as read"; tint: Theme.muted;
+                clicked => { Backend.mark-below(root.item.id); }
+            }
+        }
+        Mid {
+            tick := IconButton {
+                opacity: root.item.read || t.has-hover || below.hovered || self.hovered || save.hovered ? 1 : 0;
+                size: 38px; icon: root.item.read ? Icons.check-circle : Icons.done; tint: Theme.muted;
+                label: Backend.series.anime ? (root.item.read ? "Mark as not seen" : "Mark as seen") : root.item.read ? "Mark as unread" : "Mark as read";
+                clicked => { Backend.mark-read(root.item.id, !root.item.read); }
+            }
+        }
+        Mid {
+            save := IconButton {
+                opacity: root.item.down > 0 || t.has-hover || below.hovered || tick.hovered || self.hovered ? 1 : 0.55;
+                size: 38px;
+                icon: root.item.down == 0 ? Icons.download : root.item.down == 3 ? Icons.downloaded : root.item.down == 4 ? Icons.error : self.hovered ? Icons.close : { shape: "", lines: "", solid: false };
+                tint: root.item.down == 3 ? Theme.accent : root.item.down == 4 ? Theme.danger : Theme.muted;
+                label: root.item.down == 0 ? "Download" : root.item.down == 3 ? "Saved: delete" : root.item.down == 4 ? "Not saved: try again" : "Cancel download";
+                clicked => { Backend.download(root.item.id); }
+                if (root.item.down == 1 || root.item.down == 2) && !save.hovered: Ring { x: 9px; y: 9px; part: root.item.down == 2 ? max(0.04, root.item.part) : 0; }
+            }
+        }
+    }
+}
+
+export component SeriesScreen inherits Rectangle {
+    background: Theme.background;
+    clip: true;
+    TouchArea { }
+    // The blurred cover, under a veil in the colour of the page.
+    if Backend.series.has-backdrop: Rectangle {
+        y: 0; height: min(360px, root.height * 0.5);
+        Image { width: 100%; height: 100%; source: Backend.series.backdrop; image-fit: fill; opacity: 0.55; }
+        Rectangle { background: @linear-gradient(180deg, Theme.background.with-alpha(35%) 0%, Theme.background 100%); }
+    }
+    property <length> side: root.width > 1100px ? 340px : 280px;
+    VerticalLayout {
+        Header {
+            back: true;
+            title: "";
+            if Backend.series-busy: Mid { Busy { tint: Theme.text; } }
+            Mid { IconButton { icon: Icons.tracking; label: "Tracking"; clicked => { TrackUi.show(); } } }
+            if Backend.series.favorite: Mid { IconButton { icon: Icons.migrate; label: "Move to another source"; clicked => { MigrateUi.one(); } } }
+            Mid { IconButton { icon: Icons.refresh; label: "Refresh"; enabled: !Backend.series-busy; clicked => { Backend.series-refresh(); } } }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: 32px; spacing: 32px;
+            info := Flickable {
+                width: root.side;
+                content-height: col.preferred-height;
+                interactive: false;
+                col := VerticalLayout {
+                    width: root.side;
+                    alignment: start; spacing: 14px; padding-bottom: 32px;
+                    Rectangle {
+                        height: 300px;
+                        Rectangle {
+                            x: 0; width: 200px; height: 300px; border-radius: 12px; background: Backend.series.ready ? transparent : Theme.card;
+                            if !Backend.series.ready: Text { text: Backend.series.letter; font-size: 44px; color: Theme.muted; font-weight: 600; }
+                            if Backend.series.ready: Image { width: 100%; height: 100%; source: Backend.series.cover; }
+                        }
+                    }
+                    Text { text: Backend.series.title; color: Theme.text; font-size: 24px; font-weight: 700; wrap: word-wrap; }
+                    VerticalLayout {
+                        spacing: 3px;
+                        if Backend.series.author != "": Text { text: Backend.series.author; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                        Text { text: Backend.series.source + (Backend.series.status != "" ? "  ·  " + Backend.series.status : ""); color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Button { primary: true; horizontal-stretch: 1; text: Backend.series.action; accessible-label: Backend.series.upcoming == "" ? self.text : self.text + ": " + Backend.series.upcoming; enabled: Backend.series.action != ""; clicked => { Backend.series-continue(); } }
+                        Rectangle {
+                            width: 44px; border-radius: 18px; background: Theme.elevated;
+                            IconButton {
+                                icon: Backend.series.favorite ? Icons.heart-solid : Icons.heart;
+                                label: Backend.series.favorite ? "Remove from library" : "Add to library";
+                                clicked => { Backend.series-favorite(); }
+                            }
+                        }
+                        if Backend.series.favorite: Rectangle {
+                            width: 44px; border-radius: 18px; background: Theme.elevated;
+                            IconButton { icon: Icons.tag; label: "Categories"; clicked => { ShelfUi.pick(); } }
+                        }
+                    }
+                    // Under the button, not in it: names of any length, and the buttons beside it stay in sight.
+                    if Backend.series.upcoming != "": Text { text: Backend.series.upcoming; color: Theme.muted; font-size: 13px; wrap: word-wrap; overflow: elide; max-height: 36px; }
+                    if Backend.series.description != "": Text { text: Backend.series.description; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+                    if Backend.series.tags.length > 0: Text { text: "Tags"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                    if Backend.series.tags.length > 0: FlexboxLayout { spacing: 8px; for t in Backend.series.tags: Tag { text: t; } }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                HorizontalLayout {
+                    padding-right: 32px; spacing: 12px;
+                    Text { text: Backend.series.anime ? (Backend.chapter-count == 0 ? "Episodes" : Backend.chapter-count == 1 ? "1 episode" : Backend.chapter-count + " episodes") : Backend.chapter-count == 0 ? "Chapters" : Backend.chapter-count == 1 ? "1 chapter" : Backend.chapter-count + " chapters"; color: Theme.text; font-size: 20px; font-weight: 600; }
+                    Text { text: Backend.series.unread; color: Theme.muted; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
+                    if Backend.chapter-count > 0: Mid {
+                        marks := IconButton {
+                            icon: Icons.check; label: "Mark all"; size: 38px;
+                            clicked => { all.show(); }
+                            all := PopupWindow {
+                                x: marks.width - self.width; y: marks.height + 6px;
+                                width: 220px; height: 92px;
+                                Rectangle {
+                                    border-radius: 18px; background: Theme.card; border-width: 1px; border-color: Theme.outline;
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        for o[i] in [Backend.series.anime ? "Mark all as watched" : "Mark all as read", Backend.series.anime ? "Mark all as unwatched" : "Mark all as unread"]: Rectangle {
+                                            height: 38px; border-radius: 10px; background: mt.has-hover ? Theme.hover : transparent;
+                                            accessible-role: button; accessible-label: o; accessible-action-default => { Backend.mark-all(i == 0); all.close(); }
+                                            Label { x: 12px; width: parent.width - 24px; text: o; vertical-alignment: center; }
+                                            mt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.mark-all(i == 0); all.close(); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if Backend.chapter-count > 0: Mid {
+                        many := IconButton {
+                            icon: Icons.download; label: "Download"; size: 38px;
+                            clicked => { choices.show(); }
+                            choices := PopupWindow {
+                                x: many.width - self.width; y: many.height + 6px;
+                                width: 240px; height: options.preferred-height;
+                                Rectangle {
+                                    border-radius: 18px; background: Theme.card; border-width: 1px; border-color: Theme.outline;
+                                    options := VerticalLayout {
+                                        padding: 8px;
+                                        for o[i] in [Backend.series.anime ? "Next episode" : "Next chapter", Backend.series.anime ? "Next 5 episodes" : "Next 5 chapters", Backend.series.anime ? "All unwatched" : "All unread", "Everything", "Delete downloaded"]: Rectangle {
+                                            property <bool> can: i < 4 || Backend.series-saved > 0;
+                                            height: 38px; border-radius: 10px;
+                                            background: ct.has-hover && self.can ? Theme.hover : transparent;
+                                            opacity: self.can ? 1 : 0.45;
+                                            accessible-role: button; accessible-label: o; accessible-enabled: self.can;
+                                            accessible-action-default => { if self.can { Backend.download-many(i); choices.close(); } }
+                                            Label { x: 12px; width: parent.width - 24px; text: o; vertical-alignment: center; color: i == 4 ? Theme.danger : Theme.text; }
+                                            ct := TouchArea { enabled: parent.can; mouse-cursor: MouseCursor.pointer; clicked => { Backend.download-many(i); choices.close(); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if Backend.series-error != "": HorizontalLayout {
+                    padding-right: 32px;
+                    Rectangle {
+                        border-radius: 14px; background: Theme.card;
+                        HorizontalLayout {
+                            padding: 14px; spacing: 12px;
+                            Text { text: Backend.series-error; color: Theme.danger; font-size: 14px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                            Mid { Button { small: true; text: Backend.is-check(Backend.series-error) ? "Open the check" : "Try again"; clicked => { if Backend.is-check(Backend.series-error) { Backend.open-check(Backend.series-error); } else { Backend.series-refresh(); } } } }
+                        }
+                    }
+                }
+                if Backend.chapter-count == 0: Notice {
+                    vertical-stretch: 1;
+                    busy: Backend.series-busy;
+                    title: Backend.series-busy || Backend.series-error != "" ? "" : Backend.series.anime ? "No episodes" : "No chapters";
+                    body: Backend.series-busy || Backend.series-error != "" ? "" : Backend.series.anime ? "This source has no episodes for this series." : "This source has no chapters for this series.";
+                }
+                if Backend.chapter-count > 0: ListView {
+                    vertical-stretch: 1;
+                    content-y <=> Backend.chapters-scroll;
+                    for c in Backend.chapters: Rectangle { height: 60px; ChapterRow { x: 0; width: parent.width - 24px; item: c; } }
+                }
+            }
+        }
+    }
+}
+
+component DownloadRow inherits Rectangle {
+    in property <DownRow> item;
+    border-radius: 14px;
+    background: open.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: item.title + ", " + item.info;
+    accessible-action-default => { Backend.open-manga(root.item.series); }
+    open := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.open-manga(root.item.series); } }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 10px; spacing: 14px;
+        Mid {
+            Rectangle {
+                width: 22px; height: 22px;
+                if root.item.state == 1 || root.item.state == 2: Ring { part: root.item.state == 2 ? max(0.04, root.item.part) : 0; }
+                if root.item.state == 3: Icon { icon: Icons.downloaded; tint: Theme.accent; }
+                if root.item.state == 4: Icon { icon: Icons.error; tint: Theme.danger; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Label { text: root.item.title; font-size: 15px; font-weight: 600; }
+            Label { text: root.item.info; color: Theme.muted; font-size: 13px; }
+            if root.item.state == 4: Text { text: root.item.note; color: Theme.danger; font-size: 13px; wrap: word-wrap; overflow: elide; max-height: 36px; }
+        }
+        if root.item.kind == 1 && root.item.state != 4: Text { text: root.item.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        if root.item.state == 4: Mid { Button { small: true; text: Backend.is-check(root.item.note) ? "Open the check" : "Try again"; clicked => { if Backend.is-check(root.item.note) { Backend.open-check(root.item.note); } else { Backend.download-retry(root.item.id); } } } }
+        if root.item.kind == 1: Mid { IconButton { size: 38px; icon: Icons.close; tint: Theme.muted; label: "Cancel"; clicked => { Backend.download-cancel(root.item.id); } } }
+        if root.item.kind == 2: Mid { IconButton { size: 38px; icon: Icons.delete; tint: Theme.muted; label: "Delete what is saved"; clicked => { Backend.download-delete(root.item.series); } } }
+    }
+}
+
+export component DownloadsScreen inherits VerticalLayout {
+    Header {
+        title: "Downloads";
+        if Backend.downloads-failed > 0: Mid { horizontal-stretch: 0; Button { small: true; icon: Icons.refresh; text: "Try failed again"; clicked => { Backend.download-retry-all(); } } }
+        if Backend.downloads-waiting + Backend.downloads-failed > 1: Mid { horizontal-stretch: 0; Button { small: true; danger: true; text: "Cancel all"; clicked => { Backend.download-cancel-all(); } } }
+        if Backend.downloads-waiting > 0 || Backend.downloads-paused: Mid { horizontal-stretch: 0;
+            Button { small: true; primary: Backend.downloads-paused; icon: Backend.downloads-paused ? Icons.play : Icons.pause; text: Backend.downloads-paused ? "Resume" : "Pause"; clicked => { Backend.download-pause(); } }
+        }
+    }
+    HorizontalLayout { padding-left: 32px; padding-right: 32px; padding-bottom: 12px; Label { text: Backend.downloads-space; color: Theme.muted; } }
+    if Backend.downloads-trouble != "": HorizontalLayout {
+        padding-left: 32px; padding-right: 32px; padding-bottom: 12px;
+        Rectangle {
+            border-radius: 14px; background: Theme.card;
+            HorizontalLayout { padding: 14px; Text { text: Backend.downloads-trouble; color: Theme.danger; font-size: 14px; wrap: word-wrap; } }
+        }
+    }
+    if Backend.downloads.length == 0: Notice {
+        vertical-stretch: 1;
+        icon: Icons.download;
+        title: "Nothing saved yet";
+        body: "Use the download button beside a chapter or an episode: it opens from this PC, also without network.";
+    }
+    if Backend.downloads.length > 0: HorizontalLayout {
+        padding-left: 32px; vertical-stretch: 1;
+        ListView {
+            for d in Backend.downloads: Rectangle {
+                height: d.kind == 0 ? 48px : d.state == 4 ? 92px : 64px;
+                if d.kind == 0: Text { x: 0; y: 16px; text: d.title; color: Theme.text; font-size: 16px; font-weight: 600; }
+                if d.kind != 0: DownloadRow { x: 0; width: parent.width - 24px; item: d; }
+            }
+        }
+    }
+}
+
+export component QuestionSheet inherits Sheet {
+    dismissed => { Backend.question = ""; }
+    Text { text: Backend.question; color: Theme.text; font-size: 22px; font-weight: 700; wrap: word-wrap; }
+    Text { text: Backend.question-body; color: Theme.muted; font-size: 14px; wrap: word-wrap; overflow: elide; max-height: 160px; }
+    HorizontalLayout {
+        alignment: end; spacing: 10px; padding-top: 6px;
+        Button { text: "Keep"; clicked => { Backend.question = ""; } }
+        Button { danger: true; text: Backend.question-action; clicked => { Backend.question-yes(); } }
+    }
+}
+
+component Line inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> hint;
+    spacing: 16px;
+    VerticalLayout {
+        alignment: center; spacing: 2px; horizontal-stretch: 1;
+        Label { text: root.title; font-size: 16px; }
+        if root.hint != "": Text { text: root.hint; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    }
+    @children
+}
+
+export component EntryRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> many;
+    callback clicked;
+    min-height: 40px;
+    border-radius: 12px;
+    background: t.has-hover ? Theme.hover : transparent;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 10px; spacing: 12px;
+        Mid {
+            Rectangle {
+                width: 20px; height: 20px;
+                border-radius: root.many ? 6px : 10px;
+                border-width: root.on ? 0px : 1.5px;
+                border-color: Theme.muted;
+                background: root.on ? Theme.accent : transparent;
+                if root.on: Icon { icon: Icons.done; size: 14px; tint: Theme.on-accent; }
+            }
+        }
+        VerticalLayout { alignment: center; horizontal-stretch: 1; padding-top: 8px; padding-bottom: 8px; Text { text: root.text; color: Theme.text; font-size: 14px; wrap: word-wrap; } }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component SettingRow inherits VerticalLayout {
+    in property <SettingItem> item;
+    property <bool> list: root.item.kind == "one" || root.item.kind == "many";
+    property <bool> opens: root.list || root.item.kind == "text";
+    property <bool> open: root.opens && Backend.settings-open == root.item.index;
+    function press() {
+        if !root.item.enabled { return; }
+        if root.opens { Backend.settings-open = root.open ? -1 : root.item.index; }
+        else if root.item.kind == "switch" { Backend.setting-switch(root.item.index, !root.item.on); }
+        else if root.item.kind == "button" { Backend.setting-press(root.item.index); }
+    }
+    if root.item.kind == "heading": Text { text: root.item.title; color: Theme.muted; font-size: 13px; font-weight: 600; wrap: word-wrap; }
+    if root.item.kind != "heading": Rectangle {
+        border-radius: 18px;
+        background: Theme.background;
+        opacity: root.item.enabled ? 1 : 0.5;
+        VerticalLayout {
+            Rectangle {
+                min-height: 60px;
+                border-radius: 18px;
+                background: t.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: root.item.title;
+                accessible-checked: root.item.on;
+                accessible-action-default => { root.press(); }
+                HorizontalLayout {
+                    padding-left: 16px; padding-right: 16px; spacing: 14px;
+                    VerticalLayout {
+                        alignment: center; spacing: 3px; horizontal-stretch: 1; padding-top: 11px; padding-bottom: 11px;
+                        Text { text: root.item.title; color: Theme.text; font-size: 15px; font-weight: 600; wrap: word-wrap; }
+                        if root.item.summary != "": Text { text: root.item.summary; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                        if root.item.now != "": Text { text: root.item.now; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
+                    }
+                    if root.item.kind == "switch": Mid { Switch { on: root.item.on; } }
+                    if root.opens: Mid { Icon { icon: root.open ? Icons.down : Icons.chevron; size: 18px; tint: Theme.muted; } }
+                }
+                t := TouchArea { enabled: root.item.enabled && root.item.kind != "note"; mouse-cursor: MouseCursor.pointer; clicked => { root.press(); } }
+            }
+            if root.open: VerticalLayout {
+                padding: 10px; padding-top: 0px; spacing: 2px;
+                if root.item.message != "" && root.item.message != root.item.summary: VerticalLayout { padding: 6px; Text { text: root.item.message; color: Theme.muted; font-size: 13px; wrap: word-wrap; } }
+                if root.list: VerticalLayout {
+                    for e[i] in root.item.entries: EntryRow { text: e; many: root.item.kind == "many"; on: root.item.chosen[i]; clicked => { Backend.setting-pick(root.item.index, i); } }
+                }
+                if root.item.kind == "text": HorizontalLayout {
+                    padding: 6px; spacing: 10px;
+                    input := Field {
+                        horizontal-stretch: 1;
+                        icon: { shape: "", lines: "", solid: false }; hint: root.item.hint; secret: root.item.secret;
+                        background: Theme.card;
+                        accepted(t) => { Backend.setting-text(root.item.index, t); }
+                        init => { self.begin(root.item.text); }
+                    }
+                    Button { primary: true; enabled: !Backend.settings-busy; text: "Save"; clicked => { Backend.setting-text(root.item.index, input.text); } }
+                }
+            }
+        }
+    }
+}
+
+export component SourceSheet inherits Sheet {
+    sheet-width: 600px;
+    from-top: true;
+    dismissed => { Backend.close-settings(); }
+    HorizontalLayout {
+        spacing: 12px;
+        Text { text: Backend.settings-title; color: Theme.text; font-size: 22px; font-weight: 700; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 40px; }
+        if Backend.settings-busy: Busy { }
+        Mid { IconButton { icon: Icons.close; label: "Close"; clicked => { Backend.close-settings(); } } }
+    }
+    if Backend.settings.length == 0 && !Backend.settings-busy && Backend.settings-error == "": Text { text: "This source has no settings."; color: Theme.muted; font-size: 14px; }
+    if Backend.settings.length > 0: Flickable {
+        vertical-stretch: 1;
+        min-height: 80px;
+        preferred-height: rows.preferred-height;
+        content-height: rows.preferred-height;
+        rows := VerticalLayout {
+            width: parent.width;
+            spacing: 8px;
+            for s in Backend.settings: SettingRow { item: s; }
+        }
+    }
+    if Backend.settings-error != "": Text { text: Backend.settings-error; color: Theme.danger; font-size: 14px; wrap: word-wrap; }
+    if Backend.settings-note != "": Text { text: Backend.settings-note; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+}
+
+export component RepoSheet inherits Sheet {
+    dismissed => { if !Backend.repo-busy { Backend.repo-sheet = 0; } }
+    init => { link.take-focus(); }
+    Text { text: Backend.repo-sheet == 2 ? "Add " + Backend.repo-name + "?" : "Add repository"; color: Theme.text; font-size: 22px; font-weight: 700; wrap: word-wrap; }
+    Text {
+        text: Backend.repo-sheet == 2 ? "Extensions from this repository will be trusted when they are signed with this key:" : "Pick a recommended repository or paste the link of another one.";
+        color: Theme.muted; font-size: 14px; wrap: word-wrap;
+    }
+    if Backend.repo-sheet == 1: VerticalLayout {
+        spacing: 8px;
+        Text { text: "Recommended"; color: Theme.text; font-size: 14px; font-weight: 700; }
+        for r in Backend.suggested-repos: Rectangle {
+            border-radius: 14px; background: Theme.background;
+            HorizontalLayout {
+                padding: 12px; padding-left: 14px;
+                Line {
+                    title: r.name; hint: r.kind;
+                    if r.added: Mid { Text { text: "Added"; color: Theme.muted; font-size: 14px; } }
+                    if !r.added: Mid { Button { small: true; text: "Add"; enabled: !Backend.repo-busy; clicked => { Backend.repo-read(r.url); } } }
+                }
+            }
+        }
+        Text { text: "Independent projects: Sumika does not control, check or host them."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        Text { text: "Another repository"; color: Theme.text; font-size: 14px; font-weight: 700; }
+    }
+    link := Field {
+        visible: Backend.repo-sheet == 1;
+        height: Backend.repo-sheet == 1 ? 44px : 0px;
+        icon: Icons.repository; hint: "https://…/index.pb";
+        background: Theme.background;
+        accepted(t) => { Backend.repo-read(t); }
+    }
+    if Backend.repo-sheet == 2: Rectangle {
+        border-radius: 14px; background: Theme.background;
+        VerticalLayout { padding: 14px; Text { text: Backend.repo-key; color: Theme.text; font-size: 13px; font-family: "Consolas"; wrap: word-wrap; } }
+    }
+    if Backend.repo-sheet == 2: Text { text: "Add only repositories you trust. Extensions run code inside Sumika and can see what you browse on their sites. Sumika does not check or host them."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    if Backend.repo-error != "": Text { text: Backend.repo-error; color: Theme.danger; font-size: 14px; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: end; spacing: 10px; padding-top: 6px;
+        if Backend.repo-busy: Busy { }
+        Button { text: "Cancel"; clicked => { Backend.repo-sheet = 0; } }
+        Button {
+            primary: true; enabled: !Backend.repo-busy;
+            text: Backend.repo-sheet == 2 ? "Add" : "Read";
+            clicked => { if Backend.repo-sheet == 2 { Backend.repo-add(); } else { Backend.repo-read(link.text); } }
+        }
+    }
+}

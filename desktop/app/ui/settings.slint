@@ -1,0 +1,450 @@
+// Settings, as on Android: a list of pages in three groups, each with its own page. A wide window shows both.
+import { ScrollView } from "std-widgets.slint";
+import { BackupActions } from "backup.slint";
+import { AutoUi } from "autobackup.slint";
+import { TrackSettings, TrackUi } from "tracking.slint";
+import { Theme, Icon, Mark } from "theme.slint";
+import { Icons, Drawing } from "icons.slint";
+import { Label, Button, IconButton, Switch } from "parts.slint";
+import { Backend, Player } from "backend.slint";
+
+component Mid inherits VerticalLayout { alignment: center; horizontal-stretch: 0; @children }
+
+// A group of rows in one rounded card, with an optional title above and a note below.
+component CardGroup inherits VerticalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: 8px;
+    if root.title != "": HorizontalLayout { padding-left: 16px; Text { text: root.title; color: Theme.muted; font-size: 14px; font-weight: 600; } }
+    Rectangle { border-radius: 20px; background: Theme.card; clip: true; VerticalLayout { padding-top: 4px; padding-bottom: 4px; @children } }
+    if root.note != "": HorizontalLayout { padding-left: 16px; padding-right: 16px; Text { text: root.note; color: Theme.muted; font-size: 13px; wrap: word-wrap; } }
+}
+
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in property <color> hint-ink: Theme.muted;
+    in property <bool> press: false;
+    in property <bool> lit;
+    callback clicked;
+    min-height: 56px;
+    background: root.lit ? Theme.elevated : root.press && t.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    t := TouchArea { enabled: root.press; mouse-cursor: root.press ? MouseCursor.pointer : MouseCursor.default; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 14px; padding-top: 9px; padding-bottom: 9px; spacing: 14px;
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Label { text: root.title; font-size: 16px; }
+            if root.hint != "": Text { text: root.hint; color: root.hint-ink; font-size: 13px; wrap: word-wrap; }
+        }
+        @children
+    }
+}
+
+component SwitchRow inherits Row {
+    in property <bool> on;
+    callback changed-to(bool);
+    press: true;
+    accessible-role: checkbox;
+    accessible-label: root.title;
+    accessible-checked: root.on;
+    accessible-action-default => { root.changed-to(!root.on); }
+    clicked => { root.changed-to(!root.on); }
+    Mid { Switch { on: root.on; } }
+}
+
+// A setting with its value always in sight; a click opens the choices beside it.
+component ValueRow inherits Row {
+    in property <[string]> options;
+    in property <int> current;
+    callback picked(int);
+    press: true;
+    accessible-role: combobox;
+    accessible-label: root.title;
+    accessible-value: root.options[root.current];
+    accessible-action-default => { menu.show(); }
+    clicked => { menu.show(); }
+    Mid { Text { text: root.options[root.current]; color: Theme.muted; font-size: 15px; } }
+    Mid { Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
+    menu := PopupWindow {
+        x: root.width - self.width - 10px;
+        y: root.height - 6px;
+        width: 240px;
+        height: list.preferred-height;
+        Rectangle {
+            border-radius: 18px; background: Theme.elevated; border-width: 1px; border-color: Theme.outline;
+            list := VerticalLayout {
+                padding: 6px;
+                for o[i] in root.options: Rectangle {
+                    height: 42px; border-radius: 12px;
+                    background: i == root.current ? Theme.text.with-alpha(10%) : o-touch.has-hover ? Theme.hover : transparent;
+                    accessible-role: button; accessible-label: o;
+                    accessible-action-default => { root.picked(i); menu.close(); }
+                    HorizontalLayout {
+                        padding-left: 14px; padding-right: 12px;
+                        Text { text: o; color: Theme.text; font-size: 15px; font-weight: i == root.current ? 600 : 400; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        if i == root.current: Mid { Icon { icon: Icons.done; size: 18px; tint: Theme.accent; } }
+                    }
+                    o-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); menu.close(); } }
+                }
+            }
+        }
+    }
+}
+
+component LinkRow inherits Rectangle {
+    in property <Drawing> icon;
+    in property <string> title;
+    in property <string> value;
+    in property <int> page: -1;
+    callback clicked;
+    property <bool> on: root.page >= 0 && !Backend.narrow && Backend.settings-page == root.page;
+    height: 52px;
+    background: root.on ? Theme.elevated : t.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.press(); }
+    function press() {
+        if root.page >= 0 { Backend.settings-page = root.page; Backend.settings-list = false; }
+        root.clicked();
+    }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 12px; spacing: 14px;
+        Mid { Icon { icon: root.icon; tint: Theme.accent; } }
+        Text { text: root.title; color: Theme.text; font-size: 16px; font-weight: root.on ? 600 : 500; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        if root.value != "": Text { text: root.value; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+        Mid { Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.press(); } }
+}
+
+// A tiny Home page in the colours of the theme.
+component ThemeTile inherits VerticalLayout {
+    in property <string> name;
+    in property <int> index;
+    in property <color> page;
+    in property <color> card;
+    in property <color> high;
+    in property <color> ink;
+    in property <color> muted;
+    in property <color> accent;
+    in property <color> on-accent;
+    // Following Windows, one dark and one light theme are chosen at the same time.
+    property <bool> on: Theme.follow ? root.index == Theme.dark-pick || root.index == Theme.light-pick : root.index == Theme.choice;
+    horizontal-stretch: 1;
+    preferred-width: 150px;
+    spacing: 8px;
+    tile := Rectangle {
+        height: 124px; border-radius: 18px; background: root.page; clip: true;
+        accessible-role: radio-button; accessible-label: root.name; accessible-checked: root.on;
+        accessible-action-default => { Backend.pick-theme(root.index); }
+        Rectangle { x: 14px; y: 14px; width: 42px; height: 7px; border-radius: 3.5px; background: root.ink; }
+        Rectangle { x: 14px; y: 30px; width: (parent.width - 36px) / 2; height: 42px; border-radius: 8px; background: root.accent; }
+        Rectangle { x: 22px + self.width; y: 30px; width: (parent.width - 36px) / 2; height: 42px; border-radius: 8px; background: root.high; }
+        Rectangle { x: 14px; y: 81px; width: 32px; height: 5px; border-radius: 2.5px; background: root.muted; }
+        Rectangle {
+            x: 14px; y: 95px; width: parent.width - 28px; height: 16px; border-radius: 8px; background: root.card;
+            for i in 4: Rectangle { x: 10px + i * (parent.width - 25px) / 3; width: 5px; height: 5px; border-radius: 2.5px; background: i == 0 ? root.accent : root.muted; }
+        }
+        Rectangle { border-radius: 18px; border-width: root.on ? 2.5px : 1px; border-color: root.on ? Theme.accent : t.has-hover ? Theme.muted : Theme.outline; }
+        if root.on: Rectangle {
+            x: parent.width - 32px; y: 10px; width: 22px; height: 22px; border-radius: 11px; background: root.accent;
+            Icon { icon: Icons.done; size: 15px; tint: root.on-accent; }
+        }
+        t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.pick-theme(root.index); } }
+    }
+    Text { text: root.name; color: root.on ? Theme.text : Theme.muted; font-size: 14px; font-weight: root.on ? 600 : 400; horizontal-alignment: center; }
+}
+
+component Themes inherits VerticalLayout {
+    in property <string> title;
+    spacing: 10px;
+    HorizontalLayout { padding-left: 16px; Text { text: root.title; color: Theme.muted; font-size: 14px; font-weight: 600; } }
+    HorizontalLayout { spacing: 14px; @children }
+}
+
+component Appearance inherits VerticalLayout {
+    spacing: 22px;
+    CardGroup {
+        SwitchRow { title: "Follow the system"; hint: "Uses the dark and the light theme chosen below, together with Windows."; on: Theme.follow; changed-to(v) => { Backend.pick-follow(v); } }
+    }
+    Themes {
+        title: "Dark themes";
+        ThemeTile { index: 0; name: "Dark"; page: #18181a; card: #262629; high: #3a3a3f; ink: #ffffff; muted: #aeaeb5; accent: #ffffff; on-accent: #18181a; }
+        ThemeTile { index: 1; name: "Indigo"; page: #0b1220; card: #141f33; high: #23324e; ink: #eef3fc; muted: #a0aec8; accent: #8fb8ff; on-accent: #0b1220; }
+        ThemeTile { index: 2; name: "Plum"; page: #160f1b; card: #231829; high: #38283f; ink: #f7f0fa; muted: #b7a7c2; accent: #e3a6f5; on-accent: #160f1b; }
+    }
+    Themes {
+        title: "Light themes";
+        ThemeTile { index: 3; name: "White"; page: #ffffff; card: #f1f1f4; high: #dedee4; ink: #111114; muted: #5e5e66; accent: #111114; on-accent: #ffffff; }
+        ThemeTile { index: 4; name: "Pink"; page: #f8dfe0; card: #fdefef; high: #e9bfc3; ink: #37131e; muted: #74404d; accent: #a3183f; on-accent: #ffffff; }
+        ThemeTile { index: 5; name: "Green"; page: #ddebdd; card: #eff7ee; high: #bfd6c1; ink: #13271b; muted: #445c4c; accent: #1c613c; on-accent: #ffffff; }
+    }
+}
+
+component AutoBackups inherits VerticalLayout {
+    padding-top: 22px;
+    CardGroup {
+        title: "Automatic backup";
+        note: "Made while Sumika is open. Only the oldest automatic backups are deleted, never other files.";
+        ValueRow { title: "How often"; options: ["Off", "Every day", "Every week"]; current: AutoUi.every; picked(i) => { AutoUi.pick-every(i); } }
+        ValueRow { title: "Backups to keep"; options: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]; current: AutoUi.keep - 1; picked(i) => { AutoUi.pick-keep(i); } }
+        Row {
+            title: "Folder"; hint: AutoUi.folder;
+            if !AutoUi.usual: Mid { Button { small: true; text: "Use the usual one"; clicked => { AutoUi.usual-folder(); } } }
+            Mid { Button { small: true; icon: Icons.folder; text: "Change"; clicked => { AutoUi.change-folder(); } } }
+        }
+        Row { title: "Last backup"; hint: AutoUi.busy ? "Backing up…" : AutoUi.error != "" ? AutoUi.last + " · " + AutoUi.error : AutoUi.last; hint-ink: AutoUi.error != "" && !AutoUi.busy ? Theme.danger : Theme.muted; }
+    }
+}
+
+component ReaderSlider inherits Row {
+    in property <string> option;
+    in property <string> unit;
+    in property <int> value;
+    in property <int> low;
+    in property <int> high;
+    in property <int> step: 1;
+    property <int> at: root.low + root.step * round(clamp(touch.mouse-x / touch.width, 0, 1) * (root.high - root.low) / root.step);
+    property <int> shown: touch.pressed ? root.at : root.value;
+    accessible-role: slider; accessible-label: root.title; accessible-value: root.shown;
+    Mid { Text { text: root.shown + root.unit; color: Theme.muted; font-size: 15px; } }
+    Rectangle {
+        width: min(164px, root.width * 0.28);
+        property <float> part: (root.shown - root.low) / (root.high - root.low);
+        Rectangle { height: 4px; background: Theme.elevated; border-radius: 2px; }
+        Rectangle { x: 0; height: 4px; width: parent.width * parent.part; background: Theme.accent; border-radius: 2px; }
+        Rectangle { x: (parent.width - self.width) * parent.part; width: 14px; height: 14px; border-radius: 7px; background: Theme.accent; }
+        touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { Backend.reader-option(root.option, root.at); }
+            }
+        }
+    }
+}
+
+export component ReaderSettings inherits VerticalLayout {
+    in property <bool> series;
+    spacing: 22px;
+    CardGroup {
+        title: "Display";
+        ValueRow {
+            title: "Reading mode";
+            hint: root.series ? "For this series." : "For series where you have not chosen one.";
+            options: ["Right to left", "Left to right", "Vertical pages", "Long strip"];
+            current: root.series ? Backend.reader-mode : Backend.default-mode;
+            picked(i) => { if root.series { Backend.reader-pick-mode(i); } else { Backend.pick-default-mode(i); } }
+        }
+        ValueRow {
+            title: "Page layout"; hint: "In horizontal modes, Automatic pairs pages when the window is wider than it is tall.";
+            options: ["Single page", "Double pages", "Automatic"]; current: Backend.reader-options.layout;
+            picked(i) => { Backend.reader-option("layout", i); }
+        }
+        if Backend.reader-options.layout != 0: SwitchRow { title: "First page alone"; on: Backend.reader-options.cover; changed-to(v) => { Backend.reader-option("cover", v ? 1 : 0); } }
+        if Backend.reader-options.layout != 0: SwitchRow { title: "Swap the two pages"; on: Backend.reader-options.swap; changed-to(v) => { Backend.reader-option("swap", v ? 1 : 0); } }
+        ValueRow {
+            title: "Page scale"; hint: "Applies outside the long strip.";
+            options: ["Fit screen", "Fit width", "Fit height", "Original size"]; current: Backend.reader-options.fit;
+            picked(i) => { Backend.reader-option("fit", i); }
+        }
+        ValueRow { title: "Background"; options: ["Black", "Grey", "White", "Auto"]; current: Backend.reader-options.background; picked(i) => { Backend.reader-option("background", i); } }
+        SwitchRow { title: "Crop borders"; hint: "Remove light or dark edges."; on: Backend.reader-options.crop; changed-to(v) => { Backend.reader-option("crop", v ? 1 : 0); } }
+    }
+    CardGroup {
+        title: "Colours";
+        ReaderSlider { title: "Dim pages"; option: "dim"; value: Backend.reader-options.dim; high: 80; unit: "%"; }
+        SwitchRow { title: "Greyscale"; on: Backend.reader-options.grey; changed-to(v) => { Backend.reader-option("grey", v ? 1 : 0); } }
+        SwitchRow { title: "Invert colours"; on: Backend.reader-options.invert; changed-to(v) => { Backend.reader-option("invert", v ? 1 : 0); } }
+    }
+    CardGroup {
+        title: "Long strip";
+        ReaderSlider { title: "Space between pages"; option: "gap"; value: Backend.reader-options.gap; high: 32; unit: " px"; }
+        ReaderSlider { title: "Side margins"; option: "margin"; value: Backend.reader-options.margin; high: 25; unit: "%"; }
+    }
+    CardGroup {
+        title: "Auto-advance";
+        note: "Start with the play button in the reader. Click or press any key to stop.";
+        ReaderSlider { title: "Long strip speed"; option: "speed"; value: Backend.reader-options.speed; low: 20; high: 400; step: 10; unit: " px/s"; }
+        ReaderSlider { title: "Seconds per page"; option: "seconds"; value: Backend.reader-options.seconds; low: 2; high: 60; unit: " s"; }
+    }
+}
+
+component Downloads inherits VerticalLayout {
+    spacing: 22px;
+    CardGroup {
+        Row {
+            title: "Folder"; hint: Backend.downloads-folder;
+            if !Backend.downloads-usual: Mid { Button { small: true; text: "Use the usual one"; clicked => { Backend.reset-downloads-folder(); } } }
+            Mid { Button { small: true; icon: Icons.folder; text: "Change"; clicked => { Backend.pick-downloads-folder(); } } }
+        }
+    }
+    CardGroup {
+        title: "Chapters and episodes";
+        ValueRow { title: "At the same time"; hint: "Never more than two from the same source."; options: ["1", "2", "3"]; current: Backend.downloads-together; picked(i) => { Backend.pick-downloads-together(i); } }
+        ValueRow { title: "Quality of videos"; hint: "When a site does not have it, the closest one below."; options: ["Best", "1080p", "720p", "480p", "360p"]; current: Backend.downloads-quality; picked(i) => { Backend.pick-downloads-quality(i); } }
+        SwitchRow { title: "Delete after reading"; hint: "Also after watching: when you leave a chapter or an episode you finished."; on: Backend.downloads-after; changed-to(v) => { Backend.pick-downloads-after(v); } }
+    }
+}
+
+component Library inherits VerticalLayout {
+    spacing: 22px;
+    CardGroup {
+        title: "New chapters and episodes";
+        note: "Checks run only while Sumika is open, and wait while you read or watch.";
+        ValueRow { title: "Check automatically"; hint: "Looks for what came out in the series of your library."; options: ["Off", "Every 6 hours", "Every 12 hours", "Every day", "Every 2 days", "Every week"]; current: Backend.check-every; picked(i) => { Backend.pick-check("every", i); } }
+        SwitchRow { title: "Check manga and anime"; hint: "Off: only what is chosen in Library, Manga or Anime."; on: Backend.check-both; changed-to(v) => { Backend.pick-check("both", v ? 1 : 0); } }
+        SwitchRow { title: "Skip completed series"; hint: "Series marked as completed by the site are not checked."; on: !Backend.check-completed; changed-to(v) => { Backend.pick-check("completed", v ? 0 : 1); } }
+    }
+    CardGroup {
+        title: "Privacy";
+        SwitchRow { title: "Incognito"; hint: "What you read and watch is not remembered nor sent to your accounts, until you turn this off or close Sumika."; on: Backend.incognito; changed-to(v) => { Backend.pick-incognito(v); } }
+    }
+}
+
+component Watching inherits VerticalLayout {
+    spacing: 22px;
+    CardGroup {
+        title: "Playback";
+        SwitchRow { title: "Play the next episode"; hint: "By itself, when one ends."; on: Player.auto-next; changed-to(v) => { Player.pick-watch("next", v ? 1 : 0); } }
+        ValueRow { title: "Mark as watched at"; options: ["70%", "80%", "85%", "90%", "95%", "The end"]; current: Player.seen-at; picked(i) => { Player.pick-watch("seen", i); } }
+        ValueRow { title: "Hide the controls after"; options: ["2 seconds", "3 seconds", "4 seconds", "6 seconds", "10 seconds"]; current: Player.hide-after; picked(i) => { Player.pick-watch("hide", i); } }
+        ValueRow { title: "Jump with the arrows"; hint: "Left and right, or J and L."; options: ["5 seconds", "10 seconds", "15 seconds", "30 seconds"]; current: Player.jump-by; picked(i) => { Player.pick-watch("jump", i); } }
+        SwitchRow { title: "Hold for 2× speed"; hint: "Keep the mouse button pressed on the picture."; on: Player.hold-fast; changed-to(v) => { Player.pick-watch("hold", v ? 1 : 0); } }
+    }
+    CardGroup {
+        title: "Openings and endings";
+        SwitchRow { title: "Skip button"; hint: "When the site says where they are."; on: Player.skip-button; changed-to(v) => { Player.pick-watch("button", v ? 1 : 0); } }
+        SwitchRow { title: "Skip automatically"; hint: "Jumps over openings, endings and recaps without asking."; on: Player.skip-alone; changed-to(v) => { Player.pick-watch("alone", v ? 1 : 0); } }
+        ValueRow { title: "Quick skip button"; hint: "For sites that do not say it."; options: ["60 seconds", "75 seconds", "85 seconds", "90 seconds", "120 seconds"]; current: Player.quick-by; picked(i) => { Player.pick-watch("quick", i); } }
+    }
+}
+
+component Extensions inherits VerticalLayout {
+    spacing: 22px;
+    CardGroup {
+        title: "Repositories";
+        note: "Sumika ships without sources: add only repositories you trust.";
+        for r in Backend.repos: Row {
+            title: r.name; hint: r.info;
+            Mid { Button { small: true; danger: true; text: "Remove"; clicked => { Backend.repo-remove(r.url); } } }
+        }
+        if Backend.repos.length == 0: Row { title: "No repositories yet"; }
+        Row { title: "Add a repository"; hint: "Keiyoushi, Yuzono or another one."; Mid { Button { small: true; text: "Add"; clicked => { Backend.repo-sheet = 1; } } } }
+    }
+    CardGroup {
+        LinkRow { icon: Icons.puzzle; title: "Extensions"; value: Backend.repos.length == 0 ? "" : "Install and update"; clicked => { Backend.explore-tab = 1; Backend.go-tab(1); Backend.ext-refresh(); } }
+    }
+}
+
+component About inherits VerticalLayout {
+    spacing: 22px;
+    CardGroup {
+        Row { title: "Sumika for Windows " + Backend.version; hint: "Open-source manga and anime reader. No account, no servers, no ads."; }
+    }
+    CardGroup {
+        title: "Licence";
+        Row {
+            title: "Apache License 2.0"; hint: "Sumika is free software. Sources come from extensions you add yourself: Sumika does not host or provide any content.";
+            Mid { Button { small: true; text: "Licences"; clicked => { Backend.about = true; } } }
+        }
+    }
+}
+
+component PageList inherits VerticalLayout {
+    spacing: 20px;
+    padding-bottom: 32px;
+    Rectangle {
+        border-radius: 20px; background: Theme.card;
+        HorizontalLayout {
+            padding: 14px; spacing: 14px;
+            Mid { Rectangle { width: 52px; height: 52px; border-radius: 15px; background: Theme.background; border-width: 1px; border-color: Theme.outline; Mark { size: 30px; } } }
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1;
+                Label { text: "Sumika"; font-size: 18px; font-weight: 700; }
+                Text { text: "Version " + Backend.version; color: Theme.muted; font-size: 13px; }
+            }
+        }
+    }
+    CardGroup {
+        title: "Reading";
+        LinkRow { page: 0; icon: Icons.book; title: "Reader"; }
+        LinkRow { page: 1; icon: Icons.player; title: "Video player"; }
+        LinkRow { page: 2; icon: Icons.download; title: "Downloads"; }
+    }
+    CardGroup {
+        title: "Library and data";
+        LinkRow { page: 9; icon: Icons.updates; title: "Library"; }
+        LinkRow { page: 3; icon: Icons.tracking; title: "Tracking"; }
+        LinkRow { page: 4; icon: Icons.backup; title: "Backup and restore"; }
+        LinkRow { page: 5; icon: Icons.storage; title: "Data and storage"; }
+    }
+    CardGroup {
+        title: "App";
+        LinkRow { page: 6; icon: Icons.theme; title: "Appearance"; value: ["Dark", "Indigo", "Plum", "White", "Pink", "Green"][Theme.choice]; }
+        LinkRow { page: 7; icon: Icons.puzzle; title: "Extensions"; }
+        LinkRow { page: 8; icon: Icons.info; title: "About"; }
+        LinkRow { icon: Icons.cup; title: "Support Sumika"; value: "Ko-fi"; clicked => { Backend.support(); } }
+    }
+}
+
+export component SettingsScreen inherits HorizontalLayout {
+    property <int> page: Backend.settings-page;
+    changed page => { right.content-y = 0; }
+    if !Backend.narrow || Backend.settings-list: VerticalLayout {
+        width: Backend.narrow ? root.width : 372px;
+        HorizontalLayout { height: 72px; padding-left: 32px; Text { text: "Settings"; color: Theme.text; font-size: 28px; font-weight: 700; vertical-alignment: center; } }
+        HorizontalLayout {
+            padding-left: 32px;
+            left := ScrollView {
+                content-width: self.visible-width;
+                content-height: list.preferred-height;
+                list := PageList { x: 0; y: 0; width: left.visible-width - 16px; }
+            }
+        }
+    }
+    VerticalLayout {
+        visible: !Backend.narrow || !Backend.settings-list;
+        width: Backend.narrow ? (Backend.settings-list ? 0px : root.width) : root.width - 372px;
+        HorizontalLayout {
+            height: 72px; padding-left: Backend.narrow ? 18px : 28px; spacing: 12px;
+            if Backend.narrow: Mid { IconButton { icon: Icons.back; label: "Back"; clicked => { Backend.settings-list = true; } } }
+            Text { text: ["Reader", "Video player", "Downloads", "Tracking", "Backup and restore", "Data and storage", "Appearance", "Extensions", "About", "Library"][root.page]; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            padding-left: Backend.narrow ? 32px : 28px;
+            right := ScrollView {
+                content-width: self.visible-width;
+                content-height: body.preferred-height;
+                body := VerticalLayout {
+                    x: 0; y: 0;
+                    width: min(720px, right.visible-width - 32px);
+                    alignment: start; padding-bottom: 32px;
+                    if root.page == 0: ReaderSettings { }
+                    if root.page == 1: Watching { }
+                    if root.page == 1: Rectangle { height: 22px; }
+                    if root.page == 1: CardGroup {
+                        title: "Picture";
+                        ValueRow { title: "Upscaling"; hint: "For videos smaller than the size below. Automatic uses the graphics card when its own upscaler works, and Anime4K otherwise."; options: ["Automatic", "Graphics card", "Anime4K", "Off"]; current: Player.upscaling; picked(i) => { Player.pick-upscaling(i); } }
+                        if Player.upscaling != 3: ValueRow { title: "Upscale to"; hint: Player.target-note; options: ["Screen", "1080p", "1440p", "4K"]; current: Player.target; picked(i) => { Player.pick-target(i); } }
+                        Row {
+                            title: Player.card-nvidia ? "Is RTX Video working?" : "Graphics card"; hint: Player.card-state;
+                            if Player.card-known: Mid { Button { small: true; text: Player.card-checking ? "Checking…" : "Check now"; enabled: !Player.card-checking; clicked => { Player.check-card(); } } }
+                        }
+                    }
+                    if root.page == 2: Downloads { }
+                    if root.page == 3: Rectangle { border-radius: 20px; background: Theme.card; VerticalLayout { padding: 16px; TrackSettings { } } }
+                    if root.page == 4: CardGroup { Row { title: "Library and progress"; hint: "Share a backup with Sumika on Android."; Mid { BackupActions { } } } }
+                    if root.page == 4: AutoBackups { }
+                    if root.page == 5: CardGroup { title: "Cache"; note: "It fills again as you read. Downloads are only deleted from their page or from each series."; Row { title: "Page cache"; hint: Backend.cache-size; Mid { Button { small: true; text: "Clear"; clicked => { Backend.clear-cache(); } } } } }
+                    if root.page == 6: Appearance { }
+                    if root.page == 7: Extensions { }
+                    if root.page == 8: About { }
+                    if root.page == 9: Library { }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,52 @@
+[package]
+name = "sumika"
+version = "0.1.0"
+edition = "2024"
+description = "Sumika for Windows"
+license = "Apache-2.0"
+
+[dependencies]
+fast_image_resize = { version = "6", features = ["image"] }
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+native-tls = "0.2"
+imagesize = "0.15"
+raw-window-handle = "0.6"
+# Only for videos: see `roots` in `save.rs`.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_ignored = "0.1"
+serde_json = "1"
+tempfile = "3"
+sha2 = "0.11"
+slint = { version = "~1.19", default-features = false, features = ["unstable-fontique-012", "raw-window-handle-06", "std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+ureq = { version = "3.6", default-features = false, features = ["native-tls", "rustls-no-provider"] }
+url = "2"
+webpki-root-certs = "1"
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", features = [
+    "Data_Xml_Dom", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Security_Isolation",
+    "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_LibraryLoader",
+    "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation",
+    "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Time",
+    "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# Drives the window from stdin (clicks, keys, screenshots) for the UI tests. Never in a release.
+testkit = []
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# Pictures are decoded and resized all the time: fast also while developing.
+[profile.dev.package."*"]
+opt-level = 2

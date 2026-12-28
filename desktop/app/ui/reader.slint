@@ -1,0 +1,223 @@
+import { Icons } from "icons.slint";
+import { Button, IconButton, Segments, Busy, Notice } from "parts.slint";
+import { Backend } from "backend.slint";
+import { Icon, Theme } from "theme.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+import { ReaderSettings } from "settings.slint";
+
+component ReaderButton inherits Rectangle {
+    in property <string> text;
+    /// Dark, for the white background.
+    in property <bool> dark;
+    callback clicked;
+    height: 42px; min-width: t.preferred-width + 40px;
+    max-width: 520px;
+    border-radius: 18px;
+    background: root.dark ? (touch.has-hover ? #393940 : #111114) : (touch.has-hover ? #d8d8dc : #ffffff);
+    accessible-role: button; accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    t := Text { width: min(self.preferred-width, 480px); text: root.text; color: root.dark ? #ffffff : #111114; font-size: 15px; font-weight: 600; overflow: elide; }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component ModePicker inherits Rectangle {
+    out property <bool> hovered: under.has-hover || self.over > 0;
+    property <int> over;
+    under := TouchArea { }
+    height: 40px; border-radius: 14px; background: #ffffff14;
+    HorizontalLayout {
+        padding: 4px; spacing: 2px;
+        for o[i] in ["Right to left", "Left to right", "Vertical pages", "Long strip"]: Rectangle {
+            border-radius: 10px;
+            background: i == Backend.reader-mode ? #ffffff30 : t.has-hover ? #ffffff14 : transparent;
+            accessible-role: tab; accessible-label: o;
+            accessible-action-default => { Backend.reader-pick-mode(i); }
+            HorizontalLayout { padding-left: 13px; padding-right: 13px; Text { text: o; color: i == Backend.reader-mode ? white : #b9b9c0; font-size: 13px; vertical-alignment: center; } }
+            t := TouchArea { mouse-cursor: MouseCursor.pointer; changed has-hover => { root.over += self.has-hover ? 1 : -1; } clicked => { Backend.reader-pick-mode(i); } }
+        }
+    }
+}
+
+component PageActions inherits HorizontalLayout {
+    in property <int> page;
+    spacing: 10px;
+    Text { text: "Page " + (root.page + 1); color: Theme.text; font-size: 15px; horizontal-stretch: 1; vertical-alignment: center; }
+    Button { text: "Copy"; clicked => { Backend.reader-panel = 0; Backend.reader-export(root.page, true); } }
+    Button { text: "Save as…"; primary: true; clicked => { Backend.reader-panel = 0; Backend.reader-export(root.page, false); } }
+}
+
+component ReaderPanel inherits Rectangle {
+    background: #00000066;
+    TouchArea { clicked => { Backend.reader-panel = 0; } scroll-event => { accept } }
+    Rectangle {
+        width: min(520px, root.width - 48px);
+        height: Backend.reader-panel == 3 ? (Backend.reader-first == Backend.reader-page ? 170px : 226px) : min(790px, root.height - 48px);
+        x: root.width - self.width - 24px;
+        border-radius: 22px; background: Theme.background; border-width: 1px; border-color: Theme.outline;
+        TouchArea { }
+        VerticalLayout {
+            padding: 18px; spacing: 12px;
+            HorizontalLayout {
+                Text { text: ["", "Chapters", "Reader", "Original image"][Backend.reader-panel]; color: Theme.text; font-size: 21px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                IconButton { icon: Icons.close; label: "Close"; clicked => { Backend.reader-panel = 0; } }
+            }
+            if Backend.reader-panel == 1: ListView {
+                vertical-stretch: 1;
+                content-y: -clamp(Backend.reader-index * 48px - self.visible-height / 2 + 24px, 0px, max(0px, Backend.reader-chapters.length * 48px - self.visible-height));
+                for name[i] in Backend.reader-chapters: Rectangle {
+                    height: 48px; border-radius: 12px;
+                    background: i == Backend.reader-index ? Theme.card : jump.has-hover ? Theme.hover : transparent;
+                    accessible-role: button; accessible-label: name;
+                    accessible-action-default => { Backend.reader-panel = 0; Backend.reader-jump(i); }
+                    HorizontalLayout {
+                        padding-left: 14px; padding-right: 14px; spacing: 10px;
+                        Text { text: name; color: i == Backend.reader-index ? Theme.accent : Theme.text; font-size: 15px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                        if i == Backend.reader-index: VerticalLayout { alignment: center; Icon { icon: Icons.book; tint: Theme.accent; } }
+                    }
+                    jump := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.reader-panel = 0; Backend.reader-jump(i); } }
+                }
+            }
+            if Backend.reader-panel == 2: ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: options.preferred-height + 16px;
+                options := ReaderSettings { series: true; x: 0; y: 0; width: parent.visible-width - 12px; }
+            }
+            if Backend.reader-panel == 3: PageActions { page: Backend.reader-first; }
+            if Backend.reader-panel == 3 && Backend.reader-page != Backend.reader-first: PageActions { page: Backend.reader-page; }
+        }
+    }
+}
+
+export component ReaderScreen inherits Rectangle {
+    property <int> paper: Backend.reader-options.background;
+    property <bool> light: root.paper == 2 || (root.paper == 3 && Theme.light);
+    background: root.light ? white : root.paper == 1 ? #2b2b2b : black;
+    property <color> message: root.light ? #393940 : #c9c9cf;
+    property <string> number: Backend.reader-first == Backend.reader-page ? "" + (Backend.reader-page + 1) : (Backend.reader-first + 1) + "–" + (Backend.reader-page + 1);
+    property <bool> on-mode;
+    clip: true;
+    property <color> ink: #ffffff;
+    property <color> glass: #1c1c1fee;
+    changed width => { Backend.reader-size(self.width / 1px, self.height / 1px); }
+    changed height => { Backend.reader-size(self.width / 1px, self.height / 1px); }
+    property <bool> held: top.has-hover || bottom.has-hover || root.on-mode || slide.has-hover || b1.hovered || b2.hovered || b3.hovered || b4.hovered || b5.hovered || b6.hovered
+        || chapters.hovered || options.hovered || play.hovered || export-page.hovered || Backend.reader-panel != 0;
+    changed held => { Backend.reader-held = self.held; }
+    init => { Backend.reader-size(self.width / 1px, self.height / 1px); }
+
+    pad := TouchArea {
+        property <bool> down;
+        mouse-cursor: !Backend.reader-bars && Backend.fullscreen ? MouseCursor.none : MouseCursor.default;
+        moved => { Backend.reader-move(self.mouse-x / 1px, self.mouse-y / 1px, true); }
+        changed mouse-x => { if !self.pressed { Backend.reader-move(self.mouse-x / 1px, self.mouse-y / 1px, false); } }
+        changed mouse-y => { if !self.pressed { Backend.reader-move(self.mouse-x / 1px, self.mouse-y / 1px, false); } }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Backend.reader-press(self.mouse-x / 1px, self.mouse-y / 1px); }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { Backend.reader-release(self.mouse-x / 1px, self.mouse-y / 1px); }
+            if e.button == PointerEventButton.back && e.kind == PointerEventKind.up { Backend.back(); }
+        }
+        scroll-event(e) => { Backend.reader-scroll(e.delta-x / 1px, e.delta-y / 1px, e.modifiers.control); accept }
+    }
+
+    for it in Backend.reader-items: Rectangle {
+        x: it.x - Backend.reader-x * 1px;
+        y: it.y - Backend.reader-y * 1px;
+        width: it.w;
+        height: it.h;
+        if it.ready: Image { width: 100%; height: 100%; source: it.img; image-fit: fill; }
+        if it.ready && Backend.reader-options.dim > 0: Rectangle { background: black.with-alpha(Backend.reader-options.dim / 100); }
+        if !it.ready && !it.end: Rectangle {
+            background: #161618;
+            VerticalLayout {
+                alignment: center; spacing: 14px;
+                Text { text: it.page + 1; color: #6d6d75; font-size: 30px; font-weight: 600; horizontal-alignment: center; }
+                if it.error == "": Busy { tint: #6d6d75; }
+                if it.error != "": Text { text: it.error; color: #c9c9cf; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
+                if it.error != "": HorizontalLayout { alignment: center; ReaderButton { text: Backend.is-check(it.error) ? "Open the check" : "Try again"; clicked => { if Backend.is-check(it.error) { Backend.open-check(it.error); } else { Backend.reader-retry(it.page); } } } }
+            }
+        }
+        if it.end: VerticalLayout {
+            alignment: center; spacing: 16px;
+            Text { text: Backend.reader-has-next ? "End of the chapter" : "You are up to date"; color: root.message; font-size: 14px; horizontal-alignment: center; }
+            if Backend.reader-has-next: HorizontalLayout { alignment: center; ReaderButton { dark: root.light; text: "Next: " + Backend.reader-next; clicked => { Backend.reader-chapter-step(1); } } }
+            if !Backend.reader-has-next: HorizontalLayout { alignment: center; ReaderButton { dark: root.light; text: "Back to the series"; clicked => { Backend.back(); } } }
+        }
+    }
+
+    if Backend.reader-error != "": VerticalLayout {
+        alignment: center; spacing: 14px;
+        HorizontalLayout { alignment: center; Icon { icon: Icons.warning; size: 40px; tint: #a5a5ad; } }
+        HorizontalLayout { alignment: center; Text { width: min(460px, root.width - 60px); text: Backend.reader-error; color: root.message; font-size: 15px; horizontal-alignment: center; wrap: word-wrap; } }
+        HorizontalLayout { alignment: center; ReaderButton { dark: root.light; text: Backend.is-check(Backend.reader-error) ? "Open the check" : "Try again"; clicked => { if Backend.is-check(Backend.reader-error) { Backend.open-check(Backend.reader-error); } else { Backend.reader-retry(-1); } } } }
+    }
+    if Backend.reader-busy: Busy { tint: root.message; }
+
+    // Bars: they come with the mouse near an edge or a click in the middle.
+    Rectangle {
+        y: Backend.reader-bars ? 14px : -80px;
+        animate y { duration: 180ms; easing: ease-out; }
+        x: 16px; width: root.width - 32px; height: 60px;
+        border-radius: 22px; background: root.glass; border-width: 1px; border-color: #ffffff1c;
+        top := TouchArea { }
+        HorizontalLayout {
+            padding-left: 8px; padding-right: 8px; spacing: 8px;
+            VerticalLayout { alignment: center; b1 := IconButton { icon: Icons.back; label: "Back"; tint: root.ink; clicked => { Backend.back(); } } }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 1; min-width: 80px;
+                Text { text: Backend.reader-title; color: root.ink; font-size: 15px; font-weight: 600; overflow: elide; }
+                Text { text: Backend.reader-chapter; color: #aeaeb5; font-size: 13px; overflow: elide; }
+            }
+            if root.width >= 980px: VerticalLayout { alignment: center; ModePicker { changed hovered => { root.on-mode = self.hovered; } } }
+            VerticalLayout { alignment: center; chapters := IconButton { icon: Icons.book; label: "Chapters"; tint: root.ink; clicked => { Backend.reader-panel = 1; } } }
+            VerticalLayout { alignment: center; options := IconButton { icon: Icons.settings; label: "Reader settings"; tint: root.ink; clicked => { Backend.reader-panel = 2; } } }
+            VerticalLayout { alignment: center; b2 := IconButton { icon: Icons.minus; label: "Smaller"; tint: root.ink; clicked => { Backend.reader-zoom-by(-1); } } }
+            Text { text: Backend.reader-zoom; width: 44px; color: root.ink; font-size: 13px; vertical-alignment: center; horizontal-alignment: center; }
+            VerticalLayout { alignment: center; b3 := IconButton { icon: Icons.add; label: "Larger"; tint: root.ink; clicked => { Backend.reader-zoom-by(1); } } }
+            VerticalLayout { alignment: center; b4 := IconButton { icon: Icons.aspect; label: "Full screen"; tint: root.ink; clicked => { Backend.toggle-fullscreen(); } } }
+        }
+    }
+    Rectangle {
+        y: Backend.reader-bars ? root.height - self.height - 14px : root.height + 20px;
+        animate y { duration: 180ms; easing: ease-out; }
+        width: min(root.width - 32px, 860px); height: 56px;
+        border-radius: 22px; background: root.glass; border-width: 1px; border-color: #ffffff1c;
+        bottom := TouchArea { }
+        HorizontalLayout {
+            padding-left: 8px; padding-right: 8px; spacing: 10px;
+            VerticalLayout { alignment: center; play := IconButton { icon: Icons.play; label: "Auto-advance"; tint: root.ink; enabled: Backend.reader-pages > 0; clicked => { Backend.reader-advance(true); } } }
+            VerticalLayout { alignment: center; b5 := IconButton { icon: Icons.previous; label: "Previous chapter"; tint: root.ink; enabled: Backend.reader-has-previous; clicked => { Backend.reader-chapter-step(-1); } } }
+            Text { text: Backend.reader-pages == 0 ? "" : track.mirror ? "" + Backend.reader-pages : root.number; width: 70px; color: root.ink; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; }
+            track := Rectangle {
+                horizontal-stretch: 1;
+                property <float> part: Backend.reader-pages > 1 ? Backend.reader-page / (Backend.reader-pages - 1) : 0;
+                property <bool> mirror: Backend.reader-mode == 0;
+                accessible-role: slider;
+                accessible-label: "Page";
+                accessible-value: root.number;
+                Rectangle { height: 4px; border-radius: 2px; background: #ffffff33; }
+                Rectangle { x: track.mirror ? parent.width - self.width : 0; height: 4px; width: parent.width * track.part; border-radius: 2px; background: root.ink; }
+                Rectangle { x: (parent.width - self.width) * (track.mirror ? 1 - track.part : track.part); width: 16px; height: 16px; border-radius: 8px; background: root.ink; }
+                slide := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    function seek() {
+                        if Backend.reader-pages > 0 {
+                            Backend.reader-seek(round((track.mirror ? 1 - clamp(self.mouse-x / self.width, 0, 1) : clamp(self.mouse-x / self.width, 0, 1)) * (Backend.reader-pages - 1)));
+                        }
+                    }
+                    pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { self.seek(); } }
+                    moved => { self.seek(); }
+                }
+            }
+            Text { text: Backend.reader-pages == 0 ? "" : track.mirror ? root.number : "" + Backend.reader-pages; width: 70px; color: #aeaeb5; font-size: 13px; vertical-alignment: center; }
+            VerticalLayout { alignment: center; b6 := IconButton { icon: Icons.next; label: "Next chapter"; tint: root.ink; enabled: Backend.reader-has-next; clicked => { Backend.reader-chapter-step(1); } } }
+            VerticalLayout { alignment: center; export-page := IconButton { icon: Icons.download; label: "Save or copy page"; tint: root.ink; enabled: Backend.reader-pages > 0; clicked => { Backend.reader-panel = 3; } } }
+        }
+    }
+    if Backend.reader-panel != 0: ReaderPanel { }
+    // The first click stops playback, even over a button or the end card.
+    if Backend.reader-auto: TouchArea {
+        pointer-event(e) => { if e.kind == PointerEventKind.down { Backend.reader-advance(false); } }
+        scroll-event => { Backend.reader-advance(false); accept }
+    }
+}

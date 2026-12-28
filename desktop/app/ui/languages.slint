@@ -1,0 +1,68 @@
+// The languages Explore shows: a switch for each, applied at once.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Label, Button, Field, Switch, Sheet } from "parts.slint";
+
+export struct LangRow { code: string, name: string, own: string, on: bool }
+
+export global LangUi {
+    in property <[LangRow]> rows;
+    in-out property <bool> open;
+    /// What the buttons say, and how many languages there are to choose from: in Sources and in Extensions.
+    in property <string> sources-now;
+    in property <bool> sources-many;
+    in property <string> offers-now;
+    in property <bool> offers-many;
+    /// Installed sources left out.
+    in property <int> hidden;
+    callback show(/* from Extensions */ bool);
+    callback search(string);
+    callback pick(string);
+    callback every(bool);
+}
+
+export component LanguageButton inherits Button {
+    in property <bool> offers;
+    text: root.offers ? LangUi.offers-now : LangUi.sources-now;
+    icon: Icons.globe;
+    horizontal-stretch: 0;
+    accessible-label: "Languages: " + self.text;
+    clicked => { LangUi.show(root.offers); }
+}
+
+export component LanguageSheet inherits Sheet {
+    from-top: true;
+    dismissed => { LangUi.open = false; }
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: "Languages"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+        Button { small: true; text: "All"; accessible-label: "Turn every language on"; clicked => { LangUi.every(true); } }
+        Button { small: true; text: "None"; accessible-label: "Turn every language off"; clicked => { LangUi.every(false); } }
+    }
+    Text { text: "Sources and extensions in these languages are shown, and searched."; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+    Field { hint: "Search languages"; edited(t) => { LangUi.search(t); } }
+    ListView {
+        height: min(460px, max(1, LangUi.rows.length) * 54px);
+        for l in LangUi.rows: Rectangle {
+            height: 54px;
+            border-radius: 14px;
+            background: t.has-hover ? Theme.hover : transparent;
+            accessible-role: switch;
+            accessible-label: l.name;
+            accessible-checked: l.on;
+            accessible-action-default => { LangUi.pick(l.code); }
+            t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { LangUi.pick(l.code); } }
+            HorizontalLayout {
+                padding-left: 12px; padding-right: 16px; spacing: 12px;
+                VerticalLayout {
+                    alignment: center; spacing: 1px; horizontal-stretch: 1;
+                    Label { text: l.name; font-size: 16px; }
+                    if l.own != "": Label { text: l.own; color: Theme.muted; font-size: 13px; }
+                }
+                VerticalLayout { alignment: center; Switch { on: l.on; } }
+            }
+        }
+    }
+    HorizontalLayout { alignment: end; Button { primary: true; text: "Done"; clicked => { LangUi.open = false; } } }
+}

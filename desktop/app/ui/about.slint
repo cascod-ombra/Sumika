@@ -1,0 +1,29 @@
+import { AboutSlint, Palette } from "std-widgets.slint";
+import { Theme, Mark } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Backend } from "backend.slint";
+import { Button, IconButton, Label, Sheet } from "parts.slint";
+
+component Paragraph inherits Text { color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+
+/// Reached from the sidebar: Slint's licence asks for its box in a place like this one.
+export component AboutSheet inherits Sheet {
+    sheet-width: 520px;
+    dismissed => { Backend.about = false; }
+    init => { Palette.color-scheme = Theme.light ? ColorScheme.light : ColorScheme.dark; }
+    HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout { alignment: center; Mark { size: 40px; } }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Label { text: "Sumika for Windows"; font-size: 20px; font-weight: 700; }
+            Paragraph { text: "Version " + Backend.version; }
+        }
+        VerticalLayout { alignment: start; IconButton { icon: Icons.close; label: "Close"; clicked => { Backend.about = false; } } }
+    }
+    Paragraph { text: "Free software under the Apache License 2.0. Sources come from extensions you add yourself: Sumika does not host or provide any content."; }
+    Paragraph { text: "Videos are played by mpv with FFmpeg, under the GNU LGPL 2.1 or later. Extensions run on OpenJDK, under the GNU GPL 2 with the Classpath Exception. Their licences, where to get their source code, and every other library are in the notices."; }
+    HorizontalLayout { alignment: start; Button { small: true; text: "Third-party notices"; clicked => { Backend.open-notices(); } } }
+    if Backend.about-error != "": Text { text: Backend.about-error; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+    HorizontalLayout { alignment: center; AboutSlint { } }
+}

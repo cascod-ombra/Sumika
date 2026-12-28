@@ -1,0 +1,268 @@
+// The page that moves series to another source: one, or many step by step.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icon } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Label, Button, Field, Switch, Segments, Busy, Notice, Sheet } from "parts.slint";
+import { Header, Mid, ExtIcon, FoundRow } from "screens.slint";
+import { Backend, MigrateUi, MoveRow, MoveSource } from "backend.slint";
+
+component Hint inherits Text { color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+
+component Bring inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <bool> on;
+    callback clicked;
+    border-radius: 16px;
+    background: t.has-hover ? Theme.hover : transparent;
+    accessible-role: switch; accessible-label: root.title; accessible-checkable: true; accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding: 10px; spacing: 14px;
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Text { text: root.title; color: Theme.text; font-size: 15px; }
+            if root.body != "": Text { text: root.body; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        }
+        Mid { Switch { on: root.on; } }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component Carry inherits VerticalLayout {
+    Text { text: "Bring along"; color: Theme.muted; font-size: 13px; font-weight: 600; }
+    Bring { title: "Progress and tracking"; on: MigrateUi.progress; clicked => { MigrateUi.progress = !MigrateUi.progress; } }
+    Bring { title: "Categories"; on: MigrateUi.categories; clicked => { MigrateUi.categories = !MigrateUi.categories; } }
+    Bring {
+        title: "Keep the original in the library";
+        body: MigrateUi.keep ? "Both entries stay in the library." : "The original leaves the library. What you downloaded from it stays on this PC.";
+        on: MigrateUi.keep; clicked => { MigrateUi.keep = !MigrateUi.keep; }
+    }
+}
+
+component Tick inherits Rectangle {
+    in property <bool> on;
+    in property <bool> round;
+    in property <string> text;
+    width: 22px; height: 22px; border-radius: root.round ? 11px : 6px;
+    background: root.on ? Theme.accent : transparent;
+    border-width: root.on ? 0px : 1.5px; border-color: Theme.muted;
+    if root.on && root.text == "": Icon { x: 3px; y: 3px; size: 16px; icon: Icons.check; tint: Theme.on-accent; }
+    if root.on && root.text != "": Text { text: root.text; color: Theme.on-accent; font-size: 12px; font-weight: 700; }
+}
+
+// A series to choose, or the name of its source.
+component PickLine inherits Rectangle {
+    in property <MoveRow> item;
+    callback clicked;
+    border-radius: 14px;
+    background: t.has-hover ? Theme.hover : transparent;
+    accessible-role: checkbox; accessible-label: root.item.head ? "All from " + root.item.title : root.item.title; accessible-checkable: true; accessible-checked: root.item.on;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: root.item.head ? 12px : 28px; padding-right: 14px; spacing: 14px;
+        Mid { horizontal-stretch: 0; Tick { on: root.item.on; } }
+        Text { text: root.item.title; color: Theme.text; font-size: root.item.head ? 16px : 15px; font-weight: root.item.head ? 600 : 400; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 40px; }
+        Text { text: root.item.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// A series and what was found for it, or why it was not moved.
+component MatchLine inherits Rectangle {
+    in property <MoveRow> item;
+    callback clicked;
+    border-radius: 16px;
+    background: Theme.card;
+    accessible-role: button; accessible-label: root.item.title + ", " + root.item.note; accessible-enabled: root.item.can;
+    accessible-action-default => { if root.item.can { root.clicked(); } }
+    Rectangle { border-radius: 16px; background: t.has-hover ? Theme.hover : transparent; }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 16px; spacing: 14px;
+        VerticalLayout {
+            alignment: center; spacing: 3px; horizontal-stretch: 1;
+            Label { text: root.item.title; font-size: 15px; font-weight: 600; min-width: 40px; }
+            Label { text: root.item.note; color: root.item.bad ? Theme.danger : Theme.muted; font-size: 13px; min-width: 40px; }
+        }
+        if root.item.can: Mid { horizontal-stretch: 0; Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
+    }
+    t := TouchArea { enabled: root.item.can; mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component SourceLine inherits Rectangle {
+    in property <MoveSource> item;
+    callback clicked;
+    border-radius: 16px;
+    background: t.has-hover ? Theme.hover : Theme.card;
+    accessible-role: checkbox; accessible-label: root.item.name; accessible-checkable: true; accessible-checked: root.item.place > 0;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 16px; spacing: 14px;
+        Mid { horizontal-stretch: 0; ExtIcon { pkg: root.item.pkg; icon: root.item.icon; ready: root.item.has-icon; } }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Label { text: root.item.name; font-size: 15px; font-weight: 600; min-width: 40px; }
+            Label { text: root.item.info; color: Theme.muted; font-size: 13px; min-width: 40px; }
+        }
+        Mid { horizontal-stretch: 0; Tick { round: true; on: root.item.place > 0; text: root.item.place; } }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component NoSources inherits Notice {
+    icon: Icons.puzzle;
+    title: "No other sources";
+    body: "Install another extension or switch on more languages in Explore.";
+}
+
+component OnePage inherits VerticalLayout {
+    Header { back: true; title: "Migrate"; Text { text: MigrateUi.from; color: Theme.muted; font-size: 14px; vertical-alignment: center; overflow: elide; } }
+    HorizontalLayout {
+        padding-left: 32px; padding-right: 32px;
+        Field { horizontal-stretch: 1; hint: "Search in the other sources"; init => { self.text = MigrateUi.words; } accepted(t) => { MigrateUi.search(t); } }
+    }
+    HorizontalLayout {
+        padding-left: 32px; padding-right: 32px; padding-top: 12px; padding-bottom: 12px;
+        Hint { text: "Pick the same series on another source. It joins your library with your progress."; }
+    }
+    if MigrateUi.none: NoSources { vertical-stretch: 1; }
+    if !MigrateUi.none: HorizontalLayout {
+        padding-left: 20px; vertical-stretch: 1;
+        ListView {
+            for r[i] in MigrateUi.found: FoundRow { height: r.cards.length > 0 ? 50px + Backend.cell * 1.5 + 66px : 52px; found: r; index: i; fixed: true; opened(n) => { MigrateUi.open(i, n); } }
+        }
+    }
+}
+
+component AskSheet inherits Sheet {
+    dismissed => { MigrateUi.cancel(); }
+    Text { text: "Migrate here?"; color: Theme.text; font-size: 22px; font-weight: 700; }
+    VerticalLayout {
+        spacing: 3px;
+        Text { text: MigrateUi.target; color: Theme.text; font-size: 16px; font-weight: 600; wrap: word-wrap; }
+        Text { text: MigrateUi.target-source; color: Theme.muted; font-size: 14px; overflow: elide; }
+    }
+    Carry { }
+    if MigrateUi.error != "": Text { text: MigrateUi.error; color: Theme.danger; font-size: 14px; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: end; spacing: 10px; padding-top: 4px;
+        if MigrateUi.busy: Mid { Busy { } }
+        Button { text: "Cancel"; clicked => { MigrateUi.cancel(); } }
+        Button { primary: true; text: "Start migration"; enabled: !MigrateUi.busy; clicked => { MigrateUi.start(); } }
+    }
+}
+
+component ManyPage inherits VerticalLayout {
+    Header {
+        back: true;
+        title: ["Migrate series", "1 · Choose the series", "2 · Choose where to look", "3 · Check the matches", "4 · Migrate", "4 · Migrate"][MigrateUi.step];
+        if MigrateUi.next-text != "" && !(MigrateUi.step == 2 && MigrateUi.none): Mid { Button { primary: true; text: MigrateUi.next-text; enabled: MigrateUi.next-can; clicked => { MigrateUi.next(); } } }
+    }
+    if MigrateUi.step == 1: VerticalLayout {
+        padding-left: 32px; spacing: 12px; vertical-stretch: 1;
+        Hint { text: "Series whose extension is no longer installed are already selected."; }
+        ListView {
+            vertical-stretch: 1;
+            for r in MigrateUi.rows: Rectangle {
+                height: r.head ? 52px : 44px;
+                PickLine { x: 0; width: parent.width - 24px; y: r.head ? 8px : 0px; height: 44px; item: r; clicked => { MigrateUi.toggle(r.id); } }
+            }
+        }
+    }
+    if MigrateUi.step == 2 && MigrateUi.none: NoSources { vertical-stretch: 1; }
+    if MigrateUi.step == 2 && !MigrateUi.none: Flickable {
+        vertical-stretch: 1;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            width: parent.width; alignment: start; padding-left: 32px; padding-right: 32px; padding-bottom: 32px; spacing: 14px;
+            HorizontalLayout { alignment: start; Segments { options: ["Most chapters", "First in my order"]; current: MigrateUi.first ? 1 : 0; picked(i) => { MigrateUi.pick-first(i == 1); } } }
+            Hint { text: MigrateUi.first ? "Takes the first source, in the order you click them, that has the series. Faster: it stops at the first match." : "Searches every source below and takes the one with the most " + (MigrateUi.anime ? "episodes" : "chapters. Groups that translate the same chapter count once") + "."; }
+            Text { text: "Sources"; color: Theme.text; font-size: 17px; font-weight: 600; }
+            Hint { text: "Click them in the order you prefer. A series is never moved to the source it is already on."; }
+            Rectangle {
+                property <int> across: max(1, floor((root.width - 48px) / 336px));
+                property <length> tile: (root.width - 64px + 16px) / self.across - 16px;
+                height: ceil(MigrateUi.sources.length / self.across) * 76px - 12px;
+                for s[i] in MigrateUi.sources: SourceLine {
+                    x: mod(i, parent.across) * (parent.tile + 16px); y: floor(i / parent.across) * 76px;
+                    width: parent.tile; height: 64px;
+                    item: s; clicked => { MigrateUi.toggle-source(i); }
+                }
+            }
+            HorizontalLayout { alignment: start; Carry { width: min(560px, root.width - 64px); } }
+        }
+    }
+    if MigrateUi.step == 3: VerticalLayout {
+        padding-left: 32px; spacing: 12px; vertical-stretch: 1;
+        Hint { text: "Click a series to pick another result or to leave it where it is. Only titles that closely match are shown."; }
+        ListView {
+            vertical-stretch: 1;
+            for r in MigrateUi.rows: Rectangle {
+                height: 76px;
+                MatchLine { x: 0; y: 0; width: parent.width - 24px; height: 66px; item: r; clicked => { MigrateUi.edit(r.id); } }
+            }
+        }
+    }
+    if MigrateUi.step >= 4: VerticalLayout {
+        padding-left: 32px; spacing: 14px; vertical-stretch: 1;
+        Text { text: MigrateUi.result; color: Theme.text; font-size: 20px; font-weight: 600; }
+        if MigrateUi.step == 4: HorizontalLayout {
+            padding-right: 32px;
+            Rectangle {
+                height: 6px; border-radius: 3px; background: Theme.elevated;
+                Rectangle { x: 0; width: parent.width * MigrateUi.part; border-radius: 3px; background: Theme.accent; }
+            }
+        }
+        if MigrateUi.step == 4: Hint { text: "Keep Sumika open until it finishes."; }
+        if MigrateUi.step == 4: HorizontalLayout { alignment: start; Button { small: true; enabled: !MigrateUi.stopping; text: MigrateUi.stopping ? "Stopping after this one" : "Stop"; clicked => { MigrateUi.stop(); } } }
+        if MigrateUi.result-bad != "": Text { text: MigrateUi.result-bad; color: Theme.danger; font-size: 15px; font-weight: 600; }
+        ListView {
+            vertical-stretch: 1;
+            for r in MigrateUi.rows: Rectangle {
+                height: why.preferred-height + 10px;
+                why := VerticalLayout {
+                    x: 0; y: 0; width: parent.width - 24px; padding: 4px; spacing: 2px;
+                    Text { text: r.title; color: Theme.text; font-size: 15px; wrap: word-wrap; }
+                    Text { text: r.note; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+}
+
+component ChooseSheet inherits Sheet {
+    dismissed => { Backend.back(); }
+    Text { text: MigrateUi.target; color: Theme.text; font-size: 20px; font-weight: 700; wrap: word-wrap; }
+    Flickable {
+        vertical-stretch: 1; min-height: 100px;
+        preferred-height: list.preferred-height; content-height: list.preferred-height;
+        list := VerticalLayout {
+            width: parent.width; alignment: start;
+            for r in MigrateUi.choices: Rectangle {
+                border-radius: 14px; opacity: r.can ? 1 : 0.45;
+                background: t.has-hover ? Theme.hover : transparent;
+                accessible-role: radio-button; accessible-label: r.title + ", " + r.note; accessible-checkable: true; accessible-checked: r.on; accessible-enabled: r.can;
+                accessible-action-default => { if r.can { MigrateUi.choose(r.id); } }
+                HorizontalLayout {
+                    padding: 10px; spacing: 14px;
+                    Mid { horizontal-stretch: 0; Tick { round: true; on: r.on; } }
+                    VerticalLayout {
+                        alignment: center; spacing: 2px; horizontal-stretch: 1;
+                        Text { text: r.title; color: Theme.text; font-size: 15px; wrap: word-wrap; }
+                        if r.note != "": Text { text: r.note; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                    }
+                }
+                t := TouchArea { enabled: r.can; mouse-cursor: MouseCursor.pointer; clicked => { MigrateUi.choose(r.id); } }
+            }
+        }
+    }
+}
+
+export component MoveScreen inherits Rectangle {
+    background: Theme.background;
+    TouchArea { scroll-event => { accept } }
+    if Backend.moving == 1: OnePage { width: 100%; height: 100%; }
+    if Backend.moving == 2: ManyPage { width: 100%; height: 100%; }
+    if Backend.moving == 1 && MigrateUi.asking: AskSheet { width: 100%; height: 100%; }
+    if Backend.moving == 2 && MigrateUi.editing: ChooseSheet { width: 100%; height: 100%; }
+}
