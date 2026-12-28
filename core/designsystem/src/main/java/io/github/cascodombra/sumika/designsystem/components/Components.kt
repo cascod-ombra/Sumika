@@ -154,7 +154,7 @@ fun PillChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null
         Text(
             androidx.compose.ui.text.buildAnnotatedString {
                 append(label)
-                if (count != null) withStyle(androidx.compose.ui.text.SpanStyle(color = color.copy(alpha = 0.7f), fontWeight = FontWeight.Medium)) { append("  $count") }
+                if (count != null) withStyle(androidx.compose.ui.text.SpanStyle(color = color.copy(alpha = 0.8f), fontWeight = FontWeight.Medium)) { append("  $count") }
             },
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,

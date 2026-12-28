@@ -405,6 +405,8 @@
     <string name="downloads_empty_title">Nothing downloading</string>
     <string name="downloads_empty_body">Download chapters from a series page with the arrow next to each chapter.</string>
     <string name="source_favorite">Set as favourite source</string>
+    <string name="source_favorite_languages">Choose favourite languages</string>
+    <string name="cover_progress">%1$d%% done</string>
     <string name="source_unfavorite">Remove favourite source</string>
     <string name="settings_updates_group">New chapters and episodes</string>
     <string name="settings_update_interval">Check automatically</string>

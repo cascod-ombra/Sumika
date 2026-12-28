@@ -236,7 +236,8 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
             }
         }
         if (search.open) item(key = "search", span = { GridItemSpan(maxLineSpan) }) { LibrarySearchField(search) }
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        // With a key, so opening the search above does not lose how far the chips were scrolled.
+        item(key = "categories", span = { GridItemSpan(maxLineSpan) }) {
             if (categoriesState == null) Spacer(Modifier.height(40.dp)) else CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp), counts)
         }
         if (visibleRows != null && shown.isEmpty()) {

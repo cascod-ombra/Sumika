@@ -234,6 +234,10 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
     }
 
     TrackWindowBlur()
+    // Another page is open over the tab: Back is that page's, and the keyboard of a search left under it goes away.
+    val covered = openManga != null || libraryPage != null || openChapter != null ||
+        AnimeNav.openAnime != null || AnimeNav.libraryPage != null || AnimeNav.playEpisode != null
+    LaunchedEffect(covered) { if (covered) keyboard?.hide() }
     // Space taken at the bottom by the floating bar and by the system one, so the end of a list clears both.
     val barInset = TabBarHeight + TabBarMargin * 2 + steadyNavigationBar.asPaddingValues().calculateBottomPadding()
     CompositionLocalProvider(LocalGlassSource provides hazeState, LocalBarInset provides barInset) {
@@ -252,7 +256,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 val here = ScreenKey(tab, anime)
                 if (shown != null && here !in visited) visited += here
                 LaunchedEffect(animeAlive) { if (!animeAlive && !anime) visited.removeAll { it.anime } }
-                if (shown != null) KeepAliveHost(here, visited.toList()) { (screenTab, screenAnime) -> when (screenTab) {
+                if (shown != null) KeepAliveHost(here, visited.toList(), covered) { (screenTab, screenAnime) -> when (screenTab) {
                     Tab.HOME -> if (screenAnime) {
                         AnimeHome(header = { HomeHeader(typeToSearch, modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE })
                     } else if (shown != null) {

@@ -44,8 +44,8 @@ import io.github.cascodombra.sumika.ui.common.SourceIcon
 import io.github.cascodombra.sumika.ui.common.englishName
 import io.github.cascodombra.sumika.ui.library.bleed
 
-/** A source as Explore lists it; [extension] is the package it comes from. */
-data class SourceEntry(val id: Long, val name: String, val lang: String, val extension: String)
+/** A source as Explore lists it; [extension] is the package it comes from. Not [starrable] when it has no catalogue: Home would have nothing to show. */
+data class SourceEntry(val id: Long, val name: String, val lang: String, val extension: String, val starrable: Boolean = true)
 
 /** One card: a source with all its languages. */
 data class SourceGroup(val key: String, val name: String, val entries: List<SourceEntry>) {
@@ -109,7 +109,9 @@ private fun SourceCard(group: SourceGroup, starred: Boolean, icon: String?, onOp
         Row {
             Box(Modifier.padding(top = 14.dp)) { SourceIcon(icon, 44.dp, SumikaColors.elevatedSurface) }
             Spacer(Modifier.weight(1f))
-            StarButton(starred, onStar)
+            if (group.entries.any { it.starrable }) {
+                StarButton(starred, onStar, if (group.entries.size > 1) stringResource(R.string.source_favorite_languages) else null)
+            }
         }
         Spacer(Modifier.weight(1f))
         Column(Modifier.padding(end = 14.dp)) {
@@ -127,11 +129,11 @@ private fun SourceCard(group: SourceGroup, starred: Boolean, icon: String?, onOp
 }
 
 @Composable
-private fun StarButton(starred: Boolean, onClick: () -> Unit) {
+private fun StarButton(starred: Boolean, onClick: () -> Unit, label: String? = null) {
     IconButton(onClick = onClick) {
         Icon(
             if (starred) SumikaIcons.StarSolid else SumikaIcons.Star,
-            stringResource(if (starred) R.string.source_unfavorite else R.string.source_favorite),
+            label ?: stringResource(if (starred) R.string.source_unfavorite else R.string.source_favorite),
             tint = if (starred) SumikaColors.accent else SumikaColors.textSecondary,
         )
     }
@@ -150,7 +152,7 @@ fun SourceLanguagesSheet(group: SourceGroup, stars: Set<Long>, onOpen: (Long) ->
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(englishName(e.lang), color = SumikaColors.textPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    StarButton(e.id in stars) { onStar(e.id, e.id !in stars) }
+                    if (e.starrable) StarButton(e.id in stars, { onStar(e.id, e.id !in stars) })
                 }
             }
         }

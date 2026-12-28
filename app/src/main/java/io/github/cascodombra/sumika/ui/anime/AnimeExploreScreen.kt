@@ -133,7 +133,7 @@ fun AnimeExploreScreen(
     val stars = remember(AppPrefs.favoriteChanges) { AppPrefs.favoriteSources(context, true).toSet() }
     val groups = remember(loadedExts, enabledLangs, stars) {
         groupSources(
-            loadedExts.flatMap { x -> x.animeSources.filter { it.lang() in enabledLangs }.map { SourceEntry(it.id, it.name, it.lang(), x.info.pkg) } },
+            loadedExts.flatMap { x -> x.animeSources.filter { it.lang() in enabledLangs }.map { SourceEntry(it.id, it.name, it.lang(), x.info.pkg, it is AnimeCatalogueSource) } },
             stars,
         )
     }

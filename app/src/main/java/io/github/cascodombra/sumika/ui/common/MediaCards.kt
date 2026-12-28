@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -34,7 +35,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 
 /**
@@ -61,7 +66,8 @@ fun CoverCard(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    Column(modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+    val done = progress?.let { stringResource(R.string.cover_progress, (it * 100).toInt().coerceIn(1, 100)) }
+    Column(modifier.then(if (done != null) Modifier.semantics { stateDescription = done } else Modifier).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Box(Modifier.clip(RoundedCornerShape(12.dp))) {
             AsyncImage(
                 model = cover,
@@ -74,7 +80,8 @@ fun CoverCard(
             )
             if (progress != null) {
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp).background(SumikaColors.background.copy(alpha = 0.72f))) {
-                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(SumikaColors.accent))
+                    // One chapter of a thousand still shows past the round corner, and one left does not look like none.
+                    Box(Modifier.widthIn(min = 14.dp).fillMaxWidth(if (progress < 1f) progress.coerceAtMost(0.9f) else 1f).fillMaxHeight().background(SumikaColors.accent))
                 }
             }
             if (badge != null) {

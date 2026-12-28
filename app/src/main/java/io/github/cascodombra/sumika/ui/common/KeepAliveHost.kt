@@ -1,8 +1,5 @@
 package io.github.cascodombra.sumika.ui.common
 
-import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.OnBackPressedDispatcherOwner
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -19,17 +16,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 
 /**
  * Shows the screen for [current] and keeps the screens for the other [alive] keys composed but asleep,
  * so going back to them costs no rebuild: they keep their state and scroll position, are not measured
  * or drawn, stop collecting flows (their lifecycle stays at CREATED) and do not receive Back presses.
+ * Neither does the one on screen while it is [covered] by another page: a search left open in it would take the Back meant for that page.
  */
 @Composable
-fun <K : Any> KeepAliveHost(current: K, alive: List<K>, content: @Composable (K) -> Unit) {
+fun <K : Any> KeepAliveHost(current: K, alive: List<K>, covered: Boolean = false, content: @Composable (K) -> Unit) {
     val holder = rememberSaveableStateHolder()
     val parent = LocalLifecycleOwner.current
-    val backOwner = LocalOnBackPressedDispatcherOwner.current
     Box(Modifier.fillMaxSize()) {
         for (k in alive) key(k) {
             val active = k == current
@@ -39,9 +38,9 @@ fun <K : Any> KeepAliveHost(current: K, alive: List<K>, content: @Composable (K)
                 onDispose { owner.detach() }
             }
             SideEffect { owner.active = active }
-            val idle = remember(owner) { IdleBackOwner(owner) }
-            val back = if (active) backOwner ?: idle else idle
-            CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalOnBackPressedDispatcherOwner provides back) {
+            // What BackHandler reads since activity-compose 1.12; the old OnBackPressedDispatcherOwner is no longer looked at.
+            val back = rememberNavigationEventDispatcherOwner(enabled = active && !covered)
+            CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalNavigationEventDispatcherOwner provides back) {
                 Box(if (active) Modifier.fillMaxSize() else Modifier.asleep()) {
                     // Saved state needs a Bundle-friendly key: the key's text.
                     holder.SaveableStateProvider(k.toString()) { content(k) }
@@ -53,12 +52,6 @@ fun <K : Any> KeepAliveHost(current: K, alive: List<K>, content: @Composable (K)
 
 /** Takes no room and never measures its content: a sleeping screen costs no layout or drawing. */
 internal fun Modifier.asleep(): Modifier = layout { _, _ -> layout(0, 0) {} }
-
-/** Back presses on a sleeping screen go nowhere. */
-private class IdleBackOwner(owner: LifecycleOwner) : OnBackPressedDispatcherOwner {
-    override val onBackPressedDispatcher = OnBackPressedDispatcher()
-    override val lifecycle: Lifecycle = owner.lifecycle
-}
 
 /** Follows the parent lifecycle while active; asleep it goes no further than CREATED. */
 internal class CappedLifecycleOwner(private val parent: Lifecycle) : LifecycleOwner {
