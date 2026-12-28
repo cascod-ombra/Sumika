@@ -2,10 +2,57 @@
 //! Extensions and by the search in all sources. The same rules as on Android.
 
 use crate::app::{App, lang_name, with};
+use crate::db::{Db, Source};
 use crate::repo::is_anime;
-use crate::{Backend, LangRow, LangUi};
+use crate::{Backend, LangRow, LangUi, SourceItem, SourceLanguage};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+fn last_languages(db: &Db) -> HashMap<String, String> {
+    db.get("source-languages").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+fn group_key(s: &Source) -> String {
+    format!("{}:{}:{}", s.anime, s.pkg, s.name)
+}
+
+/// Keep the order of Explore, also when the language last opened is no longer there.
+pub fn source_cards(shown: &[Source], pinned: &HashSet<String>, db: &Db) -> Vec<SourceItem> {
+    let last = last_languages(db);
+    let mut groups: Vec<Vec<&Source>> = Vec::new();
+    let mut positions = HashMap::new();
+    for s in shown {
+        let i = *positions.entry((&s.pkg, &s.name)).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[i].push(s);
+    }
+    let mut cards = Vec::new();
+    let mut add = |group: &[&Source]| {
+        let remembered = last.get(&group_key(group[0]));
+        let s = group.iter().copied().find(|s| Some(&s.lang) == remembered).unwrap_or(group[0]);
+        let languages = group.iter().map(|l| SourceLanguage { id: l.id.as_str().into(), name: lang_name(&l.lang).into() }).collect::<Vec<_>>();
+        cards.push(SourceItem {
+            id: s.id.as_str().into(), pkg: s.pkg.as_str().into(), name: s.name.as_str().into(), info: lang_name(&s.lang).into(),
+            latest: s.latest, settings: s.settings, languages: ModelRc::new(VecModel::from(languages)),
+            pinned: pinned.contains(&s.id), favourite: group.iter().any(|l| pinned.contains(&l.id)), ..Default::default()
+        });
+    };
+    for group in groups {
+        // As on Android, two sources in the same language need separate cards.
+        let mut seen = HashSet::new();
+        if group.iter().all(|s| seen.insert(code(&s.lang))) {
+            add(&group);
+        } else {
+            for s in group {
+                add(&[s]);
+            }
+        }
+    }
+    cards.sort_by_key(|s| !s.favourite);
+    cards
+}
 
 #[derive(Default)]
 pub struct Langs {
@@ -53,6 +100,18 @@ fn own_name(code: &str) -> String {
 }
 
 impl App {
+    pub fn remember_language(&mut self, s: &Source) {
+        let mut last = last_languages(&self.db);
+        let key = group_key(s);
+        if last.get(&key) != Some(&s.lang) {
+            last.insert(key, s.lang.clone());
+            let r = self.db.set("source-languages", &serde_json::json!(last).to_string());
+            if self.check(r).is_some() {
+                self.show_sources();
+            }
+        }
+    }
+
     pub fn begin_langs(&self) {
         let l = self.ui.global::<LangUi>();
         l.on_show(|offers| with(move |a| a.open_langs(offers)));
@@ -152,7 +211,8 @@ impl App {
             }
         }
         let all = self.sources.iter().filter(|s| s.anime == self.anime).count();
-        l.set_hidden(all as i32 - self.ui.global::<Backend>().get_sources().row_count() as i32);
+        let shown: usize = self.ui.global::<Backend>().get_sources().iter().map(|s| s.languages.row_count()).sum();
+        l.set_hidden(all as i32 - shown as i32);
     }
 }
 
@@ -162,6 +222,37 @@ mod tests {
 
     fn set(l: &[&str]) -> HashSet<String> {
         l.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn cards_keep_names_packages_and_per_language_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("library.db")).unwrap();
+        let source = |id: &str, pkg: &str, name: &str, lang: &str| Source {
+            id: id.into(), pkg: pkg.into(), name: name.into(), lang: lang.into(), settings: lang == "it", ..Default::default()
+        };
+        let all = [
+            source("a", "first", "Shows", "en"), source("b", "second", "Shows", "en"),
+            source("c", "second", "Shows", "it"), source("d", "second", "Shows (Films)", "en"),
+        ];
+        let pinned = set(&["c"]);
+        let rows = source_cards(&all, &pinned, &db);
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["b", "a", "d"]);
+        assert!(rows[0].favourite && !rows[0].pinned && !rows[0].settings);
+        assert_eq!(rows[0].languages.row_count(), 2);
+        assert_eq!(rows[0].languages.row_data(1).unwrap().id, "c");
+        assert_eq!(rows[1].languages.row_count(), 1);
+        let key = group_key(&all[2]);
+        db.set("source-languages", &serde_json::json!({key: "it"}).to_string()).unwrap();
+        let rows = source_cards(&all, &pinned, &db);
+        assert_eq!(rows[0].id, "c");
+        assert!(rows[0].pinned && rows[0].settings);
+        let gone = [all[1].clone(), source("e", "second", "Shows", "fr")];
+        let rows = source_cards(&gone, &pinned, &db);
+        assert_eq!(rows[0].id, "b");
+        assert!(!rows[0].favourite);
+        let duplicate = [all[1].clone(), source("f", "second", "Shows", "en")];
+        assert_eq!(source_cards(&duplicate, &pinned, &db).len(), 2);
     }
 
     #[test]

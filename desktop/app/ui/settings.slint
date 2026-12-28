@@ -24,6 +24,7 @@ component Row inherits Rectangle {
     in property <string> title;
     in property <string> hint;
     in property <color> hint-ink: Theme.muted;
+    in property <bool> path; // the hint is a folder: it has no spaces to break at
     in property <bool> press: false;
     in property <bool> lit;
     callback clicked;
@@ -36,7 +37,7 @@ component Row inherits Rectangle {
         VerticalLayout {
             alignment: center; spacing: 2px; horizontal-stretch: 1;
             Label { text: root.title; font-size: 16px; }
-            if root.hint != "": Text { text: root.hint; color: root.hint-ink; font-size: 13px; wrap: word-wrap; }
+            if root.hint != "": Text { text: root.hint; color: root.hint-ink; font-size: 13px; min-width: 60px; wrap: root.path ? char-wrap : word-wrap; }
         }
         @children
     }
@@ -73,7 +74,7 @@ component ValueRow inherits Row {
         width: 240px;
         height: list.preferred-height;
         Rectangle {
-            border-radius: 18px; background: Theme.elevated; border-width: 1px; border-color: Theme.outline;
+            border-radius: 18px; background: Theme.menu; border-width: 1px; border-color: Theme.outline;
             list := VerticalLayout {
                 padding: 6px;
                 for o[i] in root.options: Rectangle {
@@ -101,8 +102,11 @@ component LinkRow inherits Rectangle {
     callback clicked;
     property <bool> on: root.page >= 0 && !Backend.narrow && Backend.settings-page == root.page;
     height: 52px;
-    background: root.on ? Theme.elevated : t.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: 4px; width: parent.width - 8px; border-radius: 14px;
+        background: root.on ? Theme.elevated : t.has-hover ? Theme.hover : transparent;
+        animate background { duration: Theme.quick; }
+    }
     accessible-role: button;
     accessible-label: root.title;
     accessible-action-default => { root.press(); }
@@ -125,6 +129,7 @@ component ThemeTile inherits VerticalLayout {
     in property <string> name;
     in property <int> index;
     in property <color> page;
+    in property <brush> backdrop: root.page;
     in property <color> card;
     in property <color> high;
     in property <color> ink;
@@ -137,7 +142,7 @@ component ThemeTile inherits VerticalLayout {
     preferred-width: 150px;
     spacing: 8px;
     tile := Rectangle {
-        height: 124px; border-radius: 18px; background: root.page; clip: true;
+        height: 124px; border-radius: 18px; background: root.backdrop; clip: true;
         accessible-role: radio-button; accessible-label: root.name; accessible-checked: root.on;
         accessible-action-default => { Backend.pick-theme(root.index); }
         Rectangle { x: 14px; y: 14px; width: 42px; height: 7px; border-radius: 3.5px; background: root.ink; }
@@ -172,6 +177,7 @@ component Appearance inherits VerticalLayout {
     }
     Themes {
         title: "Dark themes";
+        ThemeTile { index: 6; name: "Glass"; page: #1d2340; backdrop: @linear-gradient(150deg, #2c3a78 0%, #43305c 55%, #5a3324 100%); card: #ffffff33; high: #ffffff33; ink: #ffffff; muted: #ffffffb0; accent: Theme.glow; on-accent: #17140f; }
         ThemeTile { index: 0; name: "Dark"; page: #18181a; card: #262629; high: #3a3a3f; ink: #ffffff; muted: #aeaeb5; accent: #ffffff; on-accent: #18181a; }
         ThemeTile { index: 1; name: "Indigo"; page: #0b1220; card: #141f33; high: #23324e; ink: #eef3fc; muted: #a0aec8; accent: #8fb8ff; on-accent: #0b1220; }
         ThemeTile { index: 2; name: "Plum"; page: #160f1b; card: #231829; high: #38283f; ink: #f7f0fa; muted: #b7a7c2; accent: #e3a6f5; on-accent: #160f1b; }
@@ -192,7 +198,7 @@ component AutoBackups inherits VerticalLayout {
         ValueRow { title: "How often"; options: ["Off", "Every day", "Every week"]; current: AutoUi.every; picked(i) => { AutoUi.pick-every(i); } }
         ValueRow { title: "Backups to keep"; options: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]; current: AutoUi.keep - 1; picked(i) => { AutoUi.pick-keep(i); } }
         Row {
-            title: "Folder"; hint: AutoUi.folder;
+            title: "Folder"; hint: AutoUi.folder; path: true;
             if !AutoUi.usual: Mid { Button { small: true; text: "Use the usual one"; clicked => { AutoUi.usual-folder(); } } }
             Mid { Button { small: true; icon: Icons.folder; text: "Change"; clicked => { AutoUi.change-folder(); } } }
         }
@@ -276,7 +282,7 @@ component Downloads inherits VerticalLayout {
     spacing: 22px;
     CardGroup {
         Row {
-            title: "Folder"; hint: Backend.downloads-folder;
+            title: "Folder"; hint: Backend.downloads-folder; path: true;
             if !Backend.downloads-usual: Mid { Button { small: true; text: "Use the usual one"; clicked => { Backend.reset-downloads-folder(); } } }
             Mid { Button { small: true; icon: Icons.folder; text: "Change"; clicked => { Backend.pick-downloads-folder(); } } }
         }
@@ -343,6 +349,13 @@ component About inherits VerticalLayout {
     spacing: 22px;
     CardGroup {
         Row { title: "Sumika for Windows " + Backend.version; hint: "Open-source manga and anime reader. No account, no servers, no ads."; }
+        Row {
+            title: "Updates"; hint: Backend.update-status;
+            Mid { Button {
+                small: true; text: Backend.update-checking ? "Checking…" : "Check for updates";
+                enabled: !Backend.update-checking; clicked => { Backend.check-update(); }
+            } }
+        }
     }
     CardGroup {
         title: "Licence";
@@ -356,6 +369,12 @@ component About inherits VerticalLayout {
 component PageList inherits VerticalLayout {
     spacing: 20px;
     padding-bottom: 32px;
+    if Backend.new-version != "": CardGroup {
+        LinkRow {
+            icon: Icons.download; title: "Update available"; value: Backend.new-version;
+            clicked => { Backend.update-open = true; }
+        }
+    }
     Rectangle {
         border-radius: 20px; background: Theme.card;
         HorizontalLayout {
@@ -383,7 +402,7 @@ component PageList inherits VerticalLayout {
     }
     CardGroup {
         title: "App";
-        LinkRow { page: 6; icon: Icons.theme; title: "Appearance"; value: ["Dark", "Indigo", "Plum", "White", "Pink", "Green"][Theme.choice]; }
+        LinkRow { page: 6; icon: Icons.theme; title: "Appearance"; value: ["Dark", "Indigo", "Plum", "White", "Pink", "Green", "Glass"][Theme.choice]; }
         LinkRow { page: 7; icon: Icons.puzzle; title: "Extensions"; }
         LinkRow { page: 8; icon: Icons.info; title: "About"; }
         LinkRow { icon: Icons.cup; title: "Support Sumika"; value: "Ko-fi"; clicked => { Backend.support(); } }

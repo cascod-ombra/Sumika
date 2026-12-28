@@ -5,6 +5,17 @@ extensions as the Android app. It has repositories, extensions, catalogues with 
 library with categories, updates and history, reader, player, playback on a TV, downloads, backups and tracking with
 AniList and MyAnimeList.
 
+## Install and update
+
+On Windows 10 or 11 (x64), run the [Windows installer](https://github.com/cascod-ombra/Sumika/releases) ending in
+`-setup.exe`. It installs for your account and opens Sumika. Use the Start menu or desktop shortcut.
+If you used the 0.01 ZIP, your library stays in place. Setup removes a loose `Sumika.exe` from the desktop
+only if it matches the public 0.01 file.
+
+Sumika checks GitHub for updates every 12 hours while open. Choose **Later** to keep the update in Settings
+or use **Settings → About → Check for updates**. Sumika checks the file size and SHA-256 before starting setup.
+Uninstalling leaves your library, settings and downloads in place.
+
 ## How it is made
 
 - `app/`: the application. The window is in `ui/`, everything else in `src/`.
@@ -39,13 +50,17 @@ The video engine is not in the repository. Before packing, put in `video/`:
 - in `shaders/`, from [Anime4K](https://github.com/bloc97/Anime4K): `Clamp_Highlights`, `Restore_CNN_M` and `_S`,
   `Upscale_CNN_x2_M` and `_S`, and its licence as `LICENSE.txt`.
 
-    sh pack.sh                      # dist/Sumika: the folder to run
+    sh pack.sh                      # dist/Sumika and, with Inno Setup, the installer
     cd app && cargo test            # unit tests
+
+For a single installer, put Inno Setup 7.1's `ISCC.exe` on PATH or set `ISCC` to its full path.
+The installer goes in `dist/`. The version comes from `VERSION` in `app/src/main.rs`.
 
 While developing, `SUMIKA_JAVA`, `SUMIKA_HOST_LIB`, `SUMIKA_VIDEO` and `SUMIKA_DATA` say where Java, the host's
 jars, the video engine and the data folder are; `sumika_native.dll` goes beside the jars. `cargo build --features testkit` adds commands on stdin that click, type and take screenshots.
 
-Data lives in `%APPDATA%\Sumika`.
+Data lives in `%APPDATA%\Sumika`. Only in a `testkit` build, `SUMIKA_UPDATE_FEED` can point to a test feed.
+Test assets must be under the same URL directory as that feed.
 
 ## Extensions are kept apart
 
@@ -118,7 +133,7 @@ own on theirs, through Direct3D; Anime4K on the others. Asking the card never fa
 
 ### How to see that RTX is working
 
-1. In Sumika: Settings, Watching, **Check now**.
+1. In Sumika: Settings, Video player, **Check now**.
 2. In the NVIDIA app: System, Video, **Super Resolution** on. The same page says whether it is active while a video plays.
 3. While watching, the gear of the player says what is in use. "Not needed" means that the video is not smaller than the
    window: try full screen, a lower quality from the globe, or a larger size in "Upscale to".
@@ -194,7 +209,7 @@ have it. Never test with a real account.
   not in its list: read it, then add it. `licences/video.txt` is by hand: look at it again with a new `libmpv-2.dll`.
 - mpv, FFmpeg and Java ask that their source goes with the program. The notices say where it is; a copy of that source
   beside the download is safer, because those pages can change.
-- Slint is free of charge as long as its box stays in About, which opens from the sidebar.
+- Keep Slint's licence box in Settings → About → Licences.
 - The Android classes in `host/shim` were written for Sumika from what 300 extensions refer to. An extension that needs
   another one fails alone, with a message. Not there yet: seasons of anime.
 - Some extensions published only as APK do not work: their converted code is refused by Java.

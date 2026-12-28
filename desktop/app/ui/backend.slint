@@ -1,10 +1,14 @@
 import { GridRow, Card } from "parts.slint";
 
-export struct ReadingCard { id: int, chapter: int, title: string, letter: string, info: string, cover: image, ready: bool, progress: float, when: string, colour: color, coloured: bool }
+export struct ReadingCard { id: int, chapter: int, title: string, letter: string, info: string, cover: image, large: image, ready: bool, progress: float, when: string }
 // A row of Home. `subs`: its covers have a second line.
 export struct HomeCard { card: Card, sub: string }
 export struct HomeSection { key: string, title: string, all: bool, chips: [string], chip: int, cards: [HomeCard], subs: bool, busy: bool, note: string }
-export struct SourceItem { id: string, pkg: string, icon: image, has-icon: bool, name: string, info: string, latest: bool, settings: bool, pinned: bool }
+export struct SourceLanguage { id: string, name: string }
+export struct SourceItem {
+    id: string, pkg: string, icon: image, has-icon: bool, name: string, info: string, latest: bool, settings: bool,
+    languages: [SourceLanguage], pinned: bool, favourite: bool,
+}
 // A line of a source's filters: 0 text, 1 title, 2 title that opens, 3 field, 4 choices.
 // How a choice looks: 0 off, 1 on, 2 left out, 3 downwards, 4 upwards.
 export struct FilterCell { id: int, name: string, look: int }
@@ -124,12 +128,14 @@ export global Backend {
     in-out property <int> columns: 5;
     in-out property <length> cell: 184px;
     callback tiles(int, int);
+    callback window-sized();
 
     // Library
     in property <[GridRow]> library;
     in property <int> library-size;
     in property <int> library-shown;
     callback library-search(string);
+    in-out property <bool> library-searching;
     in property <string> library-words;
     in property <int> library-filter; // 0 all, 1 reading, 2 unread, 3 downloaded, 4 completed
     in property <int> library-sort; // 0 last read, 1 title, 2 unread, 3 latest chapter, 4 date added
@@ -336,6 +342,17 @@ export global Backend {
     in-out property <int> default-mode;
     in property <string> cache-size;
     in property <string> version;
+    in property <string> new-version;
+    in property <string> update-notes;
+    in property <string> update-status;
+    in property <string> update-error;
+    in property <bool> update-checking;
+    in-out property <bool> update-open;
+    in property <int> update-progress: -1;
+    callback check-update();
+    callback update-shown();
+    callback install-update();
+    callback cancel-update();
     in-out property <bool> about;
     in property <string> about-error;
     callback open-notices();

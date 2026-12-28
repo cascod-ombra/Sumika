@@ -2,7 +2,7 @@
 #![cfg_attr(not(feature = "testkit"), windows_subsystem = "windows")]
 
 /// What the person sees. A release has the tag `windows-0.01-alpha`: never one that starts with "v", which are Android's.
-pub(crate) const VERSION: &str = "0.01(alpha)";
+pub(crate) const VERSION: &str = "0.02(alpha)";
 
 mod app;
 mod autobackup;
@@ -17,6 +17,7 @@ mod filters;
 mod find;
 mod follow;
 mod fonts;
+mod glass;
 mod grid;
 mod hls;
 mod home;
@@ -40,6 +41,7 @@ mod sitecheck;
 #[cfg(feature = "testkit")]
 mod testkit;
 mod tracking;
+mod update;
 mod watch;
 
 slint::include_modules!();
@@ -63,14 +65,38 @@ fn main() {
     if args.first().is_some_and(|a| a == "--ask") {
         return testkit::ask();
     }
-    if let Err(e) = run() {
-        let Ok(w) = MessageWindow::new() else { return };
-        w.set_message(e.into());
-        w.on_closed(|| {
-            let _ = slint::quit_event_loop();
-        });
-        let _ = w.run();
+    match paths::startup(args.first().is_some_and(|s| s == "--installed")) {
+        paths::Startup::Here => {
+            if let Err(e) = run() {
+                message(&e, false);
+            }
+            return;
+        }
+        paths::Startup::Installed(exe) => {
+            if std::process::Command::new(&exe).arg("--installed").current_dir(exe.parent().unwrap()).spawn().is_ok() {
+                return;
+            }
+        }
+        paths::Startup::Missing => {}
     }
+    message("Some parts of Sumika are missing. Download and run the Windows installer, then use the Sumika shortcut. Your library will stay where it is.", true);
+}
+
+fn message(text: &str, repair: bool) {
+    let Ok(w) = MessageWindow::new() else { return };
+    w.set_message(text.into());
+    w.set_repair(repair);
+    let weak = w.as_weak();
+    w.on_releases(move || {
+        const PAGE: &str = "https://github.com/cascod-ombra/Sumika/releases";
+        if !paths::open_site(PAGE) && let Some(w) = weak.upgrade() {
+            w.set_message(format!("The browser could not open. Download the Windows installer from {PAGE}").into());
+        }
+    });
+    w.on_closed(|| {
+        let _ = slint::quit_event_loop();
+    });
+    let _ = w.run();
 }
 
 fn run() -> Result<(), String> {
@@ -83,6 +109,8 @@ fn run() -> Result<(), String> {
         .share_mode(0)
         .open(paths.dir("lock"))
         .map_err(|_| "Sumika is already open.")?;
+    // The uninstaller looks for it: it cannot remove a program that is open.
+    let _open = unsafe { windows::Win32::System::Threading::CreateMutexW(None, false, windows::core::w!("Sumika.Windows.Open")) };
     // While there is no other thread and no window: see there.
     confine::station();
     let db = db::Db::open(&paths.dir("library.db")).map_err(|e| format!("Your library could not be opened. {e}"))?;
@@ -107,10 +135,42 @@ fn run() -> Result<(), String> {
     #[cfg(feature = "testkit")]
     testkit::listen(&ui);
     app::start(app::App::new(ui.clone_strong(), paths, db));
+    // Winit creates the native window only once the event loop starts.
+    slint::Timer::single_shot(std::time::Duration::ZERO, listen_for_restart);
     let r = ui.run().map_err(|e| e.to_string());
     app::end();
     browser::settle();
     player::settle();
     tracking::settle();
     r
+}
+
+fn listen_for_restart() {
+    use windows::Win32::{Foundation::HWND, UI::Shell::SetWindowSubclass};
+    app::with(|a| {
+        if let Some(window) = a.window_id()
+            && unsafe { SetWindowSubclass(HWND(window as _), Some(session), 1, 0) }.as_bool() {
+            return;
+        }
+        slint::Timer::single_shot(std::time::Duration::from_millis(100), listen_for_restart);
+    });
+}
+
+/// Restart Manager sends a session end instead of clicking the close button.
+unsafe extern "system" fn session(
+    hwnd: windows::Win32::Foundation::HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM,
+    lp: windows::Win32::Foundation::LPARAM, _: usize, _: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::{Foundation::LRESULT, UI::{Shell::DefSubclassProc, WindowsAndMessaging::*}};
+    if lp.0 as u32 & ENDSESSION_CLOSEAPP != 0 {
+        if msg == WM_QUERYENDSESSION {
+            return LRESULT(1);
+        }
+        if msg == WM_ENDSESSION && wp.0 != 0 {
+            app::end();
+            let _ = slint::quit_event_loop();
+            return LRESULT(0);
+        }
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
 }

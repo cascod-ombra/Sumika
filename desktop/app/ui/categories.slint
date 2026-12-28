@@ -1,9 +1,9 @@
 // The categories of the library: the chips above it, and the sheet to edit them or to choose those of a series.
 import { Theme, Icon } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Button, IconButton, Field, Sheet } from "parts.slint";
+import { Button, IconButton, KeyAction, Field, Sheet } from "parts.slint";
 
-export struct Shelf { id: int, name: string, on: bool }
+export struct Shelf { id: int, name: string, on: bool, count: int }
 
 export global ShelfUi {
     /// All (0), every category, and Uncategorised (-1) when some series are in none. Empty without categories.
@@ -32,32 +32,57 @@ export global ShelfUi {
 }
 
 export component CategoryChips inherits Rectangle {
-    height: 46px;
+    height: 56px;
     // The wheel moves along the chips when they do not all fit.
     TouchArea {
-        x: 32px; y: 0; width: parent.width - 64px; height: 34px;
+        x: 32px; y: 0; width: parent.width - 64px; height: 36px;
         scroll-event(e) => {
             if strip.content-width <= strip.width { return reject; }
             strip.content-x = max(strip.width - strip.content-width, min(0px, strip.content-x + e.delta-x + e.delta-y));
             accept
         }
         strip := Flickable {
-            content-width: chips.preferred-width;
+            content-width: max(self.width, chips.preferred-width);
             content-height: self.height;
+            changed content-width => { self.content-x = max(self.width - self.content-width, self.content-x); }
+            function reveal(at: length, size: length) {
+                self.content-x = clamp(self.content-x, -at, self.width - at - size);
+            }
             chips := HorizontalLayout {
-                spacing: 8px; alignment: start;
+                spacing: 10px; alignment: start;
                 for c in ShelfUi.chips: Rectangle {
                     property <bool> on: ShelfUi.chosen == c.id;
-                    height: 34px; width: min(words.preferred-width + 28px, 240px); border-radius: 12px;
+                    property <color> ink: self.on ? Theme.on-accent : Theme.text;
+                    height: 36px; width: min(words.preferred-width + 40px + number.preferred-width, 260px); border-radius: 14px;
                     background: self.on ? Theme.accent : t.has-hover ? Theme.hover : Theme.card;
-                    accessible-role: button; accessible-label: c.name; accessible-checkable: true; accessible-checked: self.on;
+                    border-width: Theme.glass ? 1px : 0px; border-color: Theme.outline;
+                    accessible-role: button; accessible-label: c.name + ", " + c.count; accessible-checkable: true; accessible-checked: self.on;
                     accessible-action-default => { ShelfUi.choose(c.id); }
                     words := Text {
-                        x: 14px; width: parent.width - 28px; height: 100%;
-                        text: c.name; overflow: elide; horizontal-alignment: center; vertical-alignment: center;
-                        color: parent.on ? Theme.on-accent : Theme.text; font-size: 13px; font-weight: 600;
+                        x: 16px; width: parent.width - 40px - number.preferred-width; height: 100%;
+                        text: c.name; overflow: elide; vertical-alignment: center;
+                        color: parent.ink; font-size: 14px; font-weight: 600;
+                    }
+                    number := Text {
+                        x: parent.width - self.preferred-width - 16px; text: c.count;
+                        color: parent.ink.with-alpha(75%); font-size: 13px; font-weight: 600;
                     }
                     t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { ShelfUi.choose(c.id); } }
+                    KeyAction {
+                        radius: 14px; activate => { ShelfUi.choose(c.id); }
+                        changed has-focus => { if self.has-focus { strip.reveal(parent.x, parent.width); } }
+                    }
+                }
+                Rectangle {
+                    width: 48px; height: 36px; border-radius: 14px; background: add.has-hover ? Theme.hover : Theme.card;
+                    border-width: Theme.glass ? 1px : 0px; border-color: Theme.outline;
+                    accessible-role: button; accessible-label: "New category"; accessible-action-default => { ShelfUi.manage(); }
+                    Icon { icon: Icons.add; size: 18px; }
+                    add := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { ShelfUi.manage(); } }
+                    KeyAction {
+                        radius: 14px; activate => { ShelfUi.manage(); }
+                        changed has-focus => { if self.has-focus { strip.reveal(parent.x, parent.width); } }
+                    }
                 }
             }
         }

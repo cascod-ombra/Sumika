@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 /// Covers of fixed size, before the density of the screen: the page of a series, "Continue reading".
 /// Nothing is resized while drawing: that would be fast but coarse.
 const COVER: (f32, f32) = (200.0, 300.0);
-const COVER_SMALL: (f32, f32) = (84.0, 126.0);
+const COVER_SMALL: (f32, f32) = (52.0, 78.0);
 const COVER_RADIUS: f32 = 12.0;
 const MAX_PAGES: u64 = 1 << 30;
 const MAX_COVERS: u64 = 200 << 20;
@@ -63,8 +63,9 @@ pub fn start(app: App) {
 
 /// Lets go of everything; the extension host leaves with it.
 pub fn end() {
-    if let Some(mut app) = APP.with(|cell| cell.borrow_mut().take()) {
+    if let Some(mut app) = APP.with(|cell| cell.try_borrow_mut().ok()?.take()) {
         app.save_window();
+        app.end_update();
         app.end_downloads();
         app.end_follow();
         app.end_tracking();
@@ -126,6 +127,7 @@ pub struct App {
     pub player: Option<Player>,
     pub player_turn: u64,
     pub downs: Downloads,
+    pub update: crate::update::Updates,
     pub track: crate::tracking::Tracking,
     /// Changes with every chapter opened and every page left: an answer about an earlier one is dropped.
     pub opening: u64,
@@ -165,6 +167,7 @@ pub struct App {
     /// Changes with the repositories: a list asked before that is asked again.
     repos_turn: u64,
     system_theme: Option<Timer>,
+    pub glass: crate::glass::Glass,
     ext_loading: bool,
     ext_query: String,
     ext_rows: Rc<VecModel<ExtItem>>,
@@ -212,6 +215,7 @@ impl App {
             player: None,
             player_turn: 0,
             downs: Default::default(),
+            update: Default::default(),
             track: Default::default(),
             opening: 0,
             unwatched: 0,
@@ -242,6 +246,7 @@ impl App {
             available_at: None,
             repos_turn: 0,
             system_theme: None,
+            glass: Default::default(),
             ext_loading: false,
             ext_query: String::new(),
             ext_rows: Default::default(),
@@ -263,7 +268,7 @@ impl App {
         }
     }
 
-    fn b(&self) -> Backend<'_> {
+    pub(crate) fn b(&self) -> Backend<'_> {
         self.ui.global::<Backend>()
     }
 
@@ -308,6 +313,7 @@ impl App {
         self.load_library();
         self.begin_downloads();
         self.begin_tracking();
+        self.begin_updates();
 
         // Old files leave while nobody is waiting.
         let known: HashSet<String> = self.exts.values().map(|e| e.file.clone()).collect();
@@ -344,12 +350,14 @@ impl App {
         b.on_resume(|m, c| with(move |a| a.resume(m as i64, c as i64)));
         b.on_library_search(|t| {
             with(move |a| {
+                a.b().set_library_searching(true);
                 a.b().set_library_words(t.clone());
                 a.library_query = t.to_lowercase();
                 a.show_library();
             })
         });
         b.on_tiles(|n, px| with(move |a| a.set_tiles(n as usize, px as u32)));
+        b.on_window_sized(|| with(|a| a.glass_sized()));
         b.on_open_manga(|id| with(move |a| a.open_series(id as i64)));
         b.on_open_source(|id| with(move |a| a.open_source(&id)));
         b.on_open_settings(|id| with(move |a| a.open_settings(&id)));
@@ -619,13 +627,17 @@ impl App {
             }
             _ => {}
         }
-        if self.library_query.is_empty() {
-            return;
+        self.close_library_search();
+    }
+
+    fn close_library_search(&mut self) {
+        if self.b().get_library_searching() {
+            self.b().set_library_searching(false);
+            self.ui.invoke_take_focus();
+            self.library_query.clear();
+            self.b().set_library_words("".into());
+            self.show_library();
         }
-        // The search field starts empty each time the tab opens: so must the list.
-        self.library_query.clear();
-        self.b().set_library_words("".into());
-        self.show_library();
     }
 
     /// Manga or anime, in Home, Explore and Library.
@@ -677,6 +689,8 @@ impl App {
         } else if self.b().get_library_page() > 0 {
             self.b().set_library_page(0);
             self.show_feed();
+        } else if self.b().get_tab() == 2 && self.b().get_library_searching() {
+            self.close_library_search();
         } else if self.b().get_tab() == 1 && !self.find.query.is_empty() {
             self.find("");
         }
@@ -691,6 +705,7 @@ impl App {
         self.b().set_series_open(false);
         self.chapters.set_vec(Vec::new());
         self.b().set_series(SeriesInfo::default());
+        self.show_glass();
     }
 
     fn close_catalog(&mut self) {
@@ -852,8 +867,7 @@ impl App {
         for n in 0..b.get_reading().row_count() {
             let Some(mut c) = b.get_reading().row_data(n) else { continue };
             if self.reading_covers.get(n).is_some_and(|c| c == url) {
-                (c.cover, c.ready) = (cover.small.clone(), true);
-                (c.colour, c.coloured) = tint(&cover.small);
+                (c.cover, c.large, c.ready) = (cover.small.clone(), cover.tile.clone(), true);
                 b.get_reading().set_row_data(n, c);
             }
         }
@@ -864,6 +878,9 @@ impl App {
                 b.set_series(s);
             }
             self.want_backdrop();
+            self.show_glass();
+        } else if self.glass.covers.iter().any(|c| c == url) {
+            self.show_glass();
         }
     }
 
@@ -877,6 +894,11 @@ impl App {
         self.library = library;
         self.show_library();
         self.show_feed();
+        // What is being read gives Glass its colours; without it, what was added last.
+        let mut added: Vec<&Manga> = self.library.iter().filter(|m| m.anime == self.anime).collect();
+        added.sort_by_key(|m| -m.added);
+        self.glass.covers = recent.iter().map(|r| &r.0).chain(added.into_iter().take(4)).map(|m| m.cover.clone()).filter(|c| !c.is_empty()).collect();
+        self.show_glass();
         // The rest is for Home, which makes it when it opens.
         if !self.home_on() {
             return;
@@ -894,9 +916,8 @@ impl App {
         let reading: Vec<ReadingCard> = recent
             .into_iter()
             .map(|(m, c)| {
-                let i = image(&m).map(|c| c.small);
+                let i = image(&m);
                 reading_covers.push(m.cover.clone());
-                let (colour, coloured) = i.as_ref().map(tint).unwrap_or_default();
                 ReadingCard {
                     id: m.id as i32,
                     chapter: c.id as i32,
@@ -905,10 +926,9 @@ impl App {
                     info: if m.anime && c.pages > 0 && c.page > 0 { format!("{} · {} min left", c.name, (c.pages - c.page + 59) / 60) } else if c.pages > 0 && c.page > 0 { format!("{} · page {} of {}", c.name, c.page + 1, c.pages) } else { c.name }.into(),
                     progress: if c.pages > 0 && c.page > 0 { (c.page + 1) as f32 / c.pages as f32 } else { 0.0 },
                     when: crate::home::when(last.get(&m.id).copied().unwrap_or(0), m.anime).into(),
-                    colour,
-                    coloured,
                     ready: i.is_some(),
-                    cover: i.unwrap_or_default(),
+                    large: i.as_ref().map(|c| c.tile.clone()).unwrap_or_default(),
+                    cover: i.map(|c| c.small).unwrap_or_default(),
                 }
             })
             .collect();
@@ -926,7 +946,7 @@ impl App {
         let shown: Vec<Entry> = crate::follow::arrange(mine, self.follow.filter, self.follow.sort, self.follow.up)
             .iter()
             .filter(|m| q.is_empty() || m.title.to_lowercase().contains(q.trim()) || m.author.to_lowercase().contains(q.trim()))
-            .map(|m| Entry { badge: if m.unread > 0 { m.unread.to_string() } else { String::new() }, ..entry(m) })
+            .map(Entry::library)
             .collect();
         let b = self.b();
         b.set_library_size(self.library.iter().filter(|m| m.anime == self.anime).count() as i32);
@@ -961,35 +981,35 @@ impl App {
     }
 
     pub fn show_sources(&self) {
-        let pinned = self.pinned();
-        let rows: Vec<SourceItem> = self
-            .shown_sources()
-            .iter()
-            .map(|s| {
-                let (icon, has_icon) = self.icon(&s.pkg);
-                SourceItem { id: s.id.as_str().into(), pkg: s.pkg.as_str().into(), name: s.name.as_str().into(), info: lang_name(&s.lang).into(), latest: s.latest, settings: s.settings, pinned: pinned.contains(&s.id), icon, has_icon }
-            })
-            .collect();
+        let mut rows: Vec<SourceItem> = crate::langs::source_cards(&self.shown_sources(), &self.pinned(), &self.db);
+        for row in &mut rows {
+            (row.icon, row.has_icon) = self.icon(&row.pkg);
+        }
         self.b().set_sources(ModelRc::new(VecModel::from(rows)));
         self.show_lang_buttons();
     }
 
     pub fn load_theme(&mut self) {
         let number = |k: &str| self.db.get(k).and_then(|v| v.parse::<i32>().ok());
-        let picked = number("theme").unwrap_or(0).clamp(0, 5);
+        let known = |i: &i32| (0..=GLASS).contains(i);
+        let picked = number("theme").filter(known).unwrap_or(GLASS);
         let theme = self.ui.global::<Theme>();
         theme.set_picked(picked);
-        theme.set_dark_pick(number("theme-dark").unwrap_or(if picked < 3 { picked } else { 0 }).clamp(0, 2));
-        theme.set_light_pick(number("theme-light").unwrap_or(if picked < 3 { 3 } else { picked }).clamp(3, 5));
+        theme.set_dark_pick(number("theme-dark").filter(|i| known(i) && !is_light(*i)).unwrap_or(if is_light(picked) { 0 } else { picked }));
+        theme.set_light_pick(number("theme-light").filter(|i| is_light(*i)).unwrap_or(if is_light(picked) { picked } else { 3 }));
         let follow = number("theme-follow") == Some(1);
         self.follow_system(follow);
     }
 
     /// Always the one for its half of the day too, as on Android.
     fn pick_theme(&mut self, i: i32) {
-        let i = i.clamp(0, 5).to_string();
-        let _ = self.db.set("theme", &i);
-        let _ = self.db.set(if i.as_str() < "3" { "theme-dark" } else { "theme-light" }, &i);
+        let i = i.clamp(0, GLASS);
+        // Glass was only what it starts with: picking a light theme leaves it for the night.
+        if self.db.get("theme").is_none() && is_light(i) {
+            let _ = self.db.set("theme-dark", &GLASS.to_string());
+        }
+        let _ = self.db.set("theme", &i.to_string());
+        let _ = self.db.set(if is_light(i) { "theme-light" } else { "theme-dark" }, &i.to_string());
         self.load_theme();
     }
 
@@ -1000,9 +1020,15 @@ impl App {
         self.system_theme = on.then(|| {
             theme.set_system_dark(crate::paths::system_dark());
             let t = Timer::default();
-            t.start(TimerMode::Repeated, Duration::from_secs(3), || with(|a| a.ui.global::<Theme>().set_system_dark(crate::paths::system_dark())));
+            t.start(TimerMode::Repeated, Duration::from_secs(3), || {
+                with(|a| {
+                    a.ui.global::<Theme>().set_system_dark(crate::paths::system_dark());
+                    a.show_glass();
+                })
+            });
             t
         });
+        self.show_glass();
     }
 
     fn load_repos(&self) {
@@ -1419,6 +1445,7 @@ impl App {
     pub fn open_source(&mut self, id: &str) {
         let Some(source) = self.sources.iter().find(|s| s.id == id).cloned() else { return };
         let Some(ext) = self.ext_of(id) else { return };
+        self.remember_language(&source);
         let b = self.b();
         b.set_catalog_title(source.name.as_str().into());
         b.set_catalog_latest(source.latest);
@@ -1508,8 +1535,8 @@ impl App {
                         title: item["title"].as_str().unwrap_or_default().into(),
                         source: c.source.id.clone(),
                         cover: item["thumbnail"].as_str().unwrap_or_default().into(),
-                        badge: String::new(),
                         kept: kept.contains(url),
+                        ..Default::default()
                     });
                     c.items.push(item.clone());
                 }
@@ -1549,10 +1576,15 @@ impl App {
         self.series = Some(Series { manga, cancel: Cancel::default(), busy: false });
         self.show_series();
         b_open(&self.ui);
+        self.show_glass();
         self.pause_find();
         if stale {
             self.refresh_series();
         }
+    }
+
+    pub fn series_cover(&self) -> Option<String> {
+        self.series.as_ref().map(|s| s.manga.cover.clone())
     }
 
     pub fn series_id(&self) -> Option<i64> {
@@ -1738,21 +1770,19 @@ impl App {
     }
 }
 
+/// The themes, in the order of `theme.slint`: three dark ones, three light ones and Glass.
+const GLASS: i32 = 6;
+
+fn is_light(theme: i32) -> bool {
+    (3..=5).contains(&theme)
+}
+
 fn b_open(ui: &AppWindow) {
     ui.global::<Backend>().set_series_open(true);
 }
 
 fn scaled(size: (f32, f32), k: f32) -> (u32, u32) {
     ((size.0 * k).round() as u32, (size.1 * k).round() as u32)
-}
-
-/// The colour of a cover, and whether it has one.
-fn tint(cover: &Image) -> (slint::Color, bool) {
-    crate::home::colour_of(cover).map_or_else(Default::default, |c| (c, true))
-}
-
-fn entry(m: &Manga) -> Entry {
-    Entry { id: m.id as i32, title: m.title.clone(), source: m.source.clone(), cover: m.cover.clone(), ..Default::default() }
 }
 
 fn chapter_row(c: &Chapter, anime: bool, (down, part): (i32, f32)) -> ChapterItem {

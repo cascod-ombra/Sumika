@@ -1212,6 +1212,9 @@ impl App {
             // A moment to settle, then the count starts again.
             (p.slow, p.lost) = (false, (Instant::now() + SETTLE, -1.0));
             p.mpv.set("glsl-shaders", "");
+            // The engine's own curve for enlarging, after these shaders, darkens the picture and leaves
+            // squares in flat colours when a video is made more than twice as large.
+            p.mpv.set("sigmoid-upscaling", if matches!(how, Enlarge::Shaders(_)) { "no" } else { "yes" });
             match how {
                 Enlarge::Plain => p.mpv.set("vf", ""),
                 Enlarge::Card(filter) => p.mpv.set("vf", &filter),
@@ -1239,8 +1242,15 @@ impl App {
 
     /// Too much for this card: said once, and the choice stays with the person.
     fn lost_pictures(&mut self, count: f64) {
+        // Windows slows down what is covered or behind: not the card's fault.
+        let window = self.window_id().unwrap_or_default();
+        let behind = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize != window;
         let Some(p) = &mut self.player else { return };
         let (since, before) = p.lost;
+        if behind {
+            p.lost.1 = -1.0;
+            return;
+        }
         if p.slow || p.tuned == "Plain" || p.tuned.is_empty() || Instant::now() < since {
             return;
         }

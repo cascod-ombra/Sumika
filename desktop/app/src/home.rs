@@ -9,7 +9,7 @@ use crate::grid::{Cover, Entry, card, want};
 use crate::host::{Cancel, friendly};
 use crate::{Backend, HomeCard, HomeSection};
 use serde_json::{Value, json};
-use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -98,6 +98,22 @@ fn series(m: &Manga, sub: String) -> Tile {
 
 fn title(t: &Title) -> Tile {
     Tile { entry: Entry { id: t.id as i32, title: t.name.clone(), source: ANILIST.into(), cover: t.cover.clone(), ..Default::default() }, sub: String::new(), go: Go::Search(t.name.clone()) }
+}
+
+/// What came out and was not read yet: each series once, with how many wait. One alone opens at once; of more,
+/// the series shows which.
+fn news(found: &[(Feed, usize)]) -> Vec<Tile> {
+    found
+        .iter()
+        .map(|(f, n)| {
+            let mut t = series(&f.manga, f.chapter.name.clone());
+            t.entry.badge = format!("{n} new");
+            if *n == 1 {
+                t.go = Go::Chapter(f.manga.id, f.chapter.id);
+            }
+            t
+        })
+        .collect()
 }
 
 /// Started and then left, the last ones first.
@@ -211,23 +227,14 @@ impl App {
         let mine: Vec<Manga> = self.library.iter().filter(|m| m.anime == anime).cloned().collect();
         let mut all: Vec<Section> = Vec::new();
 
+        let news = news(&self.db.fresh(anime, 20).unwrap_or_default());
+        let nothing_new = news.is_empty();
+        all.push(Section::new("news", say("New chapters", "New episodes"), true, news));
+
         let history: Vec<Tile> = self.db.history(anime, 30).unwrap_or_default().iter().map(|f| series(&f.manga, ago(f.at))).collect();
         let nothing_read = history.is_empty();
         all.push(Section::new("history", say("Recently read", "Recently watched"), true, history));
 
-        let news: Vec<Tile> = self
-            .db
-            .updates(anime, 20)
-            .unwrap_or_default()
-            .iter()
-            .map(|Feed { manga: m, chapter: c, .. }| {
-                let mut t = series(m, c.name.clone());
-                (t.entry.badge, t.go) = (if c.date > 0 { ago(c.date) } else { String::new() }, Go::Chapter(m.id, c.id));
-                t
-            })
-            .collect();
-        let nothing_new = news.is_empty();
-        all.push(Section::new("news", say("New chapters", "New episodes"), true, news));
 
         let favourites = self.favourites();
         for s in &favourites {
@@ -574,21 +581,6 @@ impl App {
     }
 }
 
-/// The colour a cover is remembered by: what is vivid counts more than what is grey. None for a grey one.
-pub fn colour_of(cover: &Image) -> Option<slint::Color> {
-    let p = cover.to_rgba8()?;
-    let (mut sum, mut all) = ([0f32; 3], 0f32);
-    for c in p.as_slice().iter().step_by(7).filter(|c| c.a > 200) {
-        let (high, low) = (c.r.max(c.g).max(c.b) as f32, c.r.min(c.g).min(c.b) as f32);
-        let weight = (high - low) / 255.0 * (high / 255.0);
-        for (s, v) in sum.iter_mut().zip([c.r, c.g, c.b]) {
-            *s += v as f32 * weight;
-        }
-        all += weight;
-    }
-    (all > 1.0).then(|| slint::Color::from_rgb_u8((sum[0] / all) as u8, (sum[1] / all) as u8, (sum[2] / all) as u8))
-}
-
 /// How long ago something was read, for the cards of "Continue".
 pub fn when(at: i64, anime: bool) -> String {
     if at <= 0 { String::new() } else { format!("{} {}", if anime { "Watched" } else { "Read" }, ago(at)) }
@@ -597,6 +589,14 @@ pub fn when(at: i64, anime: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_new_series_once() {
+        let f = |manga, id| Feed { manga: Manga { id: manga, ..Default::default() }, chapter: crate::db::Chapter { id, name: format!("Chapter {id}"), ..Default::default() }, at: 1 };
+        let t = news(&[(f(1, 11), 2), (f(2, 5), 1)]);
+        assert_eq!(t.iter().map(|t| (t.entry.id, t.sub.as_str(), t.entry.badge.as_str())).collect::<Vec<_>>(), [(1, "Chapter 11", "2 new"), (2, "Chapter 5", "1 new")]);
+        assert!(matches!(t[0].go, Go::Series(1)) && matches!(t[1].go, Go::Chapter(2, 5)));
+    }
 
     #[test]
     fn rows_of_the_library() {
@@ -619,17 +619,5 @@ mod tests {
         assert_eq!([request("popular", &o).0, request("latest", &o).0, request("sort:1", &o).0], ["popular", "latest", "search"]);
         // An order the source no longer has.
         assert_eq!((request("sort:9", &o).0, request("sort:0", &orders(&Value::Null)).0), ("popular", "popular"));
-    }
-
-    #[test]
-    fn colour_of_a_cover() {
-        let paint = |f: fn(usize) -> [u8; 4]| {
-            let mut p = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(30, 30);
-            p.make_mut_slice().iter_mut().enumerate().for_each(|(i, c)| *c = f(i).into());
-            Image::from_rgba8(p)
-        };
-        assert!(colour_of(&paint(|_| [120, 120, 120, 255])).is_none() && colour_of(&paint(|_| [255, 0, 0, 0])).is_none() && colour_of(&Image::default()).is_none());
-        let c = colour_of(&paint(|i| if i % 2 == 0 { [200, 20, 20, 255] } else { [90, 90, 90, 255] })).unwrap();
-        assert!(c.red() > 180 && c.green() < 40, "{c:?}");
     }
 }

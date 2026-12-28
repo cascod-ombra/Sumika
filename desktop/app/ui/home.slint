@@ -1,41 +1,85 @@
-import { Theme, Icon } from "theme.slint";
+import { Theme, Icon, Pane } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Label, Button, IconButton, Segments, Busy, Notice, CoverCard } from "parts.slint";
 import { Backend, ReadingCard, HomeSection } from "backend.slint";
 
-// The series to go on with, on the colour of its cover.
-component ReadingTile inherits Rectangle {
+component Along inherits Rectangle {
+    in property <float> part;
+    height: 4px;
+    Rectangle { border-radius: 2px; background: Theme.text.with-alpha(20%); }
+    Rectangle { x: 0; width: parent.width * clamp(root.part, 0, 1); border-radius: 2px; background: Theme.accent; }
+}
+
+// The last series read or watched, as large as its cover.
+component ContinueCard inherits Pane {
     in property <ReadingCard> card;
     callback clicked;
-    property <float> hue: root.card.colour.to-hsv().hue;
-    property <float> vivid: root.card.colour.to-hsv().saturation;
-    property <color> tint: !root.card.coloured ? Theme.elevated
-        : Theme.light ? hsv(root.hue, min(root.vivid, 0.9) * 0.6, 0.86) : hsv(root.hue, min(root.vivid, 0.72), 0.44);
-    border-radius: 16px;
-    background: @linear-gradient(90deg, root.tint 0%, Theme.card 100%);
+    border-radius: 26px;
     accessible-role: button;
-    accessible-label: "Continue " + card.title;
+    accessible-label: "Continue " + card.title + ", " + card.info;
     accessible-action-default => { root.clicked(); }
     HorizontalLayout {
-        padding: 12px; spacing: 16px;
-        Rectangle {
-            width: 84px; height: 126px; border-radius: 12px; background: Theme.elevated;
-            if !root.card.ready: Text { text: root.card.letter; color: Theme.muted; font-size: 26px; font-weight: 600; }
-            if root.card.ready: Image { width: 100%; height: 100%; source: root.card.cover; }
+        padding: 16px; padding-right: 26px; spacing: 26px;
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            Rectangle {
+                width: Backend.cell; height: Backend.cell * 1.5; border-radius: 12px; background: root.card.ready ? transparent : Theme.elevated;
+                if !root.card.ready: Text { text: root.card.letter; color: Theme.muted; font-size: 40px; font-weight: 600; }
+                if root.card.ready: Image { width: 100%; height: 100%; source: root.card.large; }
+            }
         }
         VerticalLayout {
-            alignment: center; spacing: 4px;
-            Text { text: root.card.title; color: Theme.text; font-size: 18px; font-weight: 700; wrap: word-wrap; overflow: elide; max-height: 48px; }
-            Label { text: root.card.info; color: Theme.text; font-size: 14px; opacity: 0.88; }
-            if root.card.when != "": Label { text: root.card.when; color: Theme.text; font-size: 12px; opacity: 0.75; }
-            if root.card.progress > 0: Rectangle {
-                height: 14px;
-                Rectangle { x: 0; height: 4px; width: 100%; border-radius: 2px; background: Theme.text.with-alpha(18%); }
-                Rectangle { x: 0; height: 4px; width: parent.width * root.card.progress; border-radius: 2px; background: Theme.accent; }
+            padding-top: 10px; padding-bottom: 8px; spacing: 6px; horizontal-stretch: 1;
+            Text { text: root.card.title; color: Theme.text; font-size: 32px; font-weight: 700; wrap: word-wrap; overflow: elide; max-height: 88px; }
+            Label { text: root.card.info; font-size: 16px; }
+            if root.card.when != "": Label { text: root.card.when; color: Theme.muted; }
+            Rectangle { vertical-stretch: 1; min-height: 0px; }
+            if root.card.progress > 0: Along { part: root.card.progress; }
+            Rectangle { height: 8px; }
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: words.preferred-width + 66px; height: 44px; border-radius: 16px; background: Theme.accent;
+                    Icon { x: 20px; icon: Icons.play; size: 19px; tint: Theme.on-accent; }
+                    words := Text { x: 46px; text: "Continue"; color: Theme.on-accent; font-size: 15px; font-weight: 600; }
+                    Rectangle { border-radius: 16px; background: Theme.on-accent; opacity: t.pressed ? 0.16 : t.has-hover ? 0.08 : 0; animate opacity { duration: Theme.quick; } }
+                }
             }
         }
     }
-    Rectangle { border-radius: 16px; background: t.has-hover ? Theme.hover : transparent; animate background { duration: Theme.quick; } }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// The ones before it.
+component ContinueRow inherits Pane {
+    in property <ReadingCard> card;
+    callback clicked;
+    border-radius: 20px;
+    accessible-role: button;
+    accessible-label: "Continue " + card.title + ", " + card.info;
+    accessible-action-default => { root.clicked(); }
+    Rectangle { border-radius: 20px; background: t.has-hover ? Theme.hover : transparent; animate background { duration: Theme.quick; } }
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 16px; spacing: 16px;
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            Rectangle {
+                width: 52px; height: 78px; background: root.card.ready ? transparent : Theme.elevated;
+                if !root.card.ready: Text { text: root.card.letter; color: Theme.muted; font-size: 20px; font-weight: 600; }
+                if root.card.ready: Image { width: 100%; height: 100%; source: root.card.cover; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 4px; horizontal-stretch: 1;
+            Label { text: root.card.title; font-size: 16px; font-weight: 600; }
+            Label { text: root.card.info; color: Theme.muted; font-size: 13px; }
+            if root.card.progress > 0: Rectangle { height: 9px; Along { y: 5px; part: root.card.progress; } }
+        }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.elevated; Icon { icon: Icons.play; size: 18px; } }
+        }
+    }
     t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
 }
 
@@ -167,16 +211,17 @@ export component HomeScreen inherits VerticalLayout {
             options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); }
         }
         Rectangle {
-            x: parent.width - 126px; width: 44px;
-            if !Backend.home-busy: IconButton { icon: Icons.refresh; tint: Theme.muted; label: "Refresh Home"; clicked => { Backend.home-refresh(); } }
-            if Backend.home-busy: Busy { y: (parent.height - self.height) / 2; height: 8px; }
+            x: parent.width - 126px; y: (parent.height - self.height) / 2; width: 42px; height: 42px; border-radius: 21px;
+            background: Theme.card;
+            if !Backend.home-busy: IconButton { size: 42px; icon: Icons.refresh; tint: Theme.text; label: "Refresh Home"; clicked => { Backend.home-refresh(); } }
+            if Backend.home-busy: Busy { y: (parent.height - self.height) / 2; height: 8px; spacing: 4px; }
         }
         Rectangle {
             x: parent.width - 74px; y: (parent.height - self.height) / 2; width: 42px; height: 42px; border-radius: 21px;
             background: Backend.incognito ? Theme.accent : hidden.has-hover ? Theme.elevated : Theme.card;
             accessible-role: switch; accessible-label: "Incognito"; accessible-checkable: true; accessible-checked: Backend.incognito;
             accessible-action-default => { Backend.pick-incognito(!Backend.incognito); }
-            Icon { icon: Icons.incognito; size: 23px; tint: Backend.incognito ? Theme.on-accent : Theme.muted; }
+            Icon { icon: Icons.incognito; size: 23px; tint: Backend.incognito ? Theme.on-accent : Theme.text; }
             hidden := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.pick-incognito(!Backend.incognito); } }
         }
     }
@@ -189,20 +234,29 @@ export component HomeScreen inherits VerticalLayout {
             content-height: max(self.height, rows.preferred-height);
             // Fewer rows than before: never a place under the last one.
             changed content-height => { self.content-y = max(self.content-y, min(0px, self.height - self.content-height)); }
-            property <int> across: max(1, min(4, floor((self.width - 44px) / 340px)));
-            property <int> shown: min(Backend.reading.length, self.across);
-            property <length> tile: (self.width - 64px + 20px) / self.shown - 20px;
+            // One is large and the others beside it, or under it in a small window; of two, both are large.
+            property <int> count: Backend.reading.length;
+            property <length> room: self.width - 64px;
+            property <bool> wide: self.room >= 860px;
+            property <bool> two: self.wide && self.count == 2;
+            property <length> large: !self.wide || self.count < 2 ? self.room : self.two ? (self.room - 18px) / 2 : round((self.room - 18px) * 0.6 / 1px) * 1px;
+            property <length> tall: max(Backend.cell * 1.5 + 32px, self.wide && self.count > 2 ? 306px : 0px);
+            property <int> below: self.wide || self.count < 2 ? 0 : min(self.count - 1, max(1, floor((self.room + 12px) / 292px)));
+            property <length> one: self.two ? self.large : self.wide ? self.room - self.large - 18px : (self.room + 12px) / self.below - 12px;
+            property <length> flat: self.wide ? (self.tall + 12px) / (self.count - 1) - 12px : 94px;
             rows := VerticalLayout {
                 padding-bottom: 24px; spacing: 24px; alignment: start;
-                if Backend.reading.length > 0: Rectangle {
-                    height: 196px;
-                    Heading { x: 32px; y: 0; height: 36px; text: Backend.anime ? "Continue watching" : "Continue"; }
-                    for c[i] in Backend.reading: ReadingTile {
-                        visible: i < flick.shown;
-                        x: 32px + i * (flick.tile + 20px); y: 46px;
-                        width: flick.tile; height: 150px;
-                        card: c;
-                        clicked => { Backend.resume(c.id, c.chapter); }
+                if flick.count > 0: Rectangle {
+                    height: 46px + flick.tall + (flick.below > 0 ? 106px : 0px);
+                    Heading { x: 32px; y: 0; height: 36px; text: Backend.anime ? "Continue watching" : "Continue reading"; }
+                    for c[i] in Backend.reading: Rectangle {
+                        property <bool> big: i == 0 || flick.two;
+                        visible: flick.wide || i <= flick.below;
+                        x: 32px + (flick.wide ? (i == 0 ? 0px : flick.large + 18px) : i == 0 ? 0px : (i - 1) * (flick.one + 12px));
+                        y: 46px + (self.big ? 0px : flick.wide ? (i - 1) * (flick.flat + 12px) : flick.tall + 12px);
+                        width: i == 0 ? flick.large : flick.one; height: self.big ? flick.tall : flick.flat;
+                        if self.big: ContinueCard { width: 100%; height: 100%; card: c; clicked => { Backend.resume(c.id, c.chapter); } }
+                        if !self.big: ContinueRow { width: 100%; height: 100%; card: c; clicked => { Backend.resume(c.id, c.chapter); } }
                     }
                 }
                 for s[i] in Backend.home: Rectangle {

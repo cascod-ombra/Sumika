@@ -1,6 +1,7 @@
 //! Covers in rows. The list asks only for the rows on screen, and only those exist.
 
 use crate::app::post;
+use crate::db::Manga;
 use crate::{Card, GridRow};
 use slint::{Image, Model, ModelNotify, ModelRc, ModelTracker, VecModel};
 use std::cell::{Cell, RefCell};
@@ -14,7 +15,19 @@ pub struct Entry {
     pub source: String,
     pub cover: String,
     pub badge: String,
+    pub progress: f32,
     pub kept: bool,
+}
+
+impl Entry {
+    pub fn library(m: &Manga) -> Self {
+        Self {
+            id: m.id as i32, title: m.title.clone(), source: m.source.clone(), cover: m.cover.clone(),
+            badge: if m.fresh > 0 { format!("{} new", m.fresh) } else { String::new() },
+            progress: if m.total > 0 { (m.total - m.unread) as f32 / m.total as f32 } else { 0.0 },
+            kept: false,
+        }
+    }
 }
 
 /// First letter of a title, for tiles without a picture.
@@ -30,6 +43,7 @@ pub fn card(e: &Entry, cover: Option<Image>) -> Card {
         ready: cover.is_some(),
         cover: cover.unwrap_or_default(),
         badge: e.badge.as_str().into(),
+        progress: e.progress,
         kept: e.kept,
     }
 }

@@ -14,9 +14,9 @@ export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(w "${CARGO_HOME:-$HOME/.ca
 export CC_SHELL_ESCAPED_FLAGS=1 CFLAGS="'-ffile-prefix-map=$(w "$(cd .. && pwd)")=sumika' '-ffile-prefix-map=$(w "${CARGO_HOME:-$HOME/.cargo}")=cargo'"
 (cd host && ./gradlew :app:dist -q) &
 java=$!
-(cd native && cargo build --release) &
+(cd native && cargo build --release -j 6) &
 native=$!
-(cd app && cargo build --release)
+(cd app && cargo build --release -j 6)
 wait $java
 wait $native
 rm -rf "$out"
@@ -42,3 +42,15 @@ if grep -rlaiF -e "$(w "$HOME")" -e "$(cygpath -m "$HOME" 2>/dev/null || echo "$
     exit 1
 fi
 du -sh "$out" "$out"/*
+
+iscc=$(command -v "${ISCC:-ISCC.exe}" || command -v ISCC.exe || command -v ISCC || command -v iscc || true)
+if [ -z "$iscc" ]; then
+    echo "Inno Setup not found. Set ISCC or put ISCC.exe on PATH to build the installer."
+    exit 0
+fi
+version=$(sed -n 's/^pub(crate) const VERSION: \&str = "\([^"]*\)";$/\1/p' app/src/main.rs)
+[ -n "$version" ] || { echo "Cannot read VERSION from main.rs"; exit 1; }
+release=$(printf '%s' "$version" | tr '(' '-' | tr -d ')')
+numbers=$(printf '%s' "${version%%(*}" | awk -F '[.]' '{printf "%d.%d.%d.0", $1, $2, $3}')
+MSYS2_ARG_CONV_EXCL='*' "$iscc" "/DAppVersion=$version" "/DReleaseName=$release" \
+    "/DFileVersion=$numbers" "/DSourceFolder=$(w "$(cd "$out" && pwd)")" installer/sumika.iss

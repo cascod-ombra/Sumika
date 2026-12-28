@@ -40,6 +40,16 @@ impl Find {
     }
 }
 
+/// Out with every language of the card if any was a favourite, in with the one on it if none was.
+fn toggled(mut all: HashSet<String>, card: &[String], id: &str) -> HashSet<String> {
+    let before = all.len();
+    all.retain(|p| !card.contains(p));
+    if all.len() == before {
+        all.insert(id.into());
+    }
+    all
+}
+
 impl App {
     pub fn begin_find(&mut self) {
         let b = self.ui.global::<Backend>();
@@ -62,10 +72,10 @@ impl App {
     }
 
     fn pin(&mut self, id: &str) {
-        let mut all = self.pinned();
-        if !all.remove(id) {
-            all.insert(id.into());
-        }
+        // The heart of a card stands for all its languages: one press must be able to put it out.
+        let card = self.ui.global::<Backend>().get_sources().iter().find(|s| s.languages.iter().any(|l| l.id == id));
+        let ids: Vec<String> = card.map(|s| s.languages.iter().map(|l| l.id.to_string()).collect()).unwrap_or_else(|| vec![id.into()]);
+        let all = toggled(self.pinned(), &ids, id);
         let r = self.db.set("pinned", &json!(all).to_string());
         self.check(r);
         self.show_sources();
@@ -173,7 +183,7 @@ impl App {
                         .enumerate()
                         .map(|(i, v)| {
                             let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-                            let e = Entry { id: i as i32, title: s("title"), source: f.source.id.clone(), cover: s("thumbnail"), badge: String::new(), kept: kept.contains(s("url").as_str()) };
+                            let e = Entry { id: i as i32, title: s("title"), source: f.source.id.clone(), cover: s("thumbnail"), kept: kept.contains(s("url").as_str()), ..Default::default() };
                             let ready = covers.get(&e.cover).map(|c| c.tile);
                             if ready.is_none() {
                                 want(&e.source, &e.cover);
@@ -223,5 +233,19 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_heart_goes_out_for_every_language() {
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        let card = ["it".to_string(), "en".to_string()];
+        assert_eq!(toggled(set(&["other"]), &card, "en"), set(&["other", "en"]));
+        assert_eq!(toggled(set(&["other", "it"]), &card, "en"), set(&["other"]));
+        assert_eq!(toggled(set(&["it", "en"]), &card, "en"), set(&[]));
     }
 }

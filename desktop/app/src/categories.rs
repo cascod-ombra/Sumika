@@ -161,7 +161,26 @@ fn key(anime: bool) -> &'static str {
 }
 
 fn shelf(id: i64, name: &str, on: bool) -> Shelf {
-    Shelf { id: id as i32, name: name.into(), on }
+    Shelf { id: id as i32, name: name.into(), on, count: 0 }
+}
+
+/// Count before choosing a shelf, filtering or searching. Links may outlive a favourite.
+fn chips(mine: &[Manga], all: &[Category], links: &HashMap<i64, Vec<i64>>) -> Vec<Shelf> {
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let mut counts = HashMap::new();
+    for m in mine {
+        for &id in links.get(&m.id).map(Vec::as_slice).unwrap_or(&[LOOSE]) {
+            *counts.entry(id).or_insert(0) += 1;
+        }
+    }
+    let mut rows = vec![Shelf { count: mine.len() as i32, ..shelf(ALL, "All", false) }];
+    rows.extend(all.iter().map(|c| Shelf { count: *counts.get(&c.id).unwrap_or(&0), ..shelf(c.id, &c.name, false) }));
+    if let Some(&count) = counts.get(&LOOSE) {
+        rows.push(Shelf { count, ..shelf(LOOSE, "Uncategorised", false) });
+    }
+    rows
 }
 
 impl App {
@@ -171,20 +190,13 @@ impl App {
         let links = self.db.category_links(self.anime).unwrap_or_default();
         let chosen = self.db.get(key(self.anime)).and_then(|s| s.parse().ok()).unwrap_or(ALL);
         let had = !mine.is_empty();
-        let (on, loose) = pick(mine, &all, &links, chosen);
+        let rows = chips(mine, &all, &links);
+        let (on, _) = pick(mine, &all, &links, chosen);
         // Not while the library is still empty: what was chosen may be only not there yet.
         if on != chosen && had {
             let _ = self.db.set(key(self.anime), &on.to_string());
         }
-        let mut chips = Vec::new();
-        if !all.is_empty() {
-            chips.push(shelf(ALL, "All", false));
-            chips.extend(all.iter().map(|c| shelf(c.id, &c.name, false)));
-            if loose {
-                chips.push(shelf(LOOSE, "Uncategorised", false));
-            }
-        }
-        self.shelves.chips.set_vec(chips);
+        self.shelves.chips.set_vec(rows);
         self.ui.global::<ShelfUi>().set_chosen(on as i32);
     }
 
@@ -469,6 +481,29 @@ mod tests {
         assert_eq!(d.library().unwrap().len(), 2);
         // The number of a deleted category is not given again: the chip remembered cannot turn into another one.
         assert!(d.add_category(false, "New").unwrap() > other);
+    }
+
+    #[test]
+    fn chip_counts_follow_membership_and_kind() {
+        let (_dir, d) = db();
+        let (x, y, a) = (series(&d, "/x", false), series(&d, "/y", false), series(&d, "/a", true));
+        let counts = |anime| {
+            let mine: Vec<_> = d.library().unwrap().into_iter().filter(|m| m.anime == anime).collect();
+            chips(&mine, &d.categories(anime).unwrap(), &d.category_links(anime).unwrap())
+                .iter().map(|c| (i64::from(c.id), c.count)).collect::<Vec<_>>()
+        };
+        assert!(counts(false).is_empty());
+        let one = d.add_category(false, "One").unwrap();
+        let two = d.add_category(false, "Two").unwrap();
+        let other = d.add_category(true, "One").unwrap();
+        d.set_categories(x.id, &HashSet::from([one, two])).unwrap();
+        d.set_categories(a.id, &HashSet::from([other])).unwrap();
+        assert_eq!(counts(true), [(ALL, 1), (other, 1)]);
+        assert_eq!(counts(false), [(ALL, 2), (one, 1), (two, 1), (LOOSE, 1)]);
+        d.set_categories(y.id, &HashSet::from([two])).unwrap();
+        assert_eq!(counts(false), [(ALL, 2), (one, 1), (two, 2)]);
+        d.set_favorite(x.id, false).unwrap();
+        assert_eq!(counts(false), [(ALL, 1), (one, 0), (two, 1)]);
     }
 
     #[test]

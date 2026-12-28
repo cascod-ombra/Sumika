@@ -117,6 +117,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
                 "f11" => Key::F11,
                 "backspace" => Key::Backspace,
                 "space" => Key::Space,
+                "tab" => Key::Tab,
                 _ => {
                     key(rest.into());
                     return "ok".into();
@@ -250,6 +251,15 @@ fn run(ui: &AppWindow, line: &str) -> String {
         "theme" => ui.global::<Backend>().invoke_pick_theme(rest.parse().unwrap_or(0)),
         "follow" => ui.global::<Backend>().invoke_pick_follow(rest == "1"),
         "tab" => ui.global::<Backend>().invoke_go_tab(rest.parse().unwrap_or(0)),
+        "check-update" => ui.global::<Backend>().invoke_check_update(),
+        "update-install" => ui.global::<Backend>().invoke_install_update(),
+        "update-state" => {
+            let b = ui.global::<Backend>();
+            return serde_json::json!({
+                "version": b.get_new_version().as_str(), "open": b.get_update_open(), "checking": b.get_update_checking(),
+                "status": b.get_update_status().as_str(), "progress": b.get_update_progress(), "error": b.get_update_error().as_str(),
+            }).to_string();
+        }
         "open" => ui.global::<Backend>().invoke_open_manga(rest.parse().unwrap_or(0)),
         "kind" => ui.global::<Backend>().invoke_pick_kind(rest.parse().unwrap_or(0)),
         "menu" => ui.global::<Player>().invoke_open_menu(rest.into()),

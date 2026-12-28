@@ -259,7 +259,7 @@ component ChooseSheet inherits Sheet {
 }
 
 export component MoveScreen inherits Rectangle {
-    background: Theme.background;
+    background: Theme.page;
     TouchArea { scroll-event => { accept } }
     if Backend.moving == 1: OnePage { width: 100%; height: 100%; }
     if Backend.moving == 2: ManyPage { width: 100%; height: 100%; }

@@ -56,7 +56,7 @@ pub fn kind(path: &Path) -> Result<&'static str, String> {
 }
 
 /// Resizes the part (x, y, w, h) of `src` to `to`.
-fn resize(src: &image::RgbaImage, part: (f64, f64, f64, f64), to: (u32, u32)) -> Result<Pixels, String> {
+pub fn resize(src: &image::RgbaImage, part: (f64, f64, f64, f64), to: (u32, u32)) -> Result<Pixels, String> {
     let err = |e: &dyn std::fmt::Display| format!("This picture cannot be shown ({e})");
     let (sw, sh) = src.dimensions();
     if (sw, sh) == to && part == (0.0, 0.0, sw as f64, sh as f64) {

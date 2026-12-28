@@ -1,10 +1,46 @@
-import { AboutSlint, Palette } from "std-widgets.slint";
+import { AboutSlint, Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Mark } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Backend } from "backend.slint";
 import { Button, IconButton, Label, Sheet } from "parts.slint";
 
 component Paragraph inherits Text { color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+
+export component UpdateSheet inherits Sheet {
+    sheet-width: 540px;
+    property <bool> busy: Backend.update-progress >= 0;
+    init => { Backend.update-shown(); }
+    dismissed => { if !root.busy { Backend.update-open = false; } }
+    VerticalLayout {
+        spacing: 4px;
+        Label { text: "New version: Sumika " + Backend.new-version; font-size: 20px; font-weight: 700; }
+        Paragraph { text: "You have " + Backend.version; }
+    }
+    notes := ScrollView {
+        height: min(260px, root.height - 310px);
+        content-width: self.visible-width;
+        content-height: body.preferred-height;
+        body := Text {
+            x: 0; y: 0; width: notes.visible-width - 12px;
+            text: Backend.update-notes; color: Theme.text; font-size: 15px; wrap: word-wrap;
+        }
+    }
+    if root.busy: VerticalLayout {
+        spacing: 6px;
+        Paragraph { text: Backend.update-progress == 100 ? "Checking the file…" : "Downloading… " + Backend.update-progress + "%"; }
+        Rectangle {
+            height: 5px; background: Theme.elevated; border-radius: 2px;
+            Rectangle { x: 0; width: parent.width * Backend.update-progress / 100; background: Theme.accent; border-radius: 2px; }
+        }
+    }
+    if Backend.update-error != "": Paragraph { text: Backend.update-error; color: Theme.danger; }
+    HorizontalLayout {
+        alignment: end; spacing: 10px;
+        if root.busy: Button { text: "Cancel"; clicked => { Backend.cancel-update(); } }
+        if !root.busy: Button { text: "Later"; clicked => { Backend.update-open = false; } }
+        if !root.busy: Button { text: "Update"; primary: true; enabled: !Backend.update-checking; clicked => { Backend.install-update(); } }
+    }
+}
 
 /// Reached from the sidebar: Slint's licence asks for its box in a place like this one.
 export component AboutSheet inherits Sheet {

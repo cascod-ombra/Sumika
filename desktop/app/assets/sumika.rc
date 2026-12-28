@@ -1,1 +1,25 @@
 1 ICON "assets/icon.ico"
+
+1 VERSIONINFO
+FILEVERSION @NUMBERS@
+PRODUCTVERSION @NUMBERS@
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Sumika"
+            VALUE "FileDescription", "Sumika for Windows"
+            VALUE "FileVersion", "@VERSION@"
+            VALUE "OriginalFilename", "Sumika.exe"
+            VALUE "ProductName", "Sumika"
+            VALUE "ProductVersion", "@VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

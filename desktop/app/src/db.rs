@@ -61,6 +61,8 @@ pub struct Manga {
     pub anime: bool,
     /// From here on, filled only by `library`.
     pub unread: i64,
+    pub total: i64,
+    pub fresh: i64,
     pub added: i64,
     pub last_read: i64,
     /// When the newest chapter came out.
@@ -482,14 +484,19 @@ impl Db {
 
     pub fn library(&self) -> R<Vec<Manga>> {
         let mut s = self.c.prepare(&format!(
-            "SELECT {MANGA}, ifnull(n.unread,0), m.added, ifnull(n.last_read,0), ifnull(n.latest,0), ifnull(n.saved,0) FROM manga m
+            "SELECT {MANGA}, ifnull(n.unread,0), m.added, ifnull(n.last_read,0), ifnull(n.latest,0), ifnull(n.saved,0),
+                ifnull(n.total,0), ifnull(n.fresh,0) FROM manga m
              LEFT JOIN (SELECT c.manga, sum(c.read=0) unread, max(c.read_at) last_read, max(c.date) latest,
+                count(*) total, sum(c.found>0 AND c.read=0) fresh,
                 max(EXISTS(SELECT 1 FROM download d WHERE d.chapter=c.id AND d.state=1)) saved
                 FROM chapter c WHERE c.manga IN (SELECT id FROM manga WHERE favorite=1) AND {LISTED} GROUP BY c.manga) n ON n.manga=m.id
              WHERE favorite=1 ORDER BY title COLLATE NOCASE"
         ))?;
         s.query_map([], |r| {
-            Ok(Manga { unread: r.get(15)?, added: r.get(16)?, last_read: r.get(17)?, latest: r.get(18)?, saved: r.get(19)?, ..manga(r)? })
+            Ok(Manga {
+                unread: r.get(15)?, added: r.get(16)?, last_read: r.get(17)?, latest: r.get(18)?, saved: r.get(19)?,
+                total: r.get(20)?, fresh: r.get(21)?, ..manga(r)?
+            })
         })?
         .collect()
     }
@@ -509,6 +516,31 @@ impl Db {
     /// New chapters of the library, the last found first.
     pub fn updates(&self, anime: bool, limit: i64) -> R<Vec<Feed>> {
         self.feed("c.found", &format!("m.favorite=1 AND c.found>0 AND {LISTED} ORDER BY c.found DESC, c.manga, c.pos"), anime, limit)
+    }
+
+    /// Of each series with chapters found and not read, the newest one and how many they are.
+    pub fn fresh(&self, anime: bool, limit: usize) -> R<Vec<(Feed, usize)>> {
+        let mut s = self.c.prepare(&format!(
+            "SELECT c.manga, c.id, c.found FROM chapter c JOIN manga m ON m.id=c.manga
+             WHERE m.anime=?1 AND m.favorite=1 AND c.found>0 AND c.read=0 AND {LISTED} ORDER BY c.found DESC, c.manga, c.pos"
+        ))?;
+        let mut all: Vec<(i64, i64, i64, usize)> = Vec::new();
+        let mut place = HashMap::new();
+        for row in s.query_map([anime], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+            let (manga, chapter, at) = row?;
+            let i = *place.entry(manga).or_insert(all.len());
+            if i == all.len() {
+                all.push((manga, chapter, at, 0));
+            }
+            all[i].3 += 1;
+        }
+        let mut out = Vec::new();
+        for (m, c, at, n) in all.into_iter().take(limit) {
+            if let (Some(manga), Some(chapter)) = (self.manga(m)?, self.chapter(c)?) {
+                out.push((Feed { manga, chapter, at }, n));
+            }
+        }
+        Ok(out)
     }
 
     /// Every series read, the last one first, with its last chapter.
@@ -979,6 +1011,35 @@ mod tests {
                 d = Db::init(d.c).unwrap(); // and again
             }
         }
+    }
+
+    #[test]
+    fn library_counts_only_listed_chapters_and_unread_updates() {
+        let mut d = db();
+        let id = d.open_manga("s", true, &json!({"url": "/a"})).unwrap().id;
+        d.set_favorite(id, true).unwrap();
+        let check = |d: &Db, total, unread, fresh, badge: &str, progress| {
+            let m = &d.library().unwrap()[0];
+            assert_eq!((m.total, m.unread, m.fresh), (total, unread, fresh));
+            assert_eq!(m.fresh, d.news(true, 0).unwrap());
+            let first = d.fresh(true, 20).unwrap().first().map(|(f, n)| (f.chapter.url.clone(), *n));
+            assert_eq!(first, (fresh > 0).then(|| (d.updates(true, 9).unwrap().into_iter().find(|f| !f.chapter.read).unwrap().chapter.url, fresh as usize)));
+            let tile = crate::grid::Entry::library(m);
+            assert_eq!((tile.badge.as_str(), tile.progress), (badge, progress));
+        };
+        check(&d, 0, 0, 0, "", 0.0);
+        d.update_manga(id, &json!({}), &list(&["2", "1"], "/")).unwrap();
+        check(&d, 2, 2, 0, "", 0.0);
+        d.update_manga(id, &json!({}), &list(&["4", "3", "2", "1"], "/")).unwrap();
+        check(&d, 4, 4, 2, "2 new", 0.0);
+        let all = d.chapters(id).unwrap();
+        d.set_read(id, all[0].id, true).unwrap();
+        check(&d, 4, 3, 1, "1 new", 0.25);
+        d.progress(id, all[1].id, 1, 10, false).unwrap();
+        d.update_manga(id, &json!({}), &list(&["2", "1"], "/")).unwrap();
+        check(&d, 2, 2, 0, "", 0.0);
+        d.set_read_all(id, true).unwrap();
+        check(&d, 2, 0, 0, "", 1.0);
     }
 
     #[test]

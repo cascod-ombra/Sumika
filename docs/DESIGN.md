@@ -72,6 +72,22 @@ buttons over a cover, reader bars, selection bar. Never for cards or rows.
 - Dialogs and sheets are separate windows: the system blurs behind them (Android 12+).
 - Without blur (older phones, battery saver) the pane is almost solid, so text stays readable.
 
+## Glass on Windows
+
+A seventh theme, and the one a new installation starts with; whoever picked another keeps it (`theme.slint`, `glass.rs`).
+The software renderer has no live blur, so what is behind is one still picture:
+
+- **Backdrop**: the cover of the open series, or of the first one in "Continue", then of the last ones
+  added, with some colour in it; without any, a quiet blue of ours. Blurred until only the colours are left, and darkened until white at 85% on the clearest pane is at
+  least 4.5:1 (`words_can_be_read_on_any_cover`). It is made again only when the cover, the window or the theme changes.
+- **Accent**: the hue with most room in that cover, as a light tint with dark words on it.
+- **Panes** (`Pane`): a veil of white, a thin rim and a line of light at the top. Nothing is clipped or blurred.
+- What floats (menus, sheets, toasts) is opaque, `Theme.menu` and `Theme.sheet`: covers may be under it.
+- Reader and player stay dark. With other themes the backdrop does not exist.
+
+Pages of the Windows app have the Manga/Anime switch in the middle of the header and round buttons on the right. A cover's
+badge says only what is new; the line at its foot, how much of the series was read or watched.
+
 ## Shapes and text
 
 - Corners: 12 covers, 14 fields and options, 18 main button, 20 cards, 26 menus and dialogs, 28 sheets; pills 50 %.

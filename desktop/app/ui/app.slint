@@ -1,4 +1,4 @@
-import { Theme, Icon, Mark } from "theme.slint";
+import { Theme, Icon, Mark, Pane } from "theme.slint";
 import { Icons, Drawing } from "icons.slint";
 import { Backend, Player, MigrateUi } from "backend.slint";
 import { MoveScreen } from "migrate.slint";
@@ -8,7 +8,7 @@ import { HomeScreen } from "home.slint";
 import { ReaderScreen } from "reader.slint";
 import { PlayerScreen } from "player.slint";
 import { Button } from "parts.slint";
-import { AboutSheet } from "about.slint";
+import { AboutSheet, UpdateSheet } from "about.slint";
 import { BackupUi, BackupSheet } from "backup.slint";
 import { TrackUi, TrackSheet, LeaveSheet } from "tracking.slint";
 import { ShelfUi, CategorySheet } from "categories.slint";
@@ -44,11 +44,16 @@ export component AppWindow inherits Window {
     background: Player.open && Player.video ? transparent : Backend.reader-open || Player.open ? #0c0c0d : Theme.background;
     default-font-family: "Segoe UI";
     property <bool> narrow: self.width < 1000px;
-    property <length> page: self.width - (self.narrow ? 76px : 216px);
+    // The bar on the left; a pane of glass has some air around it.
+    property <length> air: Theme.glass ? 12px : 0px;
+    property <length> bar: (self.narrow ? 76px : 216px) + self.air;
+    property <length> page: self.width - self.bar;
     property <int> columns: max(2, floor((self.page - 44px) / 184px));
     property <length> cell: floor(((self.page - 44px) / self.columns - 20px) / 2phx) * 2phx;
     property <int> cell-pixels: round(self.cell / 1phx);
     property <bool> stacked: self.width < 1060px;
+    changed width => { Backend.window-sized(); }
+    changed height => { Backend.window-sized(); }
     changed stacked => { Backend.narrow = self.stacked; }
     changed cell => { self.tiles(); }
     changed cell-pixels => { self.tiles(); }
@@ -65,6 +70,13 @@ export component AppWindow inherits Window {
     // A field that goes away takes the keyboard with it.
     property <int> setting: Backend.settings-open;
     changed setting => { keys.focus(); }
+    // What had the keys may be gone with its page.
+    property <bool> browsing: Backend.catalog-open;
+    changed browsing => { keys.focus(); }
+    property <int> library-part: Backend.library-page;
+    changed library-part => { if self.library-part != 0 || !Backend.library-searching { keys.focus(); } }
+    property <bool> on-series: Backend.series-open;
+    changed on-series => { if self.on-series { keys.focus(); } }
     property <int> repo-step: Backend.repo-sheet;
     changed repo-step => { if self.repo-step != 1 { keys.focus(); } }
     property <bool> finding: TrackUi.open && !TrackUi.linked && TrackUi.tabs.length > 0;
@@ -80,9 +92,21 @@ export component AppWindow inherits Window {
     changed moving => { keys.focus(); }
     property <bool> renaming: ShelfUi.renaming != 0;
     changed renaming => { if !self.renaming { keys.focus(); } }
+    property <bool> updating: Backend.update-open && !Backend.reader-open && !Player.open
+        && !Backend.about && Backend.question == "" && BackupUi.title == "" && !TrackUi.open
+        && TrackUi.leaving < 0 && ShelfUi.sheet == 0 && !Backend.settings-sheet && !Backend.filter-sheet
+        && !LangUi.open && Backend.repo-sheet == 0 && Backend.moving == 0;
+    changed updating => { if self.updating { keys.focus(); } }
 
     keys := FocusScope {
         key-pressed(e) => {
+            if root.updating {
+                if e.text == Key.Escape {
+                    if Backend.update-progress >= 0 { Backend.cancel-update(); }
+                    else { Backend.update-open = false; }
+                }
+                return accept;
+            }
             if Backend.reader-auto { Backend.reader-advance(false); return accept; }
             if Backend.reader-panel != 0 {
                 if e.text == Key.Escape { Backend.reader-panel = 0; }
@@ -132,11 +156,16 @@ export component AppWindow inherits Window {
             if e.text == Key.Backspace && !Backend.filter-sheet && !LangUi.open && !Backend.settings-sheet && Backend.repo-sheet == 0 && ShelfUi.sheet == 0 && Backend.question == "" && !Backend.about && !TrackUi.open && TrackUi.leaving < 0 { if root.in-page { Backend.settings-list = true; } else { Backend.back(); } return accept; }
             reject
         }
+        if Theme.glass && Theme.has-backdrop && !Backend.reader-open && !Player.open: Image {
+            width: 100%; height: 100%; source: Theme.backdrop; image-fit: fill;
+        }
         if !Backend.reader-open && !Player.open: HorizontalLayout {
             Rectangle {
-                width: root.narrow ? 76px : 216px;
-                background: Theme.surface;
+                width: root.bar;
+                background: Theme.glass ? transparent : Theme.surface;
+                if Theme.glass: Pane { x: root.air; y: root.air; width: parent.width - root.air; height: parent.height - 2 * root.air; border-radius: 26px; }
                 VerticalLayout {
+                    x: root.air; y: root.air; width: parent.width - root.air;
                     padding: 14px; spacing: 6px; alignment: start;
                     Rectangle {
                         height: 58px;
@@ -150,7 +179,7 @@ export component AppWindow inherits Window {
                     NavItem { index: 3; narrow: root.narrow; text: "Settings"; icon: Icons.settings; solid: Icons.settings-solid; }
                 }
                 if Backend.incognito: Rectangle {
-                    x: 14px; y: parent.height - self.height - 14px; width: parent.width - 28px; height: 44px; border-radius: 16px;
+                    x: 14px + root.air; y: parent.height - self.height - 14px - root.air; width: parent.width - 28px - root.air; height: 44px; border-radius: 16px;
                     background: Theme.accent;
                     accessible-role: button; accessible-label: "Turn incognito off"; accessible-action-default => { Backend.pick-incognito(false); }
                     HorizontalLayout {
@@ -164,14 +193,15 @@ export component AppWindow inherits Window {
             Rectangle {
                 clip: true;
                 horizontal-stretch: 1;
-                if Backend.tab == 0 && !Backend.series-open: HomeScreen { width: 100%; height: 100%; }
-                if Backend.tab == 1 && !Backend.catalog-open && !Backend.series-open: ExploreScreen { width: 100%; height: 100%; }
-                if Backend.tab == 2 && !Backend.series-open: LibraryScreen { width: 100%; height: 100%; }
-                if Backend.tab == 3 && !Backend.series-open: SettingsScreen { width: 100%; height: 100%; }
-                if Backend.tab == 4 && !Backend.series-open: DownloadsScreen { width: 100%; height: 100%; }
-                // Kept alive under the series, so the place in the list is not lost.
-                if Backend.catalog-open: CatalogScreen { width: 100%; height: 100%; }
-                if Backend.series-open: SeriesScreen { width: 100%; height: 100%; }
+                // Pages kept alive under another one, so the place in the list is not lost, are never seen through it.
+                property <bool> under: Backend.catalog-open || Backend.moving > 0;
+                if Backend.tab == 0 && !Backend.series-open: HomeScreen { visible: !parent.under; width: 100%; height: 100%; }
+                if Backend.tab == 1 && !Backend.catalog-open && !Backend.series-open: ExploreScreen { visible: !parent.under; width: 100%; height: 100%; }
+                if Backend.tab == 2 && !Backend.series-open: LibraryScreen { visible: !parent.under; width: 100%; height: 100%; }
+                if Backend.tab == 3 && !Backend.series-open: SettingsScreen { visible: !parent.under; width: 100%; height: 100%; }
+                if Backend.tab == 4 && !Backend.series-open: DownloadsScreen { visible: !parent.under; width: 100%; height: 100%; }
+                if Backend.catalog-open: CatalogScreen { visible: !Backend.series-open && Backend.moving == 0; width: 100%; height: 100%; }
+                if Backend.series-open: SeriesScreen { visible: Backend.moving == 0; width: 100%; height: 100%; }
                 if Backend.moving > 0: MoveScreen { width: 100%; height: 100%; }
             }
         }
@@ -187,10 +217,11 @@ export component AppWindow inherits Window {
         if TrackUi.leaving >= 0: LeaveSheet { width: 100%; height: 100%; }
         if BackupUi.title != "": BackupSheet { width: 100%; height: 100%; }
         if Backend.question != "": QuestionSheet { width: 100%; height: 100%; }
+        if root.updating: UpdateSheet { width: 100%; height: 100%; }
         if Backend.toast != "": Rectangle {
             y: parent.height - self.height - 28px;
             width: min(note.preferred-width + 44px, parent.width - 60px); height: note.preferred-height + 24px;
-            border-radius: 18px; background: Theme.elevated; border-width: 1px; border-color: Theme.outline;
+            border-radius: 18px; background: Theme.menu; border-width: 1px; border-color: Theme.outline;
             note := Text { width: min(self.preferred-width, root.width - 120px); text: Backend.toast; color: Theme.text; font-size: 14px; wrap: word-wrap; }
         }
     }
@@ -199,6 +230,8 @@ export component AppWindow inherits Window {
 // Shown alone when the app cannot start.
 export component MessageWindow inherits Window {
     in property <string> message;
+    in property <bool> repair;
+    callback releases;
     title: "Sumika";
     icon: @image-url("../assets/icon.png");
     background: Theme.background;
@@ -208,6 +241,10 @@ export component MessageWindow inherits Window {
     VerticalLayout {
         padding: 28px; spacing: 20px;
         Text { text: root.message; color: Theme.text; font-size: 15px; wrap: word-wrap; }
-        HorizontalLayout { alignment: end; Button { text: "Close"; primary: true; clicked => { root.closed(); } } }
+        HorizontalLayout {
+            alignment: end; spacing: 10px;
+            Button { text: "Close"; primary: !root.repair; clicked => { root.closed(); } }
+            if root.repair: Button { text: "Open releases"; primary: true; clicked => { root.releases(); } }
+        }
     }
 }

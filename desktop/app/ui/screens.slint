@@ -2,9 +2,9 @@ import { ShelfUi, CategoryChips } from "categories.slint";
 import { ListView } from "std-widgets.slint";
 import { TrackUi } from "tracking.slint";
 import { LangUi, LanguageButton } from "languages.slint";
-import { Theme, Icon } from "theme.slint";
+import { Theme, Icon, Pane } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Label, Button, IconButton, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
+import { Label, Button, IconButton, KeyAction, Switch, Field, Segments, Tag, Busy, Notice, CoverGrid, CoverCard, Sheet, Ring } from "parts.slint";
 import { Backend, SourceItem, SettingItem, ExtItem, ChapterItem, DownRow, FeedRow, FindRow, FilterRow, FilterCell, MigrateUi } from "backend.slint";
 
 export component Header inherits HorizontalLayout {
@@ -24,33 +24,96 @@ export component Header inherits HorizontalLayout {
 
 export component Mid inherits VerticalLayout { alignment: center; @children }
 
-// A button that says what is chosen and opens the other choices.
-component Choice inherits Button {
-    in property <[string]> options;
-    in property <int> current;
-    in property <string> mark; // beside the chosen one
-    callback picked(int);
-    small: true;
-    clicked => { menu.show(); }
-    menu := PopupWindow {
-        y: root.height + 6px; width: 230px; height: options-list.preferred-height;
-        Rectangle {
-            border-radius: 18px; background: Theme.elevated; border-width: 1px; border-color: Theme.outline;
-            options-list := VerticalLayout {
-                padding: 6px;
-                for o[i] in root.options: Rectangle {
-                    height: 40px; border-radius: 12px;
-                    background: i == root.current ? Theme.text.with-alpha(10%) : ot.has-hover ? Theme.hover : transparent;
-                    accessible-role: button; accessible-label: o;
-                    accessible-action-default => { root.picked(i); menu.close(); }
-                    HorizontalLayout {
-                        padding-left: 14px; padding-right: 12px;
-                        Text { text: o; color: Theme.text; font-size: 14px; font-weight: i == root.current ? 600 : 400; vertical-alignment: center; horizontal-stretch: 1; }
-                        if i == root.current: Text { text: root.mark; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-                    }
-                    ot := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); menu.close(); } }
-                }
+component KindSwitch inherits Segments {
+    width: self.preferred-width; keyboard: true;
+    options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0;
+    picked(i) => { Backend.pick-kind(i); }
+}
+
+component RoundAction inherits IconButton {
+    size: 42px; background: self.hovered ? Theme.elevated : Theme.card;
+    border-width: Theme.glass ? 1px : 0px; border-color: Theme.outline;
+    KeyAction { radius: 21px; activate => { root.clicked(); } }
+}
+
+component MenuRow inherits Rectangle {
+    in property <string> title;
+    in property <bool> selected;
+    in property <string> direction;
+    in property <int> count;
+    in property <bool> highlighted;
+    callback picked();
+    height: 36px; border-radius: 12px;
+    background: touch.has-hover || root.highlighted ? Theme.hover : root.selected ? Theme.accent.with-alpha(12%) : transparent;
+    border-width: root.highlighted ? 1px : 0px; border-color: Theme.accent;
+    accessible-role: button;
+    accessible-label: root.title + (root.selected ? ", selected" : "") + (root.direction != "" ? ", " + root.direction : "") + (root.count > 0 ? ", " + root.count + " new" : "");
+    accessible-action-default => { root.picked(); }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 16px; spacing: 8px;
+        Text { text: root.title; color: root.selected ? Theme.accent : Theme.text; font-size: 15px; font-weight: root.selected ? 600 : 400; vertical-alignment: center; horizontal-stretch: 1; }
+        if root.selected && root.direction == "": Mid { Icon { icon: Icons.check; size: 18px; tint: Theme.accent; } }
+        if root.direction != "": Text { text: root.direction; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        if root.count > 0: Mid {
+            Rectangle {
+                height: 22px; width: news.preferred-width + 20px; border-radius: 11px; background: Theme.accent;
+                news := Text { text: root.count + " new"; color: Theme.on-accent; font-size: 12px; font-weight: 700; }
             }
+        }
+    }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(); } }
+}
+
+component LibraryMenu inherits Rectangle {
+    in property <bool> arrange;
+    in property <[string]> filters: Backend.anime ? ["Everything", "Watching", "Unwatched", "Downloaded", "Completed"] : ["Everything", "Reading", "Unread", "Downloaded", "Completed"];
+    in property <[string]> sorts: [Backend.anime ? "Last watched" : "Last read", "Title", Backend.anime ? "Unwatched episodes" : "Unread chapters", Backend.anime ? "Latest episode" : "Latest chapter", "Date added"];
+    private property <string> direction: Backend.library-sort == 1 ? (Backend.library-up ? "A to Z" : "Z to A") : Backend.library-up ? "Lowest first" : "Highest first";
+    private property <int> cursor: -1;
+    private property <int> count: root.arrange ? 10 : 4;
+    callback dismissed();
+    function pick(i: int) {
+        root.dismissed();
+        if root.arrange {
+            if i < 5 { Backend.library-pick-filter(i); } else { Backend.library-pick-sort(i - 5); }
+        } else if i < 2 { Backend.library-open-page(i + 1); }
+        else if i == 2 { ShelfUi.manage(); }
+        else { MigrateUi.many(); }
+    }
+    background: Theme.menu; border-width: 1px; border-color: Theme.outline; border-radius: 24px;
+    init => { keys.focus(); }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.dismissed(); return accept; }
+            if e.text == Key.UpArrow || (e.text == Key.Tab && e.modifiers.shift) {
+                root.cursor = root.cursor <= 0 ? root.count - 1 : root.cursor - 1;
+                return accept;
+            }
+            if e.text == Key.DownArrow || e.text == Key.Tab {
+                root.cursor = mod(root.cursor + 1, root.count);
+                return accept;
+            }
+            if e.text == Key.Return || e.text == " " { root.pick(max(0, root.cursor)); return accept; }
+            reject
+        }
+    }
+    if root.arrange: VerticalLayout {
+        padding: 8px;
+        HorizontalLayout { height: 28px; padding-left: 16px; Text { text: "Show"; color: Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; } }
+        for f[i] in root.filters: MenuRow {
+            title: f; selected: Backend.library-filter == i; highlighted: root.cursor == i; picked => { root.pick(i); }
+        }
+        HorizontalLayout { height: 28px; padding-left: 16px; Text { text: "Sort by"; color: Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; } }
+        for s[i] in root.sorts: MenuRow {
+            title: s; selected: Backend.library-sort == i; direction: self.selected ? root.direction : "";
+            highlighted: root.cursor == i + 5; picked => { root.pick(i + 5); }
+        }
+    }
+    if !root.arrange: VerticalLayout {
+        padding: 8px;
+        for option[i] in ["Updates", "History", "Categories", "Migrate"]: MenuRow {
+            height: 46px; title: option; count: i == 0 ? Backend.updates-new : 0;
+            highlighted: root.cursor == i; picked => { root.pick(i); }
         }
     }
 }
@@ -113,39 +176,44 @@ component FeedScreen inherits VerticalLayout {
 }
 
 component LibraryGrid inherits VerticalLayout {
-    Header {
-        title: "Library";
-        Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } }
-        Mid { Field { width: 300px; hint: "Search your library"; init => { self.text = Backend.library-words; } edited(t) => { Backend.library-search(t); } } }
+    header := Rectangle {
+        height: 72px;
+        property <bool> compact: Backend.library-searching && self.width < 1080px;
+        if !header.compact: Text { x: 32px; height: 100%; text: "Library"; color: Theme.text; font-size: 28px; font-weight: 700; vertical-alignment: center; }
+        if !header.compact: KindSwitch { x: (parent.width - self.width) / 2; }
+        if Backend.library-searching: Field {
+            x: parent.compact ? 32px : parent.width - 440px; width: parent.compact ? parent.width - 172px : 300px;
+            hint: "Search your library"; closable: true;
+            init => { self.begin(Backend.library-words); }
+            edited(t) => { Backend.library-search(t); }
+            dismissed => { Backend.back(); }
+        }
+        if !Backend.library-searching: RoundAction {
+            x: parent.width - 182px; icon: Icons.search; label: "Search your library";
+            clicked => { Backend.library-searching = true; }
+        }
+        filter := RoundAction {
+            x: parent.width - 128px; icon: Icons.filter; label: "Filter and sort";
+            background: Backend.library-filter != 0 ? Theme.accent : self.hovered ? Theme.elevated : Theme.card;
+            tint: Backend.library-filter != 0 ? Theme.on-accent : Theme.text;
+            clicked => { arrange.show(); }
+            arrange := PopupWindow {
+                x: filter.width - self.width; y: filter.height + 8px; width: 320px; height: 432px;
+                LibraryMenu { arrange: true; dismissed => { arrange.close(); } }
+            }
+        }
+        more := RoundAction {
+            x: parent.width - 74px; icon: Icons.more;
+            label: Backend.updates-new > 0 ? "More options, " + Backend.updates-new + " new" : "More options";
+            if Backend.updates-new > 0: Rectangle { x: 28px; y: 6px; width: 8px; height: 8px; border-radius: 4px; background: Theme.accent; }
+            clicked => { options.show(); }
+            options := PopupWindow {
+                x: more.width - self.width; y: more.height + 8px; width: 270px; height: 200px;
+                LibraryMenu { dismissed => { options.close(); } }
+            }
+        }
     }
-    HorizontalLayout {
-        padding-left: 32px; padding-right: 32px; padding-bottom: 16px; spacing: 10px;
-        if Backend.library-size > 0: Choice {
-            property <[string]> names: Backend.anime ? ["Everything", "Watching", "Unwatched", "Downloaded", "Completed"] : ["Everything", "Reading", "Unread", "Downloaded", "Completed"];
-            horizontal-stretch: 0; icon: Icons.down; text: self.names[Backend.library-filter]; options: self.names; current: Backend.library-filter;
-            picked(i) => { Backend.library-pick-filter(i); }
-        }
-        if Backend.library-size > 0: Choice {
-            property <[string]> names: [Backend.anime ? "Last watched" : "Last read", "Title", Backend.anime ? "Unwatched episodes" : "Unread chapters", Backend.anime ? "Latest episode" : "Latest chapter", "Date added"];
-            horizontal-stretch: 0; icon: Icons.sort; text: self.names[Backend.library-sort]; options: self.names; current: Backend.library-sort;
-            mark: Backend.library-sort == 1 ? (Backend.library-up ? "A to Z" : "Z to A") : Backend.library-up ? "Lowest first" : "Highest first";
-            picked(i) => { Backend.library-pick-sort(i); }
-        }
-        if Backend.library-size > 0: Button {
-            small: true; horizontal-stretch: 0; icon: Icons.tag; accessible-label: "Categories";
-            text: root.width > 860px ? "Categories" : "";
-            clicked => { ShelfUi.manage(); }
-        }
-        if Backend.library-size > 0: Button {
-            small: true; horizontal-stretch: 0; icon: Icons.migrate; accessible-label: "Move series to another source";
-            text: root.width > 1010px ? "Migrate" : "";
-            clicked => { MigrateUi.many(); }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        Button { small: true; horizontal-stretch: 0; icon: Icons.updates; primary: Backend.updates-new > 0; text: Backend.updates-new > 0 ? "Updates · " + Backend.updates-new : "Updates"; clicked => { Backend.library-open-page(1); } }
-        Button { small: true; horizontal-stretch: 0; icon: Icons.history; text: "History"; clicked => { Backend.library-open-page(2); } }
-    }
-    if Backend.library-size > 0 && ShelfUi.chips.length > 0: CategoryChips { }
+    if ShelfUi.chips.length > 0: CategoryChips { }
     if Backend.library-size == 0: Notice {
         vertical-stretch: 1;
         icon: Icons.library;
@@ -185,37 +253,91 @@ export component ExtIcon inherits Rectangle {
     if root.ready: Image { width: 100%; height: 100%; source: root.icon; }
     if !root.ready: Icon { icon: Icons.puzzle; size: 20px; tint: Theme.muted; }
 }
-component SourceRow inherits Rectangle {
+// More languages than fit: the wheel moves along them, and Tab brings each one into view.
+component SourceLanguages inherits TouchArea {
     in property <SourceItem> item;
-    height: 72px;
-    border-radius: 20px;
-    background: Theme.card;
+    height: 28px;
+    clicked => { Backend.open-source(root.item.id); }
+    scroll-event(e) => {
+        if strip.content-width <= strip.width { return reject; }
+        strip.content-x = clamp(strip.content-x + e.delta-x + e.delta-y, strip.width - strip.content-width, 0px);
+        accept
+    }
+    strip := Flickable {
+        content-height: self.height; content-width: max(self.width, chips.preferred-width);
+        function reveal(at: length, size: length) {
+            self.content-x = clamp(self.content-x, -at, self.width - at - size);
+        }
+        chips := HorizontalLayout {
+            spacing: 6px; alignment: start;
+            for lang in root.item.languages: Rectangle {
+                property <bool> lit: lang.id == root.item.id;
+                width: label.preferred-width + 20px; height: 28px; border-radius: 12px;
+                background: self.lit ? Theme.accent : hit.has-hover ? Theme.hover : Theme.elevated;
+                accessible-role: button; accessible-label: root.item.name + ", " + lang.name;
+                accessible-checkable: true; accessible-checked: self.lit;
+                accessible-action-default => { Backend.open-source(lang.id); }
+                property <length> end: self.x + self.width - strip.width;
+                changed end => { if self.lit { strip.reveal(self.x, self.width); } }
+                changed lit => { if self.lit { strip.reveal(self.x, self.width); } }
+                label := Text { text: lang.name; font-size: 13px; font-weight: 600; color: parent.lit ? Theme.on-accent : Theme.text; }
+                hit := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.open-source(lang.id); } }
+                KeyAction {
+                    activate => { Backend.open-source(lang.id); }
+                    changed has-focus => { if self.has-focus { strip.reveal(parent.x, parent.width); } }
+                }
+            }
+        }
+    }
+}
+
+component SourceRow inherits Pane {
+    in property <SourceItem> item;
+    callback focused();
+    height: 100px;
+    property <length> room: self.width - (self.item.settings ? 160px : 120px);
+    property <bool> many: self.item.languages.length > 1;
     accessible-role: button;
-    accessible-label: item.name;
+    accessible-label: root.item.name + ", " + root.item.info + (root.item.favourite ? ", favourite" : "");
     accessible-action-default => { Backend.open-source(root.item.id); }
     Rectangle { border-radius: 20px; background: t.has-hover ? Theme.hover : transparent; }
-    HorizontalLayout {
-        padding-left: 16px; padding-right: 18px; spacing: 14px;
-        Mid { ExtIcon { pkg: root.item.pkg; icon: root.item.icon; ready: root.item.has-icon; } }
-        VerticalLayout {
-            alignment: center; spacing: 2px; horizontal-stretch: 1;
-            Label { text: root.item.name; font-size: 16px; font-weight: 600; }
-            Label { text: root.item.info; color: Theme.muted; font-size: 13px; }
-        }
-        Rectangle { width: root.item.settings ? 66px : 26px; }
-        Mid { Icon { icon: Icons.chevron; size: 18px; tint: Theme.muted; } }
-    }
     t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.open-source(root.item.id); } }
+    KeyAction {
+        radius: 20px; activate => { Backend.open-source(root.item.id); }
+        changed has-focus => { if self.has-focus { root.focused(); } }
+    }
+    ExtIcon { x: 16px; pkg: root.item.pkg; icon: root.item.icon; ready: root.item.has-icon; }
+    // Measure without wrapping. Keep the end of long names, such as a channel or format, on the second line.
+    measure := Text { visible: false; text: root.item.name; font-size: 16px; font-weight: 600; }
+    property <bool> long: measure.preferred-width > root.room * 1.65;
+    property <length> line: root.long ? 18px : 22px;
+    property <length> title-height: measure.preferred-width <= root.room ? root.line : 2 * root.line;
+    property <length> top: (self.height - self.title-height - (self.many ? 34px : 20px)) / 2;
+    Text {
+        x: 70px; y: root.top; width: root.room; height: root.title-height;
+        text: root.item.name; color: Theme.text; font-weight: 600;
+        font-size: root.long ? min(14px, 30px * (root.room / max(1px, measure.preferred-width))) : 16px;
+        wrap: root.long ? char-wrap : word-wrap; vertical-alignment: center;
+    }
+    if !root.many: Text {
+        x: 70px; y: root.top + root.title-height + 2px; width: root.room;
+        text: root.item.info; color: Theme.muted; font-size: 13px;
+    }
+    if root.many: SourceLanguages {
+        x: 70px; y: root.top + root.title-height + 6px; width: root.room; item: root.item;
+    }
     IconButton {
-        x: parent.width - (root.item.settings ? 126px : 86px); y: (parent.height - self.height) / 2;
-        size: 40px; icon: root.item.pinned ? Icons.heart-solid : Icons.heart; tint: root.item.pinned ? Theme.accent : Theme.muted;
-        label: root.item.pinned ? "Remove from favourites" : "Keep at the top";
+        x: parent.width - (root.item.settings ? 88px : 48px);
+        size: 40px; icon: root.item.favourite ? Icons.heart-solid : Icons.heart; tint: root.item.favourite ? Theme.accent : Theme.muted;
+        label: (root.item.favourite ? "Remove from favourites" : "Keep at the top") + ", " + root.item.info;
         clicked => { Backend.pin-source(root.item.id); }
+        KeyAction { radius: 20px; activate => { Backend.pin-source(root.item.id); } }
     }
     if root.item.settings: IconButton {
-        x: parent.width - 86px; y: (parent.height - self.height) / 2;
-        size: 40px; icon: Icons.settings; tint: Theme.muted; label: "Settings of " + root.item.name;
+        x: parent.width - 48px;
+        size: 40px; icon: Icons.settings; tint: Theme.muted; label: "Settings of " + root.item.name + ", " + root.item.info;
         clicked => { Backend.open-settings(root.item.id); }
+        KeyAction { radius: 20px; activate => { Backend.open-settings(root.item.id); } }
     }
 }
 
@@ -285,13 +407,32 @@ export component FoundRow inherits Rectangle {
 }
 
 export component ExploreScreen inherits VerticalLayout {
-    private property <bool> menu;
-    Header {
-        title: "Explore";
-        Mid { Segments { options: ["Manga", "Anime"]; current: Backend.anime ? 1 : 0; picked(i) => { Backend.pick-kind(i); } } }
-        Mid { Segments { options: ["Sources", "Extensions"]; current: Backend.explore-tab; picked(i) => { Backend.explore-tab = i; if i == 1 { Backend.ext-refresh(); } else { Backend.find-seen(); } } } }
-        if Backend.explore-tab == 1 && Backend.ext-updates > 1: Mid { Button { small: true; primary: true; text: "Update all · " + Backend.ext-updates; clicked => { Backend.update-all(); } } }
-        if Backend.explore-tab == 1: Mid { IconButton { icon: Icons.add; label: "Add repository"; clicked => { Backend.repo-sheet = 1; } } }
+    head := Rectangle {
+        property <length> centre: (self.width - kind.width) / 2;
+        property <length> beside: title.x + title.preferred-width + 16px;
+        property <length> limit: self.width - 32px - actions.preferred-width - 12px - kind.width;
+        property <bool> stacked: self.limit < self.beside;
+        height: self.stacked ? 122px : 72px;
+        title := Text { x: 32px; y: 0; height: 72px; text: "Explore"; color: Theme.text; font-size: 28px; font-weight: 700; vertical-alignment: center; }
+        kind := KindSwitch { x: head.stacked ? head.centre : min(head.centre, head.limit); y: 16px; }
+        actions := HorizontalLayout {
+            x: parent.width - 32px - self.width; y: head.stacked ? 64px : 14px;
+            width: self.preferred-width; height: 44px; spacing: 12px;
+            Mid { Segments {
+                options: ["Sources", "Extensions"]; current: Backend.explore-tab; keyboard: true;
+                picked(i) => { Backend.explore-tab = i; if i == 1 { Backend.ext-refresh(); } else { Backend.find-seen(); } }
+            } }
+            if Backend.explore-tab == 1 && Backend.ext-updates > 1: Mid {
+                Button {
+                    small: true; primary: true; text: "Update all · " + Backend.ext-updates; clicked => { Backend.update-all(); }
+                    KeyAction { activate => { Backend.update-all(); } }
+                }
+            }
+            if Backend.explore-tab == 1: IconButton {
+                icon: Icons.add; label: "Add repository"; clicked => { Backend.repo-sheet = 1; }
+                KeyAction { radius: 22px; activate => { Backend.repo-sheet = 1; } }
+            }
+        }
     }
     if Backend.explore-tab == 0 && Backend.sources.length == 0 && LangUi.hidden > 0: Notice {
         vertical-stretch: 1;
@@ -312,14 +453,14 @@ export component ExploreScreen inherits VerticalLayout {
     if Backend.explore-tab == 0 && Backend.sources.length > 0: HorizontalLayout {
         padding-left: 32px; padding-right: 32px; padding-bottom: 16px; spacing: 12px;
         all := Field {
-            hint: Backend.anime ? "Search in all anime sources" : "Search in all manga sources"; horizontal-stretch: 1;
+            hint: Backend.anime ? "Search all anime sources" : "Search all manga sources"; horizontal-stretch: 1;
             init => { self.text = Backend.find-words; }
             property <string> words: Backend.find-words;
             changed words => { if self.words == "" { self.text = ""; } }
             accepted(t) => { Backend.find(t); }
             edited(t) => { if t == "" { Backend.find(""); } }
         }
-        if LangUi.sources-many: LanguageButton { offers: false; }
+        if LangUi.sources-many: LanguageButton { offers: false; KeyAction { activate => { LangUi.show(false); } } }
     }
     if Backend.explore-tab == 0 && Backend.find-words != "": HorizontalLayout {
         padding-left: 20px; vertical-stretch: 1;
@@ -327,16 +468,23 @@ export component ExploreScreen inherits VerticalLayout {
             for r[i] in Backend.find-rows: FoundRow { height: r.cards.length > 0 ? 50px + Backend.cell * 1.5 + 66px : 52px; found: r; index: i; opened(n) => { Backend.find-open(i, n); } }
         }
     }
+    if Backend.explore-tab == 0 && Backend.find-words == "" && Backend.sources.length > 0: HorizontalLayout {
+        height: 48px; padding-left: 32px; padding-bottom: 12px;
+        Text { text: "Sources"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
+    }
     if Backend.explore-tab == 0 && Backend.find-words == "" && Backend.sources.length > 0: src := Flickable {
         vertical-stretch: 1;
-        property <int> across: max(1, floor((self.width - 48px) / 336px));
+        property <int> across: max(1, floor((self.width - 48px) / 340px));
         property <length> tile: (self.width - 64px + 16px) / self.across - 16px;
-        content-height: ceil(Backend.sources.length / self.across) * 88px + 16px;
+        property <length> pitch: 116px;
+        content-height: max(self.height, ceil(Backend.sources.length / self.across) * self.pitch + 16px);
+        changed content-height => { self.content-y = max(self.height - self.content-height, self.content-y); }
         for s[i] in Backend.sources: SourceRow {
             x: 32px + mod(i, src.across) * (src.tile + 16px);
-            y: floor(i / src.across) * 88px;
+            y: floor(i / src.across) * src.pitch;
             width: src.tile;
             item: s;
+            focused => { src.content-y = clamp(src.content-y, -self.y, src.height - self.y - self.height); }
         }
     }
     if Backend.explore-tab == 1 && Backend.repo-count == 0 && Backend.extensions.length == 0: Notice {
@@ -352,7 +500,7 @@ export component ExploreScreen inherits VerticalLayout {
         HorizontalLayout {
             padding-left: 32px; padding-right: 32px; padding-bottom: 14px; spacing: 12px;
             Field { hint: "Search extensions"; horizontal-stretch: 1; edited(t) => { Backend.ext-search(t); } }
-            if LangUi.offers-many: LanguageButton { offers: true; }
+            if LangUi.offers-many: LanguageButton { offers: true; KeyAction { activate => { LangUi.show(true); } } }
         }
         if Backend.ext-error != "": HorizontalLayout {
             padding-left: 32px; padding-right: 32px; padding-bottom: 14px; spacing: 12px;
@@ -433,7 +581,7 @@ export component FilterSheet inherits Rectangle {
 }
 
 export component CatalogScreen inherits Rectangle {
-    background: Theme.background;
+    background: Theme.page;
     TouchArea { }
     VerticalLayout {
         Header {
@@ -469,7 +617,7 @@ export component CatalogScreen inherits Rectangle {
             if !Backend.catalog-empty && (Backend.catalog-busy || Backend.catalog-error != ""): Rectangle {
                 y: parent.height - self.height - 20px;
                 height: 44px; width: foot.preferred-width;
-                border-radius: 22px; background: Theme.card; border-width: 1px; border-color: Theme.outline;
+                border-radius: 22px; background: Theme.sheet; border-width: 1px; border-color: Theme.outline;
                 foot := HorizontalLayout {
                     padding-left: 20px; padding-right: Backend.catalog-error != "" ? 5px : 20px; spacing: 12px;
                     if Backend.catalog-error == "": Busy { }
@@ -527,11 +675,11 @@ component ChapterRow inherits Rectangle {
 }
 
 export component SeriesScreen inherits Rectangle {
-    background: Theme.background;
+    background: Theme.page;
     clip: true;
     TouchArea { }
-    // The blurred cover, under a veil in the colour of the page.
-    if Backend.series.has-backdrop: Rectangle {
+    // The blurred cover, under a veil in the colour of the page. With Glass it is behind the whole window.
+    if Backend.series.has-backdrop && !Theme.glass: Rectangle {
         y: 0; height: min(360px, root.height * 0.5);
         Image { width: 100%; height: 100%; source: Backend.series.backdrop; image-fit: fill; opacity: 0.55; }
         Rectangle { background: @linear-gradient(180deg, Theme.background.with-alpha(35%) 0%, Theme.background 100%); }
@@ -608,7 +756,7 @@ export component SeriesScreen inherits Rectangle {
                                 x: marks.width - self.width; y: marks.height + 6px;
                                 width: 220px; height: 92px;
                                 Rectangle {
-                                    border-radius: 18px; background: Theme.card; border-width: 1px; border-color: Theme.outline;
+                                    border-radius: 18px; background: Theme.sheet; border-width: 1px; border-color: Theme.outline;
                                     VerticalLayout {
                                         padding: 8px;
                                         for o[i] in [Backend.series.anime ? "Mark all as watched" : "Mark all as read", Backend.series.anime ? "Mark all as unwatched" : "Mark all as unread"]: Rectangle {
@@ -630,7 +778,7 @@ export component SeriesScreen inherits Rectangle {
                                 x: many.width - self.width; y: many.height + 6px;
                                 width: 240px; height: options.preferred-height;
                                 Rectangle {
-                                    border-radius: 18px; background: Theme.card; border-width: 1px; border-color: Theme.outline;
+                                    border-radius: 18px; background: Theme.sheet; border-width: 1px; border-color: Theme.outline;
                                     options := VerticalLayout {
                                         padding: 8px;
                                         for o[i] in [Backend.series.anime ? "Next episode" : "Next chapter", Backend.series.anime ? "Next 5 episodes" : "Next 5 chapters", Backend.series.anime ? "All unwatched" : "All unread", "Everything", "Delete downloaded"]: Rectangle {

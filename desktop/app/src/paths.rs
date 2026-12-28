@@ -2,6 +2,63 @@
 
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, PartialEq)]
+pub enum Startup {
+    Here,
+    Installed(PathBuf),
+    Missing,
+}
+
+fn installed_dir() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::w;
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Sumika.Windows_is1");
+    let mut buf = vec![0u16; 32768];
+    let mut size = (buf.len() * 2) as u32;
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("InstallLocation"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) }.ok().ok()?;
+    let dir = PathBuf::from(std::ffi::OsString::from_wide(&buf[..buf.iter().position(|&n| n == 0)?]));
+    dir.is_absolute().then_some(dir)
+}
+
+fn complete(dir: &Path) -> bool {
+    ["runtime/bin/java.exe", "runtime/lib/modules", "host/app.jar", "host/sumika_native.dll", "video/libmpv-2.dll", "WebView2Loader.dll"]
+        .iter().all(|part| dir.join(part).is_file())
+}
+
+/// A shortcut, symlink or hard link can give one file several names.
+fn identity(path: &Path) -> Option<(u32, u32, u32)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::*};
+    let file = std::fs::File::open(path).ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+    Some((info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
+}
+
+fn decide(exe: &Path, development: bool, redirected: bool, dirs: impl IntoIterator<Item = PathBuf>) -> Startup {
+    if development || exe.parent().is_some_and(complete) {
+        return Startup::Here;
+    }
+    if !redirected && let Some(here) = identity(exe) {
+        for dir in dirs {
+            let other = dir.join("Sumika.exe");
+            if complete(&dir) && identity(&other).is_some_and(|id| id != here) {
+                return Startup::Installed(other);
+            }
+        }
+    }
+    Startup::Missing
+}
+
+/// Before making a data folder or taking the library lock.
+pub fn startup(redirected: bool) -> Startup {
+    let Ok(exe) = std::env::current_exe() else { return Startup::Missing };
+    let development = ["SUMIKA_DATA", "SUMIKA_JAVA", "SUMIKA_HOST_LIB", "SUMIKA_VIDEO"].iter().any(|k| std::env::var_os(k).is_some());
+    let default = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()).map(|p| p.join("Programs/Sumika"));
+    decide(&exe, development, redirected, default.into_iter().chain(std::iter::once_with(installed_dir).flatten()))
+}
+
 pub struct Paths {
     pub data: PathBuf,
     /// Java runtime and jars of the extension host.
@@ -147,6 +204,32 @@ pub fn prune(dir: &Path, max: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_program_can_redirect_only_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("Sumika.exe");
+        std::fs::write(&exe, []).unwrap();
+        let dir = tmp.path().join("installed");
+        let choose = |dev, again| decide(&exe, dev, again, [dir.clone()]);
+        assert_eq!(choose(false, false), Startup::Missing);
+        assert_eq!(choose(true, false), Startup::Here);
+        for part in ["runtime/bin/java.exe", "runtime/lib/modules", "host/app.jar", "host/sumika_native.dll", "WebView2Loader.dll", "video/libmpv-2.dll"] {
+            let file = dir.join(part);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, []).unwrap();
+        }
+        let installed = dir.join("Sumika.exe");
+        std::fs::hard_link(&exe, &installed).unwrap();
+        assert_eq!(choose(false, false), Startup::Missing);
+        std::fs::remove_file(&installed).unwrap();
+        std::fs::write(&installed, []).unwrap();
+        assert_eq!(choose(false, false), Startup::Installed(installed.clone()));
+        assert_eq!(choose(false, true), Startup::Missing);
+        assert_eq!(decide(&installed, false, true, []), Startup::Here);
+        std::fs::remove_file(dir.join("host/app.jar")).unwrap();
+        assert_eq!(choose(false, false), Startup::Missing);
+    }
 
     #[test]
     fn prune_keeps_the_newest() {
