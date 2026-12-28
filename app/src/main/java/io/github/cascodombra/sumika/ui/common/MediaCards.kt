@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -35,6 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -166,6 +168,11 @@ fun ContinueCard(
     action: String,
     onClick: () -> Unit,
 ) {
+    // On a small screen, or with large text, the cover leaves more room to the words.
+    val screen = LocalConfiguration.current
+    val room = screen.screenWidthDp / screen.fontScale
+    val coverWidth = if (room < 260) 88.dp else if (room < 350) 108.dp else 128.dp
+    val coverHeight = coverWidth * 1.5f
     Row(
         Modifier
             .fillMaxWidth()
@@ -181,11 +188,11 @@ fun ContinueCard(
             model = cover,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(width = 128.dp, height = 192.dp).clip(RoundedCornerShape(12.dp)).background(SumikaColors.darkSurface),
+            modifier = Modifier.size(coverWidth, coverHeight).clip(RoundedCornerShape(12.dp)).background(SumikaColors.darkSurface),
         )
         Spacer(Modifier.width(16.dp))
         // As tall as the cover, taller when the text is large: the button stays at the bottom.
-        Column(Modifier.weight(1f).heightIn(min = 192.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.weight(1f).heightIn(min = coverHeight), verticalArrangement = Arrangement.SpaceBetween) {
             Column {
                 Text(title, color = SumikaColors.textPrimary, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
@@ -204,9 +211,11 @@ fun ContinueCard(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(icon, contentDescription = null, tint = SumikaColors.onAccent, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(action, color = SumikaColors.onAccent, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (room >= 260) {
+                        Icon(icon, contentDescription = null, tint = SumikaColors.onAccent, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(action, color = SumikaColors.onAccent, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -23,11 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -95,7 +97,8 @@ fun MangaHome(
     val rows = rowsState.orEmpty()
     val categories = categoriesState.orEmpty()
     val linkList = linkListState.orEmpty()
-    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    // Also a sleeping page follows it: one that found out only when opened again would show for a moment what was just hidden.
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsState()
     // Nothing from the library is drawn before the hidden categories are known: otherwise a hidden series could show for a moment.
     val privacyReady = hiddenRevealed || (categoriesState != null && linkListState != null)
     val links = remember(linkList) { categoryLinkMap(linkList, { it.mangaId }, { it.categoryId }) }
@@ -329,16 +332,24 @@ internal val HomeHeaderHeight = 68.dp
 /** Room for two buttons, kept on both sides of [HomeHeader] so its middle stays in the exact centre. */
 private val HomeHeaderSide = 92.dp
 
+/** The logo alone: the left side when, on a small screen or with large text, the switch needs the rest to be readable. */
+private val HomeHeaderNarrowSide = 40.dp
+
+/** Width of the two names of the switch at normal text size, with a little air. */
+private const val SWITCH_TEXT_DP = 104
+
 /** Logo, the mode switch (or a plain title when it is turned off) in the exact centre, search and incognito: the two sides are equally wide. */
 @Composable
 fun HomeHeader(onSearch: () -> Unit, switch: @Composable () -> Unit) {
     val searchLabel = stringResource(R.string.explore_search_hint)
+    val screen = LocalConfiguration.current
+    val centred = screen.screenWidthDp - 44 - HomeHeaderSide.value * 2 >= SWITCH_TEXT_DP * screen.fontScale
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).height(HomeHeaderHeight - 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(HomeHeaderSide), contentAlignment = Alignment.CenterStart) { SumikaLogo(34.dp) }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(if (centred) HomeHeaderSide else HomeHeaderNarrowSide), contentAlignment = Alignment.CenterStart) { SumikaLogo(34.dp) }
+        Box(Modifier.weight(1f).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
             when (val choice = HomePrefs.rememberSwitch()) {
                 HomeSwitch.BOTH -> switch()
                 else -> Text(

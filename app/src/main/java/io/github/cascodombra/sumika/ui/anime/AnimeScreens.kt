@@ -71,6 +71,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import io.github.cascodombra.sumika.data.Incognito
@@ -183,7 +184,8 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val rows = rowsState.orEmpty()
     val categories = categoriesState.orEmpty()
     val linkList = linkListState.orEmpty()
-    val hiddenRevealed by AppLock.hiddenRevealed.collectAsStateWithLifecycle()
+    // Also a sleeping page follows it: one that found out only when opened again would show for a moment what was just hidden.
+    val hiddenRevealed by AppLock.hiddenRevealed.collectAsState()
     // Nothing from the library is drawn before the hidden categories are known: otherwise a hidden series could show for a moment.
     val privacyReady = hiddenRevealed || (categoriesState != null && linkListState != null)
     val links = remember(linkList) { categoryLinkMap(linkList, { it.animeId }, { it.categoryId }) }

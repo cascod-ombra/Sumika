@@ -217,6 +217,12 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         )
     }
 
+    // By [mode], not by the page on screen: while the switch is sliding that is still the side being left.
+    val typeToSearch = {
+        if (mode == ContentMode.ANIME) AnimeNav.pendingTyping = true else exploreRequest = ExploreRequest.Type
+        tab = Tab.EXPLORE
+    }
+
     TrackWindowBlur()
     // Space taken at the bottom by the floating bar and by the system one, so the end of a list clears both.
     val barInset = TabBarHeight + TabBarMargin * 2 + steadyNavigationBar.asPaddingValues().calculateBottomPadding()
@@ -238,10 +244,10 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 LaunchedEffect(animeAlive) { if (!animeAlive && !anime) visited.removeAll { it.anime } }
                 if (shown != null) KeepAliveHost(here, visited.toList()) { (screenTab, screenAnime) -> when (screenTab) {
                     Tab.HOME -> if (screenAnime) {
-                        AnimeHome(header = { HomeHeader(onSearch = { AnimeNav.pendingTyping = true; tab = Tab.EXPLORE }, switch = modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE })
+                        AnimeHome(header = { HomeHeader(typeToSearch, modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE })
                     } else if (shown != null) {
                         MangaHome(
-                            header = { HomeHeader(onSearch = { tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Type }, switch = modeSwitch) },
+                            header = { HomeHeader(typeToSearch, modeSwitch) },
                             onOpenManga = { openManga = it },
                             onRead = { openChapter = it },
                             onSeeHistory = { libraryPage = LibraryPage.HISTORY },

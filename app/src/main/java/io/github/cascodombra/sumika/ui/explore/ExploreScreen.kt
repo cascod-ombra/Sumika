@@ -154,6 +154,7 @@ fun ExploreScreen(
 
     val list = rememberLazyListState()
     val field = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     var typing by remember { mutableStateOf(false) }
 
     // Opened from Home: a title to search everywhere, a source to browse, or the field ready to type.
@@ -167,7 +168,18 @@ fun ExploreScreen(
         }
         onPendingConsumed()
     }
-    LaunchedEffect(typing) { if (typing) list.scrollToItem(0) }
+    // Not inside the list: an item scrolled away takes its effects with it, and [typing] would stay on.
+    // Asked for as it was drawn: on the first visit the effect above has already changed [typing] when this one starts.
+    val wantsField = typing
+    LaunchedEffect(wantsField) {
+        if (!wantsField) return@LaunchedEffect
+        list.requestScrollToItem(0)
+        try {
+            focusWhenReady(field, keyboard)
+        } finally {
+            typing = false
+        }
+    }
 
     val open = openId?.let { id -> if (id == local.id) local else sources.firstOrNull { it.id == id } }
     val closeSource = { openId = null; openTag = null }
@@ -186,12 +198,6 @@ fun ExploreScreen(
             }
         }
         item {
-            // Here, where the field exists: a page seen for the first time has none until the list is laid out.
-            LaunchedEffect(typing) {
-                if (!typing) return@LaunchedEffect
-                focusWhenReady(field)
-                typing = false
-            }
             SearchField(
                 value = query,
                 onValueChange = { query = it },
