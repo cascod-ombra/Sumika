@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -250,8 +251,9 @@ fun SearchField(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     onClear: () -> Unit = {},
+    focus: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
-    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     Row(
         modifier
             .fillMaxWidth()
@@ -272,8 +274,8 @@ fun SearchField(
                 textStyle = androidx.compose.ui.text.TextStyle(color = SumikaColors.textPrimary, fontSize = 16.sp),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(SumikaColors.textPrimary),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focus.clearFocus(); onSearch() }),
-                modifier = Modifier.fillMaxWidth(),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focusManager.clearFocus(); onSearch() }),
+                modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
             )
         }
         if (value.isNotEmpty()) {

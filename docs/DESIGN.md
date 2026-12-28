@@ -9,8 +9,12 @@ rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core
   on the open one. Lists end above the bar and the system navigation (`LocalBarInset`).
 - **One header.** Tabs: title 28 sp on the left, actions on the right, no logo (`ScreenHeader`).
   Inner pages: back arrow, title 22 sp, actions (`PageHeader`). Both 56 dp high, always in the same place.
-  In Home: logo, the Manga/Anime switch in the exact centre, incognito (accent only while on).
+  In Home: logo, the Manga/Anime switch in the exact centre, search (opens Explore ready to type) and
+  incognito (accent only while on).
   Settings › Home can replace the switch with a plain title, and choose and order the rows of each side.
+- **Continue** is the largest thing in Home: the whole cover, how far along it is, and a button that says what a
+  tap does. A finished chapter or episode is never opened again from there: it leads to the series page.
+- **What is new** has one cover per series, with how many are waiting, and leaves out what was read or watched.
 - **The first visit to a side** takes a few tenths of a second: the logo beats over the page meanwhile
   (`BeatVeil`, on the render thread, so it moves even while the page is being built).
 - **Tags** take two lines at most, then "+N"; a tap shows the rest.

@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,7 +30,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -146,33 +150,65 @@ fun MediaListRow(
 }
 
 /**
- * Wide "Continue" card: the cover on a gradient in the cover's colour (if "Cover colours" is on),
- * title, where you are, and the time read.
+ * The large "Continue" card, first thing in Home: the whole cover on a gradient in the cover's colour (if
+ * "Cover colours" is on), title, where you are, how far along it is and a button that says what a tap does.
+ * The card is one single target: the button only names it.
  */
 @Composable
-fun ContinueCard(cover: Any?, color: Color, title: String, line1: String, line2: String?, onClick: () -> Unit) {
+fun ContinueCard(
+    cover: Any?,
+    color: Color,
+    title: String,
+    line1: String,
+    line2: String?,
+    progress: Float?,
+    icon: ImageVector,
+    action: String,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brush.horizontalGradient(listOf(color.copy(alpha = 0.55f), SumikaColors.cardSurface)))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
+            .clip(RoundedCornerShape(20.dp))
+            .background(SumikaColors.cardSurface)
+            .background(Brush.linearGradient(listOf(color.copy(alpha = 0.6f), color.copy(alpha = 0.12f))))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
             model = cover,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(width = 76.dp, height = 110.dp).clip(RoundedCornerShape(8.dp)).background(SumikaColors.darkSurface),
+            modifier = Modifier.size(width = 128.dp, height = 192.dp).clip(RoundedCornerShape(12.dp)).background(SumikaColors.darkSurface),
         )
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = SumikaColors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Text(line1, color = SumikaColors.textPrimary.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (line2 != null) Text(line2, color = SumikaColors.textPrimary.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 2)
+        Spacer(Modifier.width(16.dp))
+        // As tall as the cover, taller when the text is large: the button stays at the bottom.
+        Column(Modifier.weight(1f).heightIn(min = 192.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text(title, color = SumikaColors.textPrimary, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Text(line1, color = SumikaColors.textPrimary.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (line2 != null) Text(line2, color = SumikaColors.textPrimary.copy(alpha = 0.7f), fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Column(Modifier.padding(top = 10.dp)) {
+                if (progress != null) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(SumikaColors.textPrimary.copy(alpha = 0.2f))) {
+                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(RoundedCornerShape(50)).background(SumikaColors.accent))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(18.dp)).background(SumikaColors.accent).padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(icon, contentDescription = null, tint = SumikaColors.onAccent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(action, color = SumikaColors.onAccent, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

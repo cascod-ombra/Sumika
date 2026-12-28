@@ -141,6 +141,8 @@ object AnimeNav {
     var libraryPage by mutableStateOf<AnimeLibraryPage?>(null)
     /** A title tapped in Home recommendations: Explore searches it across anime sources. */
     var pendingSearch by mutableStateOf<String?>(null)
+    /** The magnifier of Home: Explore opens ready to type. */
+    var pendingTyping by mutableStateOf(false)
     /** A tag tapped on an anime page: its source and the tag, for Explore. */
     var pendingTag by mutableStateOf<Pair<Long, String>?>(null)
 
@@ -154,6 +156,7 @@ object AnimeNav {
         playEpisode = null
         libraryPage = null
         pendingSearch = null
+        pendingTyping = false
         pendingTag = null
     }
 }
@@ -189,8 +192,9 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
         history?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.anime.id }.take(30) }
     }
     val visibleUpdates = remember(updatesState, links, hiddenIds, hiddenRevealed, privacyReady) {
-        updatesState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.episode.animeId }.take(20) }
+        updatesState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.episode.animeId } }
     }
+    val newEpisodes = remember(visibleUpdates) { io.github.cascodombra.sumika.ui.home.newBySeries(visibleUpdates.orEmpty(), { it.episode.animeId }, { it.episode.seen }).take(20) }
     val visibleRows = remember(rowsState, links, hiddenIds, hiddenRevealed, privacyReady) {
         rowsState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.anime.id } }
     }
@@ -242,6 +246,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                         val source = library.source(cont.anime.source)
                         val cover = effectiveCover(cont.anime)
                         CoverColorEffect(cover, cont.anime.id, cont.anime.coverColorDone, { animeCoverRequestBuilder(it, source, cover) }) { library.setCoverColor(cont.anime.id, it) }
+                        val episode = cont.episodeId.takeIf { cont.episodeSeen != true }
                         Column {
                             SectionHeader(stringResource(R.string.anime_continue_watching))
                             ContinueCard(
@@ -250,10 +255,10 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                                 title = cont.anime.title,
                                 line1 = continueLine(cont),
                                 line2 = res.getString(R.string.anime_watch_time, TimeFormat.duration(res, cont.anime.watchMillis), TimeFormat.ago(res, cont.anime.lastWatchedAt)),
-                            ) {
-                                val ep = cont.episodeId
-                                if (ep != null && cont.episodeSeen != true) AnimeNav.play(engine, ep) else AnimeNav.openAnime = cont.anime.id
-                            }
+                                progress = io.github.cascodombra.sumika.ui.home.continueProgress(cont.episodeSeen, cont.episodePosition ?: 0, cont.episodeDuration ?: 0),
+                                icon = if (episode != null) SumikaIcons.Play else SumikaIcons.Player,
+                                action = stringResource(if (episode != null) R.string.series_continue else R.string.home_open_series),
+                            ) { if (episode != null) AnimeNav.play(engine, episode) else AnimeNav.openAnime = cont.anime.id }
                         }
                     }
                 }
@@ -275,19 +280,19 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
                 }
             }
             HomeRow.UPDATES -> {
-                val newEpisodes = visibleUpdates.orEmpty()
                 if (newEpisodes.isNotEmpty()) {
                     item(key = "updates") {
                         Column {
                             SectionHeader(stringResource(R.string.anime_new_episodes), stringResource(R.string.home_see_all)) { AnimeNav.libraryPage = AnimeLibraryPage.UPDATES }
-                            CoverRow(newEpisodes, key = { it.episode.id }) { u ->
+                            CoverRow(newEpisodes, key = { it.newest.episode.animeId }) { (u, count) ->
+                                val date = if (u.episode.dateUpload > 0) TimeFormat.ago(res, u.episode.dateUpload) else null
                                 CoverCard(
                                     title = u.animeTitle,
                                     cover = animeCoverRequest(context, library.source(u.animeSource), effectiveCover(u)),
-                                    subtitle = u.episode.name,
-                                    badge = if (u.episode.dateUpload > 0) TimeFormat.ago(res, u.episode.dateUpload) else null,
+                                    subtitle = if (count > 1) date ?: u.episode.name else u.episode.name,
+                                    badge = if (count > 1) stringResource(R.string.home_new_count, count) else date,
                                     badgeAccent = true,
-                                ) { AnimeNav.play(engine, u.episode.id) }
+                                ) { if (count > 1) AnimeNav.openAnime = u.episode.animeId else AnimeNav.play(engine, u.episode.id) }
                             }
                         }
                     }
@@ -408,8 +413,9 @@ fun AnimeExplore(onOpenExtensions: () -> Unit) {
     AnimeExploreScreen(
         onOpenExtensions = onOpenExtensions,
         onOpenAnime = { source, anime -> scope.launch { AnimeNav.openAnime = library.open(source, anime) } },
-        pending = AnimeNav.pendingTag?.let { ExploreRequest.Tag(it.first, it.second) } ?: search?.let { ExploreRequest.Search(it) },
-        onPendingConsumed = { AnimeNav.pendingSearch = null; AnimeNav.pendingTag = null },
+        pending = AnimeNav.pendingTag?.let { ExploreRequest.Tag(it.first, it.second) } ?: search?.let { ExploreRequest.Search(it) }
+            ?: if (AnimeNav.pendingTyping) ExploreRequest.Type else null,
+        onPendingConsumed = { AnimeNav.pendingSearch = null; AnimeNav.pendingTag = null; AnimeNav.pendingTyping = false },
     )
 }
 

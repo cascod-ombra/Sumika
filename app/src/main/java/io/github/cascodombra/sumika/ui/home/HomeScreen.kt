@@ -6,6 +6,7 @@ import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -102,8 +104,9 @@ fun MangaHome(
         history?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { h -> h.manga.id }.take(30) }
     }
     val visibleUpdates = remember(updatesState, links, hiddenIds, hiddenRevealed, privacyReady) {
-        updatesState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId }.take(20) }
+        updatesState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { u -> u.chapter.mangaId } }
     }
+    val newChapters = remember(visibleUpdates) { newBySeries(visibleUpdates.orEmpty(), { it.chapter.mangaId }, { it.chapter.read }).take(20) }
     val visibleRows = remember(rowsState, links, hiddenIds, hiddenRevealed, privacyReady) {
         rowsState?.takeIf { privacyReady }?.let { filterHiddenSeries(it, links, hiddenIds, hiddenRevealed) { r -> r.manga.id } }
     }
@@ -150,6 +153,8 @@ fun MangaHome(
                         val color = ThemeState.coverAccent(cont.manga.coverColor)
                         val cover = effectiveCover(cont.manga)
                         CoverColorEffect(cover, cont.manga.id, cont.manga.coverColorDone, { coverRequestBuilder(it, source, cover) }) { library.setCoverColor(cont.manga.id, it) }
+                        // A finished chapter is not opened again: the series page names the next one.
+                        val chapter = cont.chapterId.takeIf { cont.chapterRead == false }
                         Column {
                             SectionHeader(stringResource(R.string.home_continue))
                             ContinueCard(
@@ -158,7 +163,10 @@ fun MangaHome(
                                 title = cont.manga.title,
                                 line1 = continueLine(cont),
                                 line2 = res.getString(R.string.history_time, TimeFormat.duration(res, cont.manga.readMillis), TimeFormat.ago(res, cont.manga.lastReadAt)),
-                            ) { cont.chapterId?.let(onRead) ?: onOpenManga(cont.manga.id) }
+                                progress = continueProgress(cont.chapterRead, (cont.chapterPage ?: 0) + 1L, (cont.chapterPages ?: 0).toLong()),
+                                icon = SumikaIcons.Book,
+                                action = stringResource(if (chapter != null) R.string.series_continue else R.string.home_open_series),
+                            ) { if (chapter != null) onRead(chapter) else onOpenManga(cont.manga.id) }
                         }
                     }
                 }
@@ -180,19 +188,19 @@ fun MangaHome(
                 }
             }
             HomeRow.UPDATES -> {
-                val newChapters = visibleUpdates.orEmpty()
                 if (newChapters.isNotEmpty()) {
                     item(key = "updates") {
                         Column {
                             SectionHeader(stringResource(R.string.home_new_chapters), stringResource(R.string.home_see_all), onSeeUpdates)
-                            CoverRow(newChapters, key = { it.chapter.id }) { u ->
+                            CoverRow(newChapters, key = { it.newest.chapter.mangaId }) { (u, count) ->
+                                val date = if (u.chapter.dateUpload > 0) TimeFormat.ago(res, u.chapter.dateUpload) else null
                                 CoverCard(
                                     title = u.mangaTitle,
                                     cover = coverRequest(context, library.source(u.mangaSource), effectiveCover(u)),
-                                    subtitle = u.chapter.name,
-                                    badge = if (u.chapter.dateUpload > 0) TimeFormat.ago(res, u.chapter.dateUpload) else null,
+                                    subtitle = if (count > 1) date ?: u.chapter.name else u.chapter.name,
+                                    badge = if (count > 1) stringResource(R.string.home_new_count, count) else date,
                                     badgeAccent = true,
-                                ) { onRead(u.chapter.id) }
+                                ) { if (count > 1) onOpenManga(u.chapter.mangaId) else onRead(u.chapter.id) }
                             }
                         }
                     }
@@ -290,6 +298,7 @@ fun MangaHome(
 private fun continueLine(h: HistoryRow): String {
     val res = LocalContext.current.resources
     val name = h.chapterName ?: return stringResource(R.string.home_continue_open)
+    if (h.chapterRead == true) return stringResource(R.string.home_continue_read, name)
     return if (h.chapterRead == false && (h.chapterPages ?: 0) > 0) {
         "$name · " + res.getString(R.string.manga_page_of, (h.chapterPage ?: 0) + 1, h.chapterPages)
     } else {
@@ -317,14 +326,18 @@ fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
 /** The header with its margins. */
 internal val HomeHeaderHeight = 68.dp
 
-/** Logo, the mode switch (or a plain title when it is turned off) in the exact centre, and incognito: the two sides are equally wide. */
+/** Room for two buttons, kept on both sides of [HomeHeader] so its middle stays in the exact centre. */
+private val HomeHeaderSide = 92.dp
+
+/** Logo, the mode switch (or a plain title when it is turned off) in the exact centre, search and incognito: the two sides are equally wide. */
 @Composable
-fun HomeHeader(switch: @Composable () -> Unit) {
+fun HomeHeader(onSearch: () -> Unit, switch: @Composable () -> Unit) {
+    val searchLabel = stringResource(R.string.explore_search_hint)
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).height(HomeHeaderHeight - 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterStart) { SumikaLogo(34.dp) }
+        Box(Modifier.width(HomeHeaderSide), contentAlignment = Alignment.CenterStart) { SumikaLogo(34.dp) }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             when (val choice = HomePrefs.rememberSwitch()) {
                 HomeSwitch.BOTH -> switch()
@@ -334,7 +347,27 @@ fun HomeHeader(switch: @Composable () -> Unit) {
                 )
             }
         }
-        IncognitoToggle()
+        Row(Modifier.width(HomeHeaderSide), horizontalArrangement = Arrangement.End) {
+            HeaderCircle(
+                SumikaIcons.Search, on = false,
+                Modifier.clickable(role = Role.Button, onClick = onSearch)
+                    .semantics { contentDescription = searchLabel },
+            )
+            IncognitoToggle()
+        }
+    }
+}
+
+/** A round button of the Home header; the finger has the whole 46 dp. */
+@Composable
+private fun HeaderCircle(icon: ImageVector, on: Boolean, action: Modifier) {
+    Box(Modifier.size(46.dp).clip(CircleShape).then(action), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(42.dp).clip(CircleShape).background(if (on) SumikaColors.accent else SumikaColors.cardSurface),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = if (on) SumikaColors.onAccent else SumikaColors.textSecondary, modifier = Modifier.size(23.dp))
+        }
     }
 }
 
@@ -344,21 +377,9 @@ private fun IncognitoToggle() {
     val session = rememberIncognitoId()
     val on = session != null
     val title = stringResource(R.string.settings_incognito)
-    Box(
-        modifier = Modifier.size(48.dp)
-            .clip(CircleShape)
-            .toggleable(value = on, role = Role.Switch) { Incognito.set(it) }
+    HeaderCircle(
+        SumikaIcons.Incognito, on,
+        Modifier.toggleable(value = on, role = Role.Switch) { Incognito.set(it) }
             .semantics { contentDescription = title },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier.size(42.dp).clip(CircleShape).background(if (on) SumikaColors.accent else SumikaColors.cardSurface),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                SumikaIcons.Incognito, contentDescription = null,
-                tint = if (on) SumikaColors.onAccent else SumikaColors.textSecondary, modifier = Modifier.size(23.dp),
-            )
-        }
-    }
+    )
 }

@@ -322,6 +322,9 @@
     <string name="mode_anime">Anime</string>
     <string name="home_continue">Continue</string>
     <string name="home_continue_open">Open the series</string>
+    <string name="home_continue_read">Read: %1$s</string>
+    <string name="home_open_series">Open series</string>
+    <string name="home_new_count">%1$d new</string>
     <string name="home_recent">Recently read</string>
     <string name="home_see_all">See all</string>
     <string name="home_new_chapters">New chapters</string>

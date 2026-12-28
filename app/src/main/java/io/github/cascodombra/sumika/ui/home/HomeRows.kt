@@ -101,6 +101,17 @@ fun AniListRow(title: String, items: List<Recommendation>, onTap: (Recommendatio
     }
 }
 
+/** One series in the row of what is new: its newest item, and how many are waiting. */
+data class NewInSeries<T>(val newest: T, val count: Int)
+
+/** [rows] (newest first) with one entry per series, in the same order. What is [done] already is not news. */
+fun <T> newBySeries(rows: List<T>, series: (T) -> Long, done: (T) -> Boolean): List<NewInSeries<T>> =
+    rows.filterNot(done).groupBy(series).values.map { NewInSeries(it.first(), it.size) }
+
+/** How far along the bar of "Continue" is, or null when there is nothing to show: finished, not started, or length unknown. */
+fun continueProgress(done: Boolean?, at: Long, total: Long): Float? =
+    if (done != false || at <= 0 || total <= 0) null else (at.toFloat() / total).coerceIn(0f, 1f)
+
 /** Series started and then left: not finished, last opened more than [days] days ago. */
 fun <T> unfinished(rows: List<T>, now: Long, days: Int = 14, lastAt: (T) -> Long, left: (T) -> Int, total: (T) -> Int): List<T> {
     val limit = now - days * 24L * 3600 * 1000

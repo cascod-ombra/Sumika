@@ -13,7 +13,7 @@ import io.github.cascodombra.sumika.designsystem.components.Glass
 import io.github.cascodombra.sumika.ui.common.KeepAliveHost
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cascodombra.sumika.ContentMode
@@ -213,7 +213,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 val next = if (i == 1) ContentMode.ANIME else ContentMode.MANGA
                 if (next != mode) switchMode(next)
             },
-            modifier = Modifier.width(196.dp),
+            modifier = Modifier.widthIn(max = 196.dp).fillMaxWidth(),
         )
     }
 
@@ -238,10 +238,10 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 LaunchedEffect(animeAlive) { if (!animeAlive && !anime) visited.removeAll { it.anime } }
                 if (shown != null) KeepAliveHost(here, visited.toList()) { (screenTab, screenAnime) -> when (screenTab) {
                     Tab.HOME -> if (screenAnime) {
-                        AnimeHome(header = { HomeHeader(modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE })
+                        AnimeHome(header = { HomeHeader(onSearch = { AnimeNav.pendingTyping = true; tab = Tab.EXPLORE }, switch = modeSwitch) }, onOpenExplore = { tab = Tab.EXPLORE })
                     } else if (shown != null) {
                         MangaHome(
-                            header = { HomeHeader(modeSwitch) },
+                            header = { HomeHeader(onSearch = { tab = Tab.EXPLORE; exploreRequest = ExploreRequest.Type }, switch = modeSwitch) },
                             onOpenManga = { openManga = it },
                             onRead = { openChapter = it },
                             onSeeHistory = { libraryPage = LibraryPage.HISTORY },

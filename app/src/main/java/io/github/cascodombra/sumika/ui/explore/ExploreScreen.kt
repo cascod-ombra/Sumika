@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,6 +80,8 @@ import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
 import io.github.cascodombra.sumika.ui.common.PageStack
 import io.github.cascodombra.sumika.designsystem.components.SearchField
+import io.github.cascodombra.sumika.ui.common.focusWhenReady
+import androidx.compose.ui.focus.FocusRequester
 import io.github.cascodombra.sumika.designsystem.components.SectionTitle
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.extension.Extension
@@ -149,9 +152,14 @@ fun ExploreScreen(
         )
     }
 
-    // Opened from Home: a title to search everywhere, or a source to browse.
+    val list = rememberLazyListState()
+    val field = remember { FocusRequester() }
+    var typing by remember { mutableStateOf(false) }
+
+    // Opened from Home: a title to search everywhere, a source to browse, or the field ready to type.
     LaunchedEffect(pending) {
         when (pending) {
+            ExploreRequest.Type -> { query = ""; globalQuery = ""; openId = null; openTag = null; typing = true }
             is ExploreRequest.Search -> { query = pending.query; globalQuery = pending.query; openId = null }
             is ExploreRequest.Browse -> { openQuery = ""; openTag = null; openId = pending.sourceId }
             is ExploreRequest.Tag -> { openQuery = ""; openTag = pending.tag; openId = pending.sourceId }
@@ -159,6 +167,7 @@ fun ExploreScreen(
         }
         onPendingConsumed()
     }
+    LaunchedEffect(typing) { if (typing) list.scrollToItem(0) }
 
     val open = openId?.let { id -> if (id == local.id) local else sources.firstOrNull { it.id == id } }
     val closeSource = { openId = null; openTag = null }
@@ -168,7 +177,7 @@ fun ExploreScreen(
     PageStack(
         page = open?.let { OpenSource(it, openQuery, openTag) },
         pageContent = { (source, text, tag) -> SourceBrowser(source, text, tag, onBack = closeSource, onOpen = { onOpenManga(source, it) }) },
-    ) { LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
+    ) { LazyColumn(state = list, contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
         item {
             ScreenHeader(stringResource(R.string.tab_explore)) {
                 if (allLangs.size > 1) IconButton(onClick = { showLangs = true }) {
@@ -177,12 +186,19 @@ fun ExploreScreen(
             }
         }
         item {
+            // Here, where the field exists: a page seen for the first time has none until the list is laid out.
+            LaunchedEffect(typing) {
+                if (!typing) return@LaunchedEffect
+                focusWhenReady(field)
+                typing = false
+            }
             SearchField(
                 value = query,
                 onValueChange = { query = it },
                 hint = stringResource(R.string.explore_search_hint),
                 onSearch = { globalQuery = query.trim() },
                 onClear = { globalQuery = "" },
+                focus = field,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
         }
@@ -392,6 +408,8 @@ private fun SourceBrowser(source: Source, initialQuery: String, initialTag: Stri
 
 /** What Home asks Explore to show. */
 sealed interface ExploreRequest {
+    /** The search field, empty and with the keyboard open. */
+    data object Type : ExploreRequest
     data class Search(val query: String) : ExploreRequest
     data class Browse(val sourceId: Long) : ExploreRequest
     /** A tag tapped on a series page: that source, showing works with the tag. */
