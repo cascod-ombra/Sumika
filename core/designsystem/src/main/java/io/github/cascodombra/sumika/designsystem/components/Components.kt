@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,10 +130,10 @@ fun GroupTitle(text: String, hint: String? = null, modifier: Modifier = Modifier
     }
 }
 
-/** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. */
+/** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. [count] segue il nome, più tenue. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PillChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+fun PillChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null, count: Int? = null, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (selected) c.primary else c.onSurface.copy(alpha = 0.08f), label = "pill")
     val clickMod = if (onLongClick != null) {
@@ -149,11 +150,15 @@ fun PillChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null
             .then(clickMod)
             .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
+        val color = if (selected) c.onPrimary else c.onSurface
         Text(
-            label,
+            androidx.compose.ui.text.buildAnnotatedString {
+                append(label)
+                if (count != null) withStyle(androidx.compose.ui.text.SpanStyle(color = color.copy(alpha = 0.7f), fontWeight = FontWeight.Medium)) { append("  $count") }
+            },
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) c.onPrimary else c.onSurface,
+            color = color,
         )
     }
 }

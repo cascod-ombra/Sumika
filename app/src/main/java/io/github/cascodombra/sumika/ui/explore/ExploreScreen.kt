@@ -27,15 +27,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import io.github.cascodombra.sumika.ui.library.bleed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -143,6 +143,19 @@ fun ExploreScreen(
         loadedExts.flatMap { it.sources }.filter { it.lang() in enabledLangs }
             .sortedWith(compareBy({ it.name.lowercase() }, { it.lang() }))
     }
+    // Read again when a star changes, also while this page sleeps behind another.
+    val stars = remember(AppPrefs.favoriteChanges) { AppPrefs.favoriteSources(context, false).toSet() }
+    val groups = remember(loadedExts, enabledLangs, stars) {
+        groupSources(
+            loadedExts.flatMap { x -> x.sources.filter { it.lang() in enabledLangs }.map { SourceEntry(it.id, it.name, it.lang(), x.info.pkg) } },
+            stars,
+        )
+    }
+    var languagesOf by rememberSaveable { mutableStateOf<String?>(null) }
+    val star = { id: Long, on: Boolean -> AppPrefs.setFavorite(context, false, id, on) }
+    groups.firstOrNull { it.key == languagesOf }?.let { group ->
+        SourceLanguagesSheet(group, stars, onOpen = { languagesOf = null; openQuery = ""; openId = it }, onStar = star, onDismiss = { languagesOf = null })
+    }
     if (showLangs) {
         io.github.cascodombra.sumika.ui.common.LanguagesDialog(
             available = allLangs,
@@ -152,7 +165,7 @@ fun ExploreScreen(
         )
     }
 
-    val list = rememberLazyListState()
+    val list = rememberLazyGridState()
     val field = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -190,15 +203,20 @@ fun ExploreScreen(
     PageStack(
         page = open?.let { OpenSource(it, openQuery, openTag) },
         pageContent = { (source, text, tag) -> SourceBrowser(source, text, tag, onBack = closeSource, onOpen = { onOpenManga(source, it) }) },
-    ) { LazyColumn(state = list, contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
-        item {
-            ScreenHeader(stringResource(R.string.tab_explore)) {
+    ) { LazyVerticalGrid(
+        columns = sourceColumns(),
+        state = list,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            ScreenHeader(stringResource(R.string.tab_explore), Modifier.bleed(16.dp)) {
                 if (allLangs.size > 1) IconButton(onClick = { showLangs = true }) {
                     Icon(SumikaIcons.Globe, stringResource(R.string.explore_languages), tint = SumikaColors.textPrimary)
                 }
             }
         }
-        item {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             SearchField(
                 value = query,
                 onValueChange = { query = it },
@@ -206,33 +224,33 @@ fun ExploreScreen(
                 onSearch = { globalQuery = query.trim() },
                 onClear = { globalQuery = "" },
                 focus = field,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(vertical = 6.dp),
             )
         }
         if (globalQuery.isNotBlank() && sources.isNotEmpty()) {
-            items(sources, key = { "g${it.id}:$globalQuery" }) { source ->
-                GlobalSearchRow(
+            items(sources, key = { "g${it.id}:$globalQuery" }, span = { GridItemSpan(maxLineSpan) }) { source ->
+                Box(Modifier.bleed(16.dp)) { GlobalSearchRow(
                     source = source,
                     query = globalQuery,
                     onOpenSource = { openQuery = globalQuery; openId = source.id },
                     onOpen = { onOpenManga(source, it) },
-                )
+                ) }
             }
-            return@LazyColumn
+            return@LazyVerticalGrid
         }
-        item { SectionTitle(stringResource(R.string.explore_on_device)) }
-        item {
+        item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle(stringResource(R.string.explore_on_device), Modifier.bleed(16.dp)) }
+        item(span = { GridItemSpan(maxLineSpan) }) {
             NavigationRow(
                 SumikaIcons.Folder,
                 stringResource(R.string.local_title),
                 localName?.let { stringResource(R.string.local_folder_is, it) } ?: stringResource(R.string.local_pick_hint),
+                modifier = Modifier.bleed(16.dp),
             ) {
                 if (local.folder == null) pickFolder.launch(null) else { openQuery = ""; openId = local.id }
             }
         }
-        item { SectionTitle(stringResource(R.string.explore_sources)) }
         if (sources.isEmpty()) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     EmptyState(
                         title = stringResource(R.string.explore_empty_title),
@@ -248,9 +266,7 @@ fun ExploreScreen(
                 }
             }
         } else {
-            items(sources, key = { it.id }) { source ->
-                NavigationRow(leading = { io.github.cascodombra.sumika.ui.common.SourceIcon((LocalContext.current.applicationContext as io.github.cascodombra.sumika.SumikaApplication).extensions.iconOf(source.id)) }, title = source.name, subtitle = io.github.cascodombra.sumika.ui.common.englishName(source.lang())) { openQuery = ""; openId = source.id }
-            }
+            sourceCards(groups, stars, manager::iconOf, onOpen = { openQuery = ""; openId = it }, onStar = star, onLanguages = { languagesOf = it.key })
         }
     } }
 }

@@ -49,7 +49,8 @@ class LibraryMenuEntry(val icon: ImageVector, val label: String, val count: Int 
 
 /**
  * Header actions shared by the manga and the anime Library, so both look and behave the same: one button
- * for filter and sort, and ⋮ with Updates first (badge = new items) and History.
+ * for filter and sort, and ⋮ with Updates first (a dot when something is new) and History. [search] is null
+ * where there is nothing to search.
  */
 @Composable
 fun RowScope.LibraryActions(
@@ -64,9 +65,11 @@ fun RowScope.LibraryActions(
     running: Boolean,
     fresh: Int,
     menu: List<LibraryMenuEntry>,
+    search: LibrarySearch?,
 ) {
     var arrange by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
+    if (search != null) LibrarySearchButton(search)
     IconButton(onClick = { arrange = true }) {
         BadgedBox(badge = { if (filter != 0) Badge(containerColor = SumikaColors.accent) }) {
             Icon(SumikaIcons.Filter, stringResource(R.string.library_arrange), tint = SumikaColors.textPrimary)
@@ -97,12 +100,14 @@ fun RowScope.LibraryActions(
             if (running) {
                 CircularProgressIndicator(color = SumikaColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
             } else {
-                // New chapters or episodes show as a number on ⋮; Updates inside it opens them.
-                BadgedBox(badge = {
-                    if (fresh > 0) Badge(containerColor = SumikaColors.accent, contentColor = SumikaColors.onAccent) {
-                        Text(if (fresh > 99) "99+" else fresh.toString())
-                    }
-                }) { Icon(SumikaIcons.More, stringResource(R.string.more_options), tint = SumikaColors.textPrimary) }
+                // Something new is a dot beside ⋮, never over it; how much is written on Updates, inside.
+                BadgedBox(badge = { if (fresh > 0) Badge(containerColor = SumikaColors.accent) }) {
+                    Icon(
+                        SumikaIcons.More,
+                        if (fresh > 0) stringResource(R.string.library_more_new, fresh) else stringResource(R.string.more_options),
+                        tint = SumikaColors.textPrimary,
+                    )
+                }
             }
         }
         GlassDropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
@@ -118,17 +123,17 @@ fun RowScope.LibraryActions(
     }
 }
 
-/** The Library's single row of chips: All, the user's categories, and + to make a new one. */
+/** The Library's single row of chips: All, the user's categories, each with its [counts], and + to make a new one. */
 @Composable
-fun CategoryChips(categories: List<Pair<Long, String>>, selected: Long?, onSelect: (Long?) -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier) {
+fun CategoryChips(categories: List<Pair<Long, String>>, selected: Long?, onSelect: (Long?) -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier, counts: Map<Long?, Int>? = null) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 16.dp),
     ) {
-        item { PillChip(stringResource(R.string.categories_all), selected == null) { onSelect(null) } }
-        items(categories, key = { it.first }) { (id, name) -> PillChip(name, selected == id) { onSelect(if (selected == id) null else id) } }
+        item { PillChip(stringResource(R.string.categories_all), selected == null, count = counts?.get(null)) { onSelect(null) } }
+        items(categories, key = { it.first }) { (id, name) -> PillChip(name, selected == id, count = counts?.let { it[id] ?: 0 }) { onSelect(if (selected == id) null else id) } }
         item {
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(SumikaColors.cardSurface)

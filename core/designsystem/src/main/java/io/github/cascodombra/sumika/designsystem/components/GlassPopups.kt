@@ -82,7 +82,7 @@ val GlassPopupShape = RoundedCornerShape(26.dp)
 
 /** Dims the app behind the current dialog window and, on Android 12+, asks the system to blur it. */
 @Composable
-fun BlurBehindWindow(radiusDp: Int = 28) {
+fun BlurBehindWindow(radiusDp: Int = 48) {
     val view = LocalView.current
     val density = view.resources.displayMetrics.density
     SideEffect {
@@ -90,7 +90,7 @@ fun BlurBehindWindow(radiusDp: Int = 28) {
         // Sheets draw no scrim of their own: without this flag the dim would be ignored.
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         // Without blur only the dim separates the pane from the page.
-        val dim = if (ThemeState.light) 0.22f else 0.38f
+        val dim = if (ThemeState.light) 0.22f else 0.35f
         window.setDimAmount(if (WindowBlur.on) dim else dim + 0.14f)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@SideEffect
         window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -168,10 +168,10 @@ fun GlassDropdownMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = Modifier.sumikaGlass(source, MenuShape, elevation = 0.dp),
+        modifier = Modifier.sumikaGlass(source, MenuShape, elevation = 0.dp, blur = 32.dp, veil = Glass.menu),
         containerColor = Color.Transparent,
         shape = MenuShape,
-        shadowElevation = if (ThemeState.light) 8.dp else 0.dp,
+        shadowElevation = if (ThemeState.light && source == null) 8.dp else 0.dp,
         tonalElevation = 0.dp,
         content = content,
     )

@@ -16,8 +16,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -34,8 +32,9 @@ import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 
 /**
  * What glass is made of, in one place, so the tab bar, menus, dialogs, sheets and round buttons look
- * like the same material: the page behind blurred and a little more vivid, a veil in the theme colour,
- * light falling from the top and a rim that is bright above and faint below.
+ * like the same material: the page behind blurred, a veil in the theme colour, light falling from the top
+ * and a rim that is bright above and faint below. The colours behind are left as they are: made more vivid,
+ * they stained the bar under every bright cover.
  */
 class GlassLook(palette: SumikaPalette, val light: Boolean) {
     /** Colour of the pane where nothing can be blurred. */
@@ -43,10 +42,13 @@ class GlassLook(palette: SumikaPalette, val light: Boolean) {
     val page: Color = palette.background
 
     /** Veil over the blur: dense enough to read small text even above a white cover. */
-    val veil: Color = solid.copy(alpha = if (light) 0.78f else 0.72f)
+    val veil: Color = solid.copy(alpha = if (light) 0.78f else 0.82f)
+
+    /** Veil of a menu: a little denser, its rows are read one by one. */
+    val menu: Color = solid.copy(alpha = 0.84f)
 
     /** Pane of a dialog or a sheet: the system blurs and dims the app behind it. */
-    val pane: Color = solid.copy(alpha = if (light) 0.86f else 0.78f)
+    val pane: Color = solid.copy(alpha = if (light) 0.90f else 0.82f)
 
     /** Same pane where the system does not blur (older phones, battery saver). */
     val paneSolid: Color = solid.copy(alpha = 0.98f)
@@ -60,7 +62,7 @@ class GlassLook(palette: SumikaPalette, val light: Boolean) {
         0.5f to (if (light) palette.textPrimary.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.10f)),
         1f to (if (light) palette.textPrimary.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f)),
     )
-    /** Pill under the open tab, and its icon and label: a coloured accent on its own tint is too faint on dark glass. */
+    /** Pill under the open tab, and its icon: a coloured accent on its own tint is too faint on dark glass. */
     val pill: Color = palette.accent.copy(alpha = if (light) 0.13f else 0.22f)
     val onPill: Color = if (light) palette.accent else palette.textPrimary
     val shadow: Color = Color.Black.copy(alpha = if (light) 0.16f else 0.45f)
@@ -80,8 +82,6 @@ val LocalGlassSource = compositionLocalOf<HazeState?> { null }
 /** What round buttons over a header picture blur: that picture. The page under them would include the buttons themselves. */
 val LocalButtonGlass = compositionLocalOf<HazeState?> { null }
 
-private val Vivid = HazeColorEffect.colorFilter(ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.9f) }))
-
 /**
  * Floating glass (tab bar, menus, round buttons). The blur is computed at half size: under blurred glass
  * the difference cannot be seen and the GPU works much less while scrolling. With no [state] the pane is
@@ -93,6 +93,7 @@ fun Modifier.sumikaGlass(
     look: GlassLook = Glass,
     elevation: Dp = 18.dp,
     blur: Dp = 26.dp,
+    veil: Color = look.veil,
 ): Modifier = this
     .then(if (elevation > 0.dp) Modifier.shadow(elevation, shape, ambientColor = look.shadow, spotColor = look.shadow) else Modifier)
     .clip(shape)
@@ -104,7 +105,7 @@ fun Modifier.sumikaGlass(
                 backgroundColor(look.page)
                 blurRadius(blur)
                 noiseFactor(0f)
-                colorEffects(listOf(Vivid, HazeColorEffect.tint(look.veil)))
+                colorEffects(listOf(HazeColorEffect.tint(veil)))
                 fallbackColorEffect(HazeColorEffect.tint(look.paneSolid.compositeOver(look.page)))
             },
             performanceMode = HazePerformanceMode.Fixed(0.5f),

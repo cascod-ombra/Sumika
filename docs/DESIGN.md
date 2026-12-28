@@ -15,6 +15,11 @@ rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core
 - **Continue** is the largest thing in Home: the whole cover, how far along it is, and a button that says what a
   tap does. A finished chapter or episode is never opened again from there: it leads to the series page.
 - **What is new** has one cover per series, with how many are waiting, and leaves out what was read or watched.
+- **Library**: the covers come first. Search is an icon that opens the field and forgets the words when closed; how many
+  series there are is on the category chips; a line at the foot of a cover says how much of it is done, and there is
+  none before the first chapter. What is new is a dot beside ⋮, never a number over it.
+- **Explore**: one card per source, all its languages together, the starred ones first. With more than one language a
+  tap asks which; the star belongs to one language, as Home shows one row for each.
 - **The first visit to a side** takes a few tenths of a second: the logo beats over the page meanwhile
   (`BeatVeil`, on the render thread, so it moves even while the page is being built).
 - **Tags** take two lines at most, then "+N"; a tap shows the rest.
@@ -58,8 +63,8 @@ components that are also used by the reader.
 
 ## Glass
 
-`Modifier.sumikaGlass`: real blur of what is behind, more saturation, a veil in the card colour, a light
-from the top and a thin bright rim. Used only for what floats: tab bar, menus, sheets, dialogs, round
+`Modifier.sumikaGlass`: real blur of what is behind in its own colours, a dense veil in the card colour, a light
+from the top and a thin bright rim. Same recipe as Hybris Android. Used only for what floats: tab bar, menus, sheets, dialogs, round
 buttons over a cover, reader bars, selection bar. Never for cards or rows.
 
 - A glass element must never sample a source that contains itself: the page is captured by one

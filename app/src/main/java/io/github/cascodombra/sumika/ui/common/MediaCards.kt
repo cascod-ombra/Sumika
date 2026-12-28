@@ -3,6 +3,7 @@ package io.github.cascodombra.sumika.ui.common
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,8 +45,8 @@ import coil3.compose.AsyncImage
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 
 /**
- * Cover card shared by manga and anime: 2:3 cover, optional badge in the corner, title and an optional
- * second line. Used by the library grid, the Home rows and search results.
+ * Cover card shared by manga and anime: 2:3 cover, optional badge in the corner, optional line at the foot
+ * for how much of the series is done ([progress], 0 to 1), title and an optional second line. Used by the library grid, the Home rows and search results.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -56,11 +57,12 @@ fun CoverCard(
     subtitle: String? = null,
     badge: String? = null,
     badgeAccent: Boolean = false,
+    progress: Float? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Column(modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
-        Box {
+        Box(Modifier.clip(RoundedCornerShape(12.dp))) {
             AsyncImage(
                 model = cover,
                 contentDescription = title,
@@ -68,9 +70,13 @@ fun CoverCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(12.dp))
                     .background(SumikaColors.cardSurface),
             )
+            if (progress != null) {
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp).background(SumikaColors.background.copy(alpha = 0.72f))) {
+                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(SumikaColors.accent))
+                }
+            }
             if (badge != null) {
                 Text(
                     badge,
@@ -82,6 +88,8 @@ fun CoverCard(
                         .padding(6.dp)
                         .clip(RoundedCornerShape(50))
                         .background(if (badgeAccent) SumikaColors.accent else SumikaColors.elevatedSurface)
+                        // Without an edge a white badge is lost on a white cover.
+                        .border(1.dp, (if (badgeAccent) SumikaColors.onAccent else SumikaColors.textPrimary).copy(alpha = 0.16f), RoundedCornerShape(50))
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }

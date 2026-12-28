@@ -15,22 +15,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 
 /** The logo of a source's extension, or a globe when it has none or it cannot be read. */
 @Composable
-fun SourceIcon(icon: String?) {
+fun SourceIcon(icon: String?, size: Dp = 32.dp, background: Color = SumikaColors.cardSurface) {
     var failed by remember(icon) { mutableStateOf(false) }
     Box(
-        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(SumikaColors.cardSurface),
+        Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(if (icon == null || failed) background else Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
         if (icon == null || failed) {
-            Icon(SumikaIcons.Puzzle, null, tint = SumikaColors.textPrimary, modifier = Modifier.size(22.dp))
+            Icon(SumikaIcons.Puzzle, null, tint = SumikaColors.textPrimary, modifier = Modifier.size(size * 0.6f))
         } else {
-            AsyncImage(model = icon, contentDescription = null, onError = { failed = true }, modifier = Modifier.size(32.dp))
+            AsyncImage(model = icon, contentDescription = null, onError = { failed = true }, modifier = Modifier.size(size))
         }
     }
 }

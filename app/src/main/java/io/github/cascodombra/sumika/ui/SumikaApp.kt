@@ -121,7 +121,8 @@ private data class ScreenKey(val tab: Tab, val anime: Boolean)
 
 /** Altezza della barra delle schede e margine dal fondo. */
 private val TabBarHeight = 60.dp
-private val TabBarMargin = 12.dp
+private val TabBarSide = 20.dp
+private val TabBarMargin = 8.dp
 
 /** Time the thumb of the Manga | Anime switch takes to slide. */
 private const val SWITCH_SLIDE_MS = 260L
@@ -328,7 +329,7 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(steadyNavigationBar)
-                .padding(horizontal = 16.dp, vertical = TabBarMargin)
+                .padding(horizontal = TabBarSide, vertical = TabBarMargin)
                 .sumikaGlass(hazeState),
         )
         PageHost(openChapter, motion = PageMotion.FADE) { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { key(id) { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } } }
@@ -349,7 +350,7 @@ private fun GlassTabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifi
     ) {
         Tab.entries.forEach { t ->
             val isSelected = t == selected
-            val color by animateColorAsState(if (isSelected) Glass.onPill else SumikaColors.textPrimary.copy(alpha = 0.82f), label = "tabColor")
+            val color by animateColorAsState(if (isSelected) Glass.onPill else SumikaColors.textPrimary, label = "tabColor")
             val pill by animateColorAsState(if (isSelected) Glass.pill else Glass.pill.copy(alpha = 0f), label = "tabPill")
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
@@ -365,11 +366,11 @@ private fun GlassTabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifi
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(if (isSelected) t.selectedIcon else t.icon, contentDescription = label, tint = color, modifier = Modifier.size(24.dp))
+                Icon(if (isSelected) t.selectedIcon else t.icon, contentDescription = label, tint = color, modifier = Modifier.size(25.dp))
                 Spacer(Modifier.height(1.dp))
                 Text(
                     label,
-                    color = color,
+                    color = SumikaColors.textPrimary,
                     fontSize = 11.sp,
                     lineHeight = 13.sp,
                     maxLines = 1,

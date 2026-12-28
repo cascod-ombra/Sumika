@@ -18,6 +18,10 @@ import dev.chrisbanes.haze.hazeSource
 import io.github.cascodombra.sumika.designsystem.components.GlassIconButton
 import io.github.cascodombra.sumika.designsystem.components.GlassDropdownMenu
 import io.github.cascodombra.sumika.ui.library.LibraryActions
+import io.github.cascodombra.sumika.ui.library.LibrarySearchField
+import io.github.cascodombra.sumika.ui.library.categoryCounts
+import io.github.cascodombra.sumika.ui.library.rememberLibrarySearch
+import io.github.cascodombra.sumika.ui.library.seriesProgress
 import io.github.cascodombra.sumika.ui.library.LibraryMenuEntry
 import io.github.cascodombra.sumika.ui.library.CategoryChips
 import io.github.cascodombra.sumika.ui.library.CategoryManageRow
@@ -108,7 +112,6 @@ import io.github.cascodombra.sumika.data.MissingSourceException
 import io.github.cascodombra.sumika.designsystem.components.EmptyState
 import io.github.cascodombra.sumika.designsystem.components.LocalBarInset
 import io.github.cascodombra.sumika.designsystem.components.ScreenHeader
-import io.github.cascodombra.sumika.designsystem.components.SearchField
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 import io.github.cascodombra.sumika.designsystem.theme.ThemeState
 import io.github.cascodombra.sumika.designsystem.theme.onColorFor
@@ -480,7 +483,8 @@ fun AnimeLibrary() {
     var sort by rememberSaveable { mutableStateOf(runCatching { AnimeSort.valueOf(AppPrefs.animeLibrarySort(context)) }.getOrDefault(AnimeSort.LAST_WATCHED)) }
     var ascending by rememberSaveable { mutableStateOf(AppPrefs.animeLibrarySortAsc(context)) }
     var category by rememberSaveable { mutableStateOf<Long?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
+    val search = rememberLibrarySearch()
+    val query = search.query
     var newCategory by remember { mutableStateOf(false) }
     var categoriesFor by remember { mutableStateOf<Long?>(null) }
     var bulkMigrating by remember { mutableStateOf(false) }
@@ -498,6 +502,7 @@ fun AnimeLibrary() {
     val shown = remember(visibleRows, filter, sort, ascending, activeCategory, links, query) {
         arrangeAnime(visibleRows.orEmpty(), filter, sort, ascending, activeCategory, links, query)
     }
+    val counts = remember(visibleRows, links) { visibleRows?.let { list -> categoryCounts(list.map { it.anime.id }, links) } }
     val showHiddenPromptTitle = stringResource(R.string.app_lock_prompt_hidden_title)
 
     val fresh = visibleRows.orEmpty().sumOf { it.fresh }
@@ -560,21 +565,13 @@ fun AnimeLibrary() {
                     running = progress.running,
                     fresh = fresh,
                     menu = menuEntries,
+                    search = search.takeIf { !visibleRows.isNullOrEmpty() || it.open },
                 )
             }
         }
+        if (search.open) item(key = "search", span = { GridItemSpan(maxLineSpan) }) { LibrarySearchField(search) }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            if (categoriesState == null) Spacer(Modifier.height(40.dp)) else CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            SearchField(
-                value = query,
-                onValueChange = { query = it },
-                hint = stringResource(R.string.library_search_hint),
-                onSearch = {},
-                onClear = { query = "" },
-                modifier = Modifier.padding(top = 6.dp),
-            )
+            if (categoriesState == null) Spacer(Modifier.height(40.dp)) else CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp), counts)
         }
         if (visibleRows != null && shown.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -584,12 +581,12 @@ fun AnimeLibrary() {
                     icon = SumikaIcons.Player,
                 )
             }
-        } else if (shown.isNotEmpty()) {
+        } else if (shown.isNotEmpty() && (query.isNotBlank() || filter.ordinal != 0)) {
+            // How many are left by the search or the filter; without them the chips already say it.
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     pluralStringResource(R.plurals.library_count, shown.size, shown.size),
                     color = SumikaColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(top = 8.dp),
                 )
             }
         }
@@ -606,6 +603,7 @@ fun AnimeLibrary() {
                     else -> null
                 },
                 badgeAccent = row.fresh > 0,
+                progress = seriesProgress(row.total, row.unseen),
                 onLongClick = { categoriesFor = row.anime.id },
             ) { AnimeNav.openAnime = row.anime.id }
         }

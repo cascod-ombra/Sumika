@@ -476,6 +476,13 @@
     <string name="anime_filter_unwatched">Unwatched</string>
     <string name="anime_filter_watching">Watching</string>
     <string name="library_search_hint">Search your library</string>
+    <string name="library_search_close">Close search</string>
+    <string name="library_more_new">More options, %1$d new</string>
+    <string name="source_pick_language">Choose a language</string>
+    <plurals name="source_languages">
+        <item quantity="one">%1$d language</item>
+        <item quantity="other">%1$d languages</item>
+    </plurals>
     <string name="anime_sort_last_watched">Last watched</string>
     <string name="anime_sort_unwatched">Unwatched episodes</string>
     <string name="anime_sort_latest">Latest episode</string>

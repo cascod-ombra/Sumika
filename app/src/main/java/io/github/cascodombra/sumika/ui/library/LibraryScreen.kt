@@ -48,7 +48,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import io.github.cascodombra.sumika.designsystem.components.SearchField
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -124,8 +123,8 @@ fun arrangeLibrary(
 }
 
 /**
- * Library: header with sort, History, the "check for new chapters" button (badge = new chapters)
- * and a menu for Updates, Downloads and Categories; then filter pills, category pills and the grid.
+ * Library: header with search, filter and sort, and a menu for Updates, History, Downloads and Categories; then
+ * the category pills and the grid. The search field shows only when asked for.
  */
 @Composable
 fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
@@ -147,7 +146,8 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
     var sort by rememberSaveable { mutableStateOf(runCatching { LibrarySort.valueOf(AppPrefs.librarySort(context)) }.getOrDefault(LibrarySort.LAST_READ)) }
     var ascending by rememberSaveable { mutableStateOf(AppPrefs.librarySortAsc(context)) }
     var category by rememberSaveable { mutableStateOf<Long?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
+    val search = rememberLibrarySearch()
+    val query = search.query
     var newCategory by remember { mutableStateOf(false) }
     var categoriesFor by remember { mutableStateOf<Long?>(null) }
     var bulkMigrating by remember { mutableStateOf(false) }
@@ -168,6 +168,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
             .filter { q.isEmpty() || it.manga.info().names.any { name -> name.contains(q, ignoreCase = true) } }
     }
     val res = context.resources
+    val counts = remember(visibleRows, links) { visibleRows?.let { list -> categoryCounts(list.map { it.manga.id }, links) } }
     val showHiddenPromptTitle = stringResource(R.string.app_lock_prompt_hidden_title)
 
     val fresh = visibleRows.orEmpty().sumOf { it.fresh }
@@ -230,21 +231,13 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     running = progress.running,
                     fresh = fresh,
                     menu = menuEntries,
+                    search = search.takeIf { !visibleRows.isNullOrEmpty() || it.open },
                 )
             }
         }
+        if (search.open) item(key = "search", span = { GridItemSpan(maxLineSpan) }) { LibrarySearchField(search) }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            if (categoriesState == null) Spacer(Modifier.height(40.dp)) else CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp))
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            SearchField(
-                value = query,
-                onValueChange = { query = it },
-                hint = stringResource(R.string.library_search_hint),
-                onSearch = {},
-                onClear = { query = "" },
-                modifier = Modifier.padding(top = 6.dp),
-            )
+            if (categoriesState == null) Spacer(Modifier.height(40.dp)) else CategoryChips(visibleCats.map { it.id to it.name }, activeCategory, { category = it }, { newCategory = true }, Modifier.bleed(16.dp), counts)
         }
         if (visibleRows != null && shown.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -254,12 +247,12 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     icon = SumikaIcons.Library,
                 )
             }
-        } else if (shown.isNotEmpty()) {
+        } else if (shown.isNotEmpty() && (query.isNotBlank() || filter.ordinal != 0)) {
+            // How many are left by the search or the filter; without them the chips already say it.
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     pluralStringResource(R.plurals.library_count, shown.size, shown.size),
                     color = SumikaColors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(top = 8.dp),
                 )
             }
         }
@@ -275,6 +268,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     else -> null
                 },
                 badgeAccent = r.fresh > 0,
+                progress = seriesProgress(r.total, r.unread),
                 // Long press: choose the categories of this series.
                 onLongClick = { categoriesFor = r.manga.id },
             ) { onOpenManga(r.manga.id) }
