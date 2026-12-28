@@ -235,8 +235,10 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
 
     TrackWindowBlur()
     // Another page is open over the tab: Back is that page's, and the keyboard of a search left under it goes away.
-    val covered = openManga != null || libraryPage != null || openChapter != null ||
+    // Only what is really shown: a page asked for on the other side stays out of sight.
+    val covered = openManga != null || openChapter != null || if (shown == ContentMode.ANIME) {
         AnimeNav.openAnime != null || AnimeNav.libraryPage != null || AnimeNav.playEpisode != null
+    } else libraryPage != null
     LaunchedEffect(covered) { if (covered) keyboard?.hide() }
     // Space taken at the bottom by the floating bar and by the system one, so the end of a list clears both.
     val barInset = TabBarHeight + TabBarMargin * 2 + steadyNavigationBar.asPaddingValues().calculateBottomPadding()

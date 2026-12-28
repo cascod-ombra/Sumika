@@ -109,7 +109,7 @@ private fun SourceCard(group: SourceGroup, starred: Boolean, icon: String?, onOp
         Row {
             Box(Modifier.padding(top = 14.dp)) { SourceIcon(icon, 44.dp, SumikaColors.elevatedSurface) }
             Spacer(Modifier.weight(1f))
-            if (group.entries.any { it.starrable }) {
+            if (starred || group.entries.any { it.starrable }) {
                 StarButton(starred, onStar, if (group.entries.size > 1) stringResource(R.string.source_favorite_languages) else null)
             }
         }
@@ -152,7 +152,7 @@ fun SourceLanguagesSheet(group: SourceGroup, stars: Set<Long>, onOpen: (Long) ->
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(englishName(e.lang), color = SumikaColors.textPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    if (e.starrable) StarButton(e.id in stars, { onStar(e.id, e.id !in stars) })
+                    if (e.starrable || e.id in stars) StarButton(e.id in stars, { onStar(e.id, e.id !in stars) })
                 }
             }
         }

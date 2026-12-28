@@ -342,8 +342,8 @@ private fun SourceBrowser(source: Source, initialQuery: String, initialTag: Stri
             remember(source) { SiteLink.of(source) }?.let { site ->
                 IconButton(onClick = { site.open() }) { Icon(SumikaIcons.OpenWeb, stringResource(R.string.series_open_web), tint = SumikaColors.textPrimary) }
             }
-            // Favourite source: its Popular list is shown in Home.
-            IconButton(onClick = {
+            // Favourite source: its Popular list is shown in Home, so one without a catalogue can only lose its star.
+            if (catalogue != null || favorite) IconButton(onClick = {
                 favorite = !favorite
                 AppPrefs.setFavorite(context, false, source.id, favorite)
             }) {

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
+import kotlin.math.roundToInt
 
 /**
  * Cover card shared by manga and anime: 2:3 cover, optional badge in the corner, optional line at the foot
@@ -66,7 +67,7 @@ fun CoverCard(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val done = progress?.let { stringResource(R.string.cover_progress, (it * 100).toInt().coerceIn(1, 100)) }
+    val done = progress?.let { stringResource(R.string.cover_progress, if (it >= 1f) 100 else (it * 100).roundToInt().coerceIn(1, 99)) }
     Column(modifier.then(if (done != null) Modifier.semantics { stateDescription = done } else Modifier).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Box(Modifier.clip(RoundedCornerShape(12.dp))) {
             AsyncImage(

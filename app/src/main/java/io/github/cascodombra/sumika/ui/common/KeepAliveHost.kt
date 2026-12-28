@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -39,8 +40,12 @@ fun <K : Any> KeepAliveHost(current: K, alive: List<K>, covered: Boolean = false
             }
             SideEffect { owner.active = active }
             // What BackHandler reads since activity-compose 1.12; the old OnBackPressedDispatcherOwner is no longer looked at.
-            val back = rememberNavigationEventDispatcherOwner(enabled = active && !covered)
-            CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalNavigationEventDispatcherOwner provides back) {
+            // Only given where Back must go nowhere: set, it would also reach the sheets and dialogs of the screen, which
+            // are windows with their own, and Back would no longer close them.
+            val idle = rememberNavigationEventDispatcherOwner(enabled = false)
+            val locals = if (active && !covered) arrayOf<ProvidedValue<*>>(LocalLifecycleOwner provides owner)
+            else arrayOf(LocalLifecycleOwner provides owner, LocalNavigationEventDispatcherOwner provides idle)
+            CompositionLocalProvider(*locals) {
                 Box(if (active) Modifier.fillMaxSize() else Modifier.asleep()) {
                     // Saved state needs a Bundle-friendly key: the key's text.
                     holder.SaveableStateProvider(k.toString()) { content(k) }
