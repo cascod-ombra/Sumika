@@ -222,6 +222,13 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         if (mode == ContentMode.ANIME) AnimeNav.pendingTyping = true else exploreRequest = ExploreRequest.Type
         tab = Tab.EXPLORE
     }
+    // Left before Explore was there to answer: it must not open the keyboard on a later visit.
+    LaunchedEffect(tab) {
+        if (tab != Tab.EXPLORE) {
+            AnimeNav.pendingTyping = false
+            if (exploreRequest == ExploreRequest.Type) exploreRequest = null
+        }
+    }
 
     TrackWindowBlur()
     // Space taken at the bottom by the floating bar and by the system one, so the end of a list clears both.
