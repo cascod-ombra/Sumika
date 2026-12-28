@@ -155,6 +155,7 @@ fun ExploreScreen(
     val list = rememberLazyListState()
     val field = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     var typing by remember { mutableStateOf(false) }
 
     // Opened from Home: a title to search everywhere, a source to browse, or the field ready to type.
@@ -175,7 +176,7 @@ fun ExploreScreen(
         if (!wantsField) return@LaunchedEffect
         list.requestScrollToItem(0)
         try {
-            focusWhenReady(field, keyboard)
+            focusWhenReady(field, keyboard, lifecycle)
         } finally {
             typing = false
         }

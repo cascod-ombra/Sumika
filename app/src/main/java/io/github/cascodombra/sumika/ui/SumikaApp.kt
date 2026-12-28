@@ -222,11 +222,13 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
         if (mode == ContentMode.ANIME) AnimeNav.pendingTyping = true else exploreRequest = ExploreRequest.Type
         tab = Tab.EXPLORE
     }
-    // Left before Explore was there to answer: it must not open the keyboard on a later visit.
+    // Left before Explore was there to answer: it must not open the keyboard on a later visit, nor leave it over another tab.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(tab) {
         if (tab != Tab.EXPLORE) {
             AnimeNav.pendingTyping = false
             if (exploreRequest == ExploreRequest.Type) exploreRequest = null
+            keyboard?.hide()
         }
     }
 
