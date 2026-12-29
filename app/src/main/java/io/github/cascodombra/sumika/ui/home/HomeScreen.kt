@@ -2,6 +2,11 @@ package io.github.cascodombra.sumika.ui.home
 
 import io.github.cascodombra.sumika.data.info
 import io.github.cascodombra.sumika.ui.common.Refreshable
+import io.github.cascodombra.sumika.ui.common.UnderHeader
+import io.github.cascodombra.sumika.designsystem.components.LocalButtonGlass
+import io.github.cascodombra.sumika.designsystem.components.sumikaGlass
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
@@ -143,9 +148,12 @@ fun MangaHome(
     val pick = remember(visibleRows) { dailyPick(visibleRows.orEmpty()) }
 
 
-    Refreshable(HomeRefresh.manga.running, onRefresh = { HomeRefresh.manga.ask() }) {
-    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
-        item { header() }
+    val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    UnderHeader(header, { scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset }) {
+    Refreshable(HomeRefresh.manga.running, onRefresh = { HomeRefresh.manga.ask() }, top = HomeHeaderHeight) {
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
+        // The header stays above the list: this is the room it takes, so at rest nothing is under it.
+        item { Spacer(Modifier.height(HomeHeaderHeight)) }
         val list = visibleHistory.orEmpty()
         val cont = list.firstOrNull()
         for (row in shownRows) when (row) {
@@ -295,6 +303,7 @@ fun MangaHome(
         }
     }
     }
+    }
 }
 
 @Composable
@@ -344,17 +353,19 @@ fun HomeHeader(onSearch: () -> Unit, switch: @Composable () -> Unit) {
     val searchLabel = stringResource(R.string.explore_search_hint)
     val screen = LocalConfiguration.current
     val centred = screen.screenWidthDp - 44 - HomeHeaderSide.value * 2 >= SWITCH_TEXT_DP * screen.fontScale
+    val fade = io.github.cascodombra.sumika.designsystem.components.LocalHeaderFade.current
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).height(HomeHeaderHeight - 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(if (centred) HomeHeaderSide else HomeHeaderNarrowSide), contentAlignment = Alignment.CenterStart) { SumikaLogo(34.dp) }
+        Box(Modifier.width(if (centred) HomeHeaderSide else HomeHeaderNarrowSide).graphicsLayer { alpha = fade() }, contentAlignment = Alignment.CenterStart) { SumikaLogo(34.dp) }
         Box(Modifier.weight(1f).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
             when (val choice = HomePrefs.rememberSwitch()) {
                 HomeSwitch.BOTH -> switch()
                 else -> Text(
                     stringResource(when (choice.only) { ContentMode.MANGA -> R.string.mode_manga; ContentMode.ANIME -> R.string.mode_anime; null -> R.string.tab_home }),
                     color = SumikaColors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.graphicsLayer { alpha = fade() },
                 )
             }
         }
@@ -369,15 +380,18 @@ fun HomeHeader(onSearch: () -> Unit, switch: @Composable () -> Unit) {
     }
 }
 
-/** A round button of the Home header; the finger has the whole 46 dp. */
+/** A round glass button of the Home header, filled with the accent while [on]; the finger has the whole 46 dp. */
 @Composable
 private fun HeaderCircle(icon: ImageVector, on: Boolean, action: Modifier) {
     Box(Modifier.size(46.dp).clip(CircleShape).then(action), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.size(42.dp).clip(CircleShape).background(if (on) SumikaColors.accent else SumikaColors.cardSurface),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = if (on) SumikaColors.onAccent else SumikaColors.textSecondary, modifier = Modifier.size(23.dp))
+        // Solid while on: where nothing can be blurred the glass is a card colour, and the state must still show.
+        val surface = if (on) {
+            Modifier.clip(CircleShape).background(SumikaColors.accent)
+        } else {
+            Modifier.sumikaGlass(LocalButtonGlass.current, CircleShape, elevation = 0.dp, blur = 14.dp)
+        }
+        Box(Modifier.size(42.dp).then(surface), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = if (on) SumikaColors.onAccent else SumikaColors.textPrimary, modifier = Modifier.size(23.dp))
         }
     }
 }

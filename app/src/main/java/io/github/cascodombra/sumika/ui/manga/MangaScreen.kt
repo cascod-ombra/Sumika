@@ -266,11 +266,18 @@ fun MangaScreen(
     androidx.activity.compose.BackHandler(selecting) { endSelection() }
 
     val listGlass = rememberHazeState()
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val openLabel = stringResource(if (continueWith != null && continueWith.lastReadAt > 0 && !continueWith.read) R.string.series_continue else R.string.series_start_reading)
+    // Item 1 ends with the open button: once it has gone up, the same button floats at the bottom.
+    val passed = io.github.cascodombra.sumika.ui.common.rememberPassed(list, 1, steadyStatusBarHeight())
+    val floating = remember(mangaId) { androidx.compose.animation.core.MutableTransitionState(false) }
+    floating.targetState = passed && !selecting && continueWith != null
     Box(Modifier.fillMaxSize()) {
     Refreshable(refreshing, onRefresh = { refreshTick++ }, enabled = !selecting, top = steadyStatusBarHeight()) {
     LazyColumn(
-        Modifier.fillMaxSize().then(if (selecting) Modifier.hazeSource(listGlass) else Modifier).background(SumikaColors.background),
-        contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else 24.dp),
+        Modifier.fillMaxSize().then(if (selecting || floating.currentState || floating.targetState) Modifier.hazeSource(listGlass) else Modifier).background(SumikaColors.background),
+        state = list,
+        contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else if (continueWith != null) io.github.cascodombra.sumika.ui.common.FloatingOpenSpace else 24.dp),
     ) {
         item {
             Header(
@@ -311,6 +318,7 @@ fun MangaScreen(
                 accent = accent,
                 onAccent = onAccent,
                 continueWith = continueWith,
+                openLabel = openLabel,
                 onFavorite = {
                     scope.launch {
                         if (m.favorite) {
@@ -426,6 +434,12 @@ fun MangaScreen(
         }
     }
     }
+    io.github.cascodombra.sumika.ui.common.StatusVeil(passed)
+    io.github.cascodombra.sumika.ui.common.FloatingOpen(
+        state = floating, glass = listGlass, icon = SumikaIcons.Book, label = openLabel, accent = accent,
+        onClick = { continueWith?.let { onRead(it.id) } },
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarInset.current + 8.dp),
+    )
     io.github.cascodombra.sumika.ui.common.SelectionBar(
         glass = listGlass,
         visible = selecting,
@@ -828,6 +842,7 @@ private fun InfoRow(
     accent: Color,
     onAccent: Color,
     continueWith: ChapterEntity?,
+    openLabel: String,
     onFavorite: () -> Unit,
     onRead: () -> Unit,
 ) {
@@ -838,7 +853,7 @@ private fun InfoRow(
         Spacer(Modifier.height(12.dp))
         io.github.cascodombra.sumika.ui.common.SeriesActions(
             icon = SumikaIcons.Book,
-            label = stringResource(if (continueWith != null && continueWith.lastReadAt > 0 && !continueWith.read) R.string.series_continue else R.string.series_start_reading),
+            label = openLabel,
             item = continueWith?.name,
             accent = accent, onAccent = onAccent,
             favorite = manga.favorite,

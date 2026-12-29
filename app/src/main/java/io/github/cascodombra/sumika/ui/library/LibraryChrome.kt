@@ -27,7 +27,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.cascodombra.sumika.designsystem.components.GlassButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,7 +70,7 @@ fun RowScope.LibraryActions(
     var arrange by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     if (search != null) LibrarySearchButton(search)
-    IconButton(onClick = { arrange = true }) {
+    GlassButton(onClick = { arrange = true }) {
         BadgedBox(badge = { if (filter != 0) Badge(containerColor = SumikaColors.accent) }) {
             Icon(SumikaIcons.Filter, stringResource(R.string.library_arrange), tint = SumikaColors.textPrimary)
         }
@@ -96,7 +96,7 @@ fun RowScope.LibraryActions(
         }
     }
     Box {
-        IconButton(onClick = { moreMenu = true }) {
+        GlassButton(onClick = { moreMenu = true }) {
             if (running) {
                 CircularProgressIndicator(color = SumikaColors.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
             } else {

@@ -238,9 +238,13 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
     val upcoming = rememberUpcoming(inLibrary, HomeRow.SOON in shownRows, refresh.tick) { block -> refresh.track { block() } }
     val soon = remember(upcoming) { soonForHome(upcoming).isNotEmpty() }
 
-    Refreshable(io.github.cascodombra.sumika.ui.home.HomeRefresh.anime.running, onRefresh = { io.github.cascodombra.sumika.ui.home.HomeRefresh.anime.ask() }) {
-    LazyColumn(contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
-        item { header() }
+    val headerSpace = io.github.cascodombra.sumika.ui.home.HomeHeaderHeight
+    val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    io.github.cascodombra.sumika.ui.common.UnderHeader(header, { scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset }) {
+    Refreshable(io.github.cascodombra.sumika.ui.home.HomeRefresh.anime.running, onRefresh = { io.github.cascodombra.sumika.ui.home.HomeRefresh.anime.ask() }, top = headerSpace) {
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = LocalBarInset.current + 24.dp)) {
+        // The header stays above the list: this is the room it takes, so at rest nothing is under it.
+        item { Spacer(Modifier.height(headerSpace)) }
         val list = visibleHistory.orEmpty()
         val cont = list.firstOrNull()
         for (row in shownRows) when (row) {
@@ -394,6 +398,7 @@ fun AnimeHome(header: @Composable () -> Unit, onOpenExplore: () -> Unit) {
         }
     }
     }
+    }
 }
 
 @Composable
@@ -538,16 +543,11 @@ fun AnimeLibrary() {
             }
         }
     }
-    Refreshable(progress.running, onRefresh = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }, enabled = !visibleRows.isNullOrEmpty(), long = true) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(108.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            ScreenHeader(stringResource(R.string.tab_library), modifier = Modifier.bleed(16.dp)) {
+    val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    // The search button stays on screen: the field it opens is at the top of the list.
+    LaunchedEffect(search.typing) { if (search.typing) grid.scrollToItem(0) }
+    io.github.cascodombra.sumika.ui.common.UnderHeader(scroll = { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }, header = {
+            ScreenHeader(stringResource(R.string.tab_library), modifier = Modifier.padding(end = 9.dp)) {
                 LibraryActions(
                     filters = AnimeFilter.entries.map { stringResource(it.label) },
                     filter = filter.ordinal,
@@ -568,7 +568,18 @@ fun AnimeLibrary() {
                     search = search.takeIf { !visibleRows.isNullOrEmpty() || it.open },
                 )
             }
-        }
+    }) {
+    Refreshable(progress.running, onRefresh = { scope.launch { engine.updater.run(AppPrefs.skipCompleted(context)) } }, enabled = !visibleRows.isNullOrEmpty(), long = true, top = io.github.cascodombra.sumika.designsystem.components.ScreenHeaderSpace) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(108.dp),
+        state = grid,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        // Room for the header, which stays above the list.
+        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(io.github.cascodombra.sumika.designsystem.components.ScreenHeaderSpace)) }
         if (search.open) item(key = "search", span = { GridItemSpan(maxLineSpan) }) { LibrarySearchField(search) }
         // With a key, so opening the search above does not lose how far the chips were scrolled.
         item(key = "categories", span = { GridItemSpan(maxLineSpan) }) {
@@ -608,6 +619,7 @@ fun AnimeLibrary() {
                 onLongClick = { categoriesFor = row.anime.id },
             ) { AnimeNav.openAnime = row.anime.id }
         }
+    }
     }
     }
     if (bulkMigrating) AnimeBulkMigrate(visibleRows.orEmpty()) { bulkMigrating = false }
@@ -1307,11 +1319,18 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         }
     }
     val listGlass = rememberHazeState()
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val openLabel = stringResource(if (next != null && next.lastWatchedAt > 0 && !next.seen) R.string.series_continue else R.string.series_start_watching)
+    // Item 1 ends with the open button: once it has gone up, the same button floats at the bottom.
+    val passed = io.github.cascodombra.sumika.ui.common.rememberPassed(list, 1, steadyStatusBarHeight())
+    val floating = remember(animeId) { androidx.compose.animation.core.MutableTransitionState(false) }
+    floating.targetState = passed && !selecting && next != null
     Box(Modifier.fillMaxSize()) {
     Refreshable(refreshing, onRefresh = { refreshTick++ }, enabled = !selecting, top = steadyStatusBarHeight()) {
     LazyColumn(
-        Modifier.fillMaxSize().then(if (selecting) Modifier.hazeSource(listGlass) else Modifier).background(SumikaColors.background),
-        contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else 24.dp),
+        Modifier.fillMaxSize().then(if (selecting || floating.currentState || floating.targetState) Modifier.hazeSource(listGlass) else Modifier).background(SumikaColors.background),
+        state = list,
+        contentPadding = PaddingValues(bottom = LocalBarInset.current + if (selecting) 170.dp else if (next != null) io.github.cascodombra.sumika.ui.common.FloatingOpenSpace else 24.dp),
     ) {
         item {
             val cover = remember(effective, coverStamp) { effective?.let { animeCoverRequest(context, source, it) } }
@@ -1379,7 +1398,7 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
                 Spacer(Modifier.height(12.dp))
                 io.github.cascodombra.sumika.ui.common.SeriesActions(
                     icon = SumikaIcons.Play,
-                    label = stringResource(if (next != null && next.lastWatchedAt > 0 && !next.seen) R.string.series_continue else R.string.series_start_watching),
+                    label = openLabel,
                     item = next?.name,
                     accent = accent, onAccent = onAccent,
                     favorite = a.favorite,
@@ -1482,6 +1501,12 @@ private fun AnimeDetail(animeId: Long, onGlobalSearch: (String) -> Unit, onTag: 
         }
     }
     }
+    io.github.cascodombra.sumika.ui.common.StatusVeil(passed)
+    io.github.cascodombra.sumika.ui.common.FloatingOpen(
+        state = floating, glass = listGlass, icon = SumikaIcons.Play, label = openLabel, accent = accent,
+        onClick = { next?.let { AnimeNav.play(animeEngine, it.id) } },
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarInset.current + 8.dp),
+    )
     io.github.cascodombra.sumika.ui.common.SelectionBar(
         glass = listGlass,
         visible = selecting,

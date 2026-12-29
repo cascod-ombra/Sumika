@@ -34,16 +34,21 @@ import androidx.compose.ui.unit.sp
 import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 
 /**
- * Two-or-more option switch: a dark track with an accent thumb that slides (spring) under the chosen
- * label. Used for Manga | Anime in the Home header.
+ * Two-or-more option switch: a track with an accent thumb that slides (spring) under the chosen
+ * label. The track is glass over a header ([LocalButtonGlass]), a flat colour anywhere else.
+ * Used for Manga | Anime in the Home header.
  */
 @Composable
 fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val glass = LocalButtonGlass.current
+    val track = MaterialTheme.colorScheme.surfaceVariant
     BoxWithConstraints(
         modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .then(
+                if (glass != null) Modifier.sumikaGlass(glass, RoundedCornerShape(50), elevation = 0.dp, blur = 14.dp)
+                else Modifier.clip(RoundedCornerShape(50)).background(track),
+            )
             .padding(3.dp),
     ) {
         val segment = maxWidth / options.size

@@ -6,7 +6,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.cascodombra.sumika.designsystem.components.GlassButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -74,9 +74,9 @@ fun rememberLibrarySearch(): LibrarySearch {
 /** The icon of the header, on a soft disc while the field is open. */
 @Composable
 internal fun LibrarySearchButton(search: LibrarySearch) {
-    IconButton(onClick = search::toggle) {
+    GlassButton(onClick = search::toggle) {
         Box(
-            Modifier.size(40.dp).background(if (search.open) SumikaColors.elevatedSurface else Color.Transparent, CircleShape),
+            Modifier.size(42.dp).background(if (search.open) SumikaColors.elevatedSurface else Color.Transparent, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(

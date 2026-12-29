@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -45,14 +46,21 @@ import io.github.cascodombra.sumika.designsystem.theme.SumikaColors
 /** Spazio occupato in basso dalla barra delle schede: le liste lo aggiungono in fondo. */
 val LocalBarInset = compositionLocalOf { 0.dp }
 
+/** How visible the title of a pinned header is: it leaves as the page scrolls under it, only the glass stays. */
+val LocalHeaderFade = compositionLocalOf<() -> Float> { { 1f } }
+
 /** Height of every page header, so the title never jumps from one page to the next. */
 private val HeaderHeight = 56.dp
+
+/** Room a [ScreenHeader] takes, its margin included: what a list under a pinned one leaves free. */
+val ScreenHeaderSpace = HeaderHeight + 8.dp
 
 /** Intestazione delle schede principali: titolo grande a sinistra, azioni a destra. Uguale in tutte le schede. */
 @Composable
 fun ScreenHeader(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
+    val fade = LocalHeaderFade.current
     Row(
-        modifier.fillMaxWidth().padding(top = 8.dp).height(HeaderHeight).padding(start = 16.dp, end = 4.dp),
+        modifier.fillMaxWidth().padding(top = ScreenHeaderSpace - HeaderHeight).height(HeaderHeight).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -63,7 +71,7 @@ fun ScreenHeader(title: String, modifier: Modifier = Modifier, actions: @Composa
             letterSpacing = (-0.4).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).graphicsLayer { alpha = fade() },
         )
         actions()
     }

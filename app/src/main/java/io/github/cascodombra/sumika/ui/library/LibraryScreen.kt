@@ -3,6 +3,9 @@ package io.github.cascodombra.sumika.ui.library
 import androidx.compose.foundation.layout.height
 import io.github.cascodombra.sumika.data.info
 import io.github.cascodombra.sumika.ui.common.Refreshable
+import io.github.cascodombra.sumika.ui.common.UnderHeader
+import io.github.cascodombra.sumika.designsystem.components.ScreenHeaderSpace
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -203,16 +206,11 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
             }
         }
     }
-    Refreshable(progress.running, onRefresh = { scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) } }, enabled = !visibleRows.isNullOrEmpty(), long = true) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(108.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            ScreenHeader(stringResource(R.string.tab_library), modifier = Modifier.bleed(16.dp)) {
+    val grid = rememberLazyGridState()
+    // The search button stays on screen: the field it opens is at the top of the list.
+    LaunchedEffect(search.typing) { if (search.typing) grid.scrollToItem(0) }
+    UnderHeader(scroll = { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }, header = {
+            ScreenHeader(stringResource(R.string.tab_library), modifier = Modifier.padding(end = 9.dp)) {
                 LibraryActions(
                     filters = LibraryFilter.entries.map { stringResource(it.label) },
                     filter = filter.ordinal,
@@ -234,7 +232,18 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                     search = search.takeIf { !visibleRows.isNullOrEmpty() || it.open },
                 )
             }
-        }
+    }) {
+    Refreshable(progress.running, onRefresh = { scope.launch { app.libraryUpdater.run(AppPrefs.skipCompleted(context)) } }, enabled = !visibleRows.isNullOrEmpty(), long = true, top = ScreenHeaderSpace) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(108.dp),
+        state = grid,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBarInset.current + 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        // Room for the header, which stays above the list.
+        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(ScreenHeaderSpace)) }
         if (search.open) item(key = "search", span = { GridItemSpan(maxLineSpan) }) { LibrarySearchField(search) }
         // With a key, so opening the search above does not lose how far the chips were scrolled.
         item(key = "categories", span = { GridItemSpan(maxLineSpan) }) {
@@ -274,6 +283,7 @@ fun LibraryScreen(onOpenManga: (Long) -> Unit, onPage: (LibraryPage) -> Unit) {
                 onLongClick = { categoriesFor = r.manga.id },
             ) { onOpenManga(r.manga.id) }
         }
+    }
     }
     }
     if (newCategory) {

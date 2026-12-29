@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.designsystem.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -79,7 +80,7 @@ val GlassDark: GlassLook get() = ThemeState.darkPalette.let { p -> looks.getOrPu
 /** What floating glass blurs: the page under it. Null where there is no page to blur (inside a sheet or a dialog). */
 val LocalGlassSource = compositionLocalOf<HazeState?> { null }
 
-/** What round buttons over a header picture blur: that picture. The page under them would include the buttons themselves. */
+/** What the buttons of a header blur: the picture or the page under them. The source of the tab bar would include the buttons themselves. */
 val LocalButtonGlass = compositionLocalOf<HazeState?> { null }
 
 /**
@@ -114,6 +115,16 @@ fun Modifier.sumikaGlass(
     .drawWithContent { drawRect(look.sheen); drawContent() }
     .border(0.8.dp, look.rim, shape)
 
+/**
+ * Glass for a control that sits on the page itself, with nothing behind it to blur: a see-through [tint],
+ * the light from the top and the thin bright rim of [sumikaGlass].
+ */
+fun Modifier.tintedGlass(shape: Shape, tint: Color): Modifier = this
+    .clip(shape)
+    .background(tint)
+    .drawWithContent { drawRect(Glass.sheen); drawContent() }
+    .border(0.8.dp, Glass.rim, shape)
+
 /** Round glass button that floats over a picture or a page (back, refresh, menu). 48 dp to touch. */
 @Composable
 fun GlassIconButton(
@@ -125,10 +136,24 @@ fun GlassIconButton(
     tint: Color = ThemeState.palette.textPrimary,
     onClick: () -> Unit,
 ) {
+    GlassButton(onClick, modifier, source, look) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+    }
+}
+
+/** [GlassIconButton] with anything inside it: an icon with its dot, a wheel. */
+@Composable
+fun GlassButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    source: HazeState? = LocalButtonGlass.current,
+    look: GlassLook = Glass,
+    content: @Composable () -> Unit,
+) {
     Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
         IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
             Box(Modifier.size(42.dp).sumikaGlass(source, CircleShape, look, elevation = 0.dp, blur = 14.dp), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+                content()
             }
         }
     }

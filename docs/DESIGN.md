@@ -12,6 +12,10 @@ rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core
   In Home: logo, the Manga/Anime switch in the exact centre, search (opens Explore ready to type) and
   incognito (accent only while on).
   Settings › Home can replace the switch with a plain title, and choose and order the rows of each side.
+- **Home and Library keep their header** (`UnderHeader`): the page scrolls under it. The logo and the title fade away as
+  it does, so only the glass floats over the covers; a light veil softens the top edge, also on a series page (`StatusVeil`). Search, incognito, filter, ⋮ and the Manga | Anime switch are glass; incognito is
+  solid accent while on. A list leaves the header's height free at its top, so at rest nothing is behind it, and
+  the pull-to-refresh wheel comes out below it.
 - **Continue** is the largest thing in Home: the whole cover, how far along it is, and a button that says what a
   tap does. A finished chapter or episode is never opened again from there: it leads to the series page.
 - **What is new** has one cover per series, with how many are waiting, and leaves out what was read or watched.
@@ -26,7 +30,9 @@ rewritten: Hybris is GPL-3.0, Sumika Apache-2.0. Everything below lives in `core
 - **Settings**: three groups of cards (Reading, Library and data, App). Every choice is a row with its
   current value; tapping it opens a glass sheet (`SettingRows.kt`). No rows of chips cut at the edge.
 - **Series page**: the blurred cover stays behind the header, under a veil in the page colour. One wide
-  button names the chapter or episode it opens; next to it the library heart and tracking.
+  button names the chapter or episode it opens; next to it the library heart and tracking. Once it has scrolled
+  out of sight a glass pill with the same words and action floats above the tab bar (`FloatingOpen`); never
+  during a selection, and the list ends above it.
 - **Destructive actions** use the danger colour, stay away from harmless ones and ask first.
 - **Reader and player** are always dark (`SumikaDarkTheme`), whatever the theme.
 - **Sharper picture** (player) is off by default. When it does less than asked it says why under the choice, and
@@ -64,11 +70,15 @@ components that are also used by the reader.
 ## Glass
 
 `Modifier.sumikaGlass`: real blur of what is behind in its own colours, a dense veil in the card colour, a light
-from the top and a thin bright rim. Same recipe as Hybris Android. Used only for what floats: tab bar, menus, sheets, dialogs, round
-buttons over a cover, reader bars, selection bar. Never for cards or rows.
+from the top and a thin bright rim. Same recipe as Hybris Android. Controls on the page itself (the open button of a series page, the
+heart and tracking next to it, the Continue card of Home) use `tintedGlass`: same light and rim, see-through
+colour (on the Continue card the cover's main colour, never the picture), nothing to blur. Blur is used only for what floats: tab bar, menus, sheets, dialogs, round
+buttons over a cover, the buttons and switch of a pinned header, the floating open button, reader bars, selection
+bar. Never for cards or rows.
 
 - A glass element must never sample a source that contains itself: the page is captured by one
-  `hazeSource`, the glass is drawn outside it. Header buttons blur the header picture (`LocalButtonGlass`).
+  `hazeSource`, the glass is drawn outside it. Header buttons blur what is under them, the header picture of a
+  series or the page of Home and Library (`LocalButtonGlass`).
 - Dialogs and sheets are separate windows: the system blurs behind them (Android 12+).
 - Without blur (older phones, battery saver) the pane is almost solid, so text stays readable.
 

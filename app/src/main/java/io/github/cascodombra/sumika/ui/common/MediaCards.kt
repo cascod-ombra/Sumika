@@ -1,5 +1,6 @@
 package io.github.cascodombra.sumika.ui.common
 
+import io.github.cascodombra.sumika.designsystem.components.tintedGlass
 import io.github.cascodombra.sumika.designsystem.components.SumikaIcons
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -168,8 +169,8 @@ fun MediaListRow(
 }
 
 /**
- * The large "Continue" card, first thing in Home: the whole cover on a gradient in the cover's colour (if
- * "Cover colours" is on), title, where you are, how far along it is and a button that says what a tap does.
+ * The large "Continue" card, first thing in Home: the whole cover on a pane of glass in the cover's main
+ * colour (if "Cover colours" is on), title, where you are, how far along it is and a button that says what a tap does.
  * The card is one single target: the button only names it.
  */
 @Composable
@@ -195,7 +196,7 @@ fun ContinueCard(
             .padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(SumikaColors.cardSurface)
-            .background(Brush.linearGradient(listOf(color.copy(alpha = 0.6f), color.copy(alpha = 0.12f))))
+            .tintedGlass(RoundedCornerShape(20.dp), color.copy(alpha = 0.42f))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -218,20 +219,20 @@ fun ContinueCard(
             Column(Modifier.padding(top = 10.dp)) {
                 if (progress != null) {
                     Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(SumikaColors.textPrimary.copy(alpha = 0.2f))) {
-                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(RoundedCornerShape(50)).background(SumikaColors.accent))
+                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(RoundedCornerShape(50)).background(color))
                     }
                     Spacer(Modifier.height(10.dp))
                 }
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(18.dp)).background(SumikaColors.accent).padding(horizontal = 12.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).tintedGlass(RoundedCornerShape(18.dp), color.copy(alpha = 0.45f)).padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (room >= 260) {
-                        Icon(icon, contentDescription = null, tint = SumikaColors.onAccent, modifier = Modifier.size(20.dp))
+                        Icon(icon, contentDescription = null, tint = SumikaColors.textPrimary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(action, color = SumikaColors.onAccent, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(action, color = SumikaColors.textPrimary, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
