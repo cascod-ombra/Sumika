@@ -62,6 +62,7 @@ enum Pick {
 
 pub struct Player {
     turn: u64,
+    incognito: Option<u64>,
     pub manga: Manga,
     chapter: Chapter,
     pub ext: ExtFile,
@@ -316,6 +317,7 @@ impl App {
         let start = start_at(&c) as f64;
         self.player = Some(Player {
             turn,
+            incognito: self.db.session(),
             manga: m,
             chapter: c,
             ext,
@@ -399,9 +401,8 @@ impl App {
     /// short for the next one.
     fn left_video(&mut self, next: Option<i64>) {
         let on = |p: &Player| p.tv.real(p.position) && p.duration > 0.0 && p.position >= p.duration * CREDITS && next.is_some() && next == p.next.as_ref().map(|c| c.id);
-        let seen = self.player.take().filter(|p| p.own.is_some() && (p.ended || on(p)) && next != Some(p.chapter.id)).map(|p| (p.manga.id, p.chapter.id));
-        if let Some((manga, id)) = seen {
-            self.after_saved(manga, id);
+        if let Some(p) = self.player.take().filter(|p| p.own.is_some() && (p.ended || on(p)) && next != Some(p.chapter.id)) {
+            self.after_saved(p.manga.id, p.chapter.id, p.incognito);
         }
     }
 
@@ -796,7 +797,7 @@ impl App {
             return;
         }
         p.saved = (at, seen);
-        let r = self.db.progress(p.manga.id, p.chapter.id, at, p.duration as i64, seen);
+        let r = self.db.progress(p.manga.id, p.chapter.id, at.max(0), p.duration as i64, seen, p.incognito);
         let news = (seen && !p.chapter.read).then_some(p.manga.id);
         p.chapter.read |= seen && matches!(r, Ok(true));
         if self.check(r) == Some(true) && let Some(manga) = news {

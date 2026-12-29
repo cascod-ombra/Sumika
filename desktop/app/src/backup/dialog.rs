@@ -161,7 +161,12 @@ fn merge(db: PathBuf, b: Backup, anime: bool) -> Result<()> {
         a.load_theme();
         a.default_mode = mode;
         a.ui.global::<Backend>().set_default_mode(mode.index());
-        a.present_library(library, recent);
+        // The worker has a separate connection, without the private shelf.
+        if a.db.session().is_some() {
+            a.load_library();
+        } else {
+            a.present_library(library, recent);
+        }
         a.backup_status("Backup restored", &detail, false);
     });
     Ok(())

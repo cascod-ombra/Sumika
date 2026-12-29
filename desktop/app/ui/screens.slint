@@ -143,7 +143,27 @@ component FeedLine inherits Rectangle {
             Label { text: root.item.note; color: Theme.muted; font-size: 13px; }
         }
         Mid { horizontal-stretch: 0; IconButton { size: 40px; icon: Icons.info; tint: Theme.muted; label: "Open series"; clicked => { Backend.open-manga(root.item.id); } } }
-        if Backend.library-page == 2: Mid { horizontal-stretch: 0; IconButton { size: 40px; icon: Icons.close; tint: Theme.muted; label: "Remove from history"; clicked => { Backend.forget(root.item.id); } } }
+        if Backend.library-page == 2: Mid {
+            horizontal-stretch: 0;
+            remove := IconButton {
+                size: 40px; icon: Icons.close; tint: Theme.muted; label: "Remove from history";
+                clicked => {
+                    if Backend.incognito { choices.show(); }
+                    else { Backend.forget(root.item.id, false); }
+                }
+                choices := PopupWindow {
+                    x: remove.width - self.width; y: remove.height + 4px; width: 280px; height: 88px;
+                    Rectangle {
+                        border-radius: 18px; background: Theme.sheet; border-width: 1px; border-color: Theme.outline;
+                        VerticalLayout {
+                            padding: 8px;
+                            MenuRow { title: "Remove from history"; picked => { choices.close(); Backend.forget(root.item.id, false); } }
+                            MenuRow { title: Backend.anime ? "Also mark all as unwatched" : "Also mark all as unread"; picked => { choices.close(); Backend.forget(root.item.id, true); } }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -162,6 +182,10 @@ component FeedScreen inherits VerticalLayout {
             Rectangle { x: 0; width: parent.width * Backend.check-part; border-radius: 2px; background: Theme.accent; }
         }
         if Backend.check-failed != "": Text { text: Backend.check-failed; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+    }
+    if !root.news && Backend.incognito: HorizontalLayout {
+        padding-left: 32px; padding-right: 32px; padding-bottom: 12px;
+        Text { text: "Incognito session: only what you open now is listed here. It disappears when you turn incognito off or close Sumika."; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
     }
     if Backend.feed.length == 0: Notice {
         vertical-stretch: 1;
@@ -501,6 +525,16 @@ export component ExploreScreen inherits VerticalLayout {
             padding-left: 32px; padding-right: 32px; padding-bottom: 14px; spacing: 12px;
             Field { hint: "Search extensions"; horizontal-stretch: 1; edited(t) => { Backend.ext-search(t); } }
             if LangUi.offers-many: LanguageButton { offers: true; KeyAction { activate => { LangUi.show(true); } } }
+            // Extensions for adults stay out of what can be installed until asked for; installed ones always show.
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Button {
+                    text: "Show 18+"; primary: Backend.ext-nsfw; icon: Backend.ext-nsfw ? Icons.done : { };
+                    clicked => { Backend.show-nsfw(!Backend.ext-nsfw); }
+                    KeyAction { activate => { Backend.show-nsfw(!Backend.ext-nsfw); } }
+                }
+            }
         }
         if Backend.ext-error != "": HorizontalLayout {
             padding-left: 32px; padding-right: 32px; padding-bottom: 14px; spacing: 12px;

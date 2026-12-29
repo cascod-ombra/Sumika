@@ -118,7 +118,7 @@ fn sign_in_comes_back_only_as_expected() {
 
 #[test]
 fn a_page_cannot_answer_for_another() {
-    let start = Api { service: Service::Mal, db: Default::default(), at: None }.sign_in("st", "ve");
+    let start = Api { cancel: Default::default(), service: Service::Mal, db: Default::default(), at: None }.sign_in("st", "ve");
     let ok = |url: &str| signin::answers(Service::Mal, &start, url);
     assert!(ok("sumika://mal-auth?code=x&state=st") && ok("sumika://mal-auth?error=access_denied&state=st"));
     for bad in ["sumika://mal-auth?code=x", "sumika://mal-auth?code=x&state=", "sumika://mal-auth?code=x&state=other", "sumika://x", "sumika:", "sumika://anilist-auth#access_token=x&state=st", "https://mal-auth?code=x&state=st"] {
@@ -146,7 +146,7 @@ fn linked_series_are_not_forgotten() {
 fn nothing_of_an_account_stays_in_the_file() {
     for sizes in [[2100, 2132, 2100], [4500, 4600, 4500], [600, 700, 5000]] {
         let (dir, d) = library(1);
-        let api = Api { service: Service::Mal, db: dir.path().join("library.db"), at: None };
+        let api = Api { cancel: Default::default(), service: Service::Mal, db: dir.path().join("library.db"), at: None };
         let secret = |i: usize| [b"PIECE".to_vec(), vec![b'0' + i as u8; sizes[i]], b"PIECE".to_vec()].concat();
         store::connect(d.raw(), Service::AniList, 1, "Neighbour", &[7; 1500]).unwrap();
         store::connect(d.raw(), Service::Mal, 4, "Mal", &secret(0)).unwrap();
@@ -163,7 +163,7 @@ fn nothing_of_an_account_stays_in_the_file() {
 
 #[test]
 fn pages_open_at_the_services() {
-    let a = |s| Api { service: s, db: Default::default(), at: None }.sign_in("st", "ve");
+    let a = |s| Api { cancel: Default::default(), service: s, db: Default::default(), at: None }.sign_in("st", "ve");
     assert_eq!(a(Service::AniList), "https://anilist.co/api/v2/oauth/authorize?client_id=60859&response_type=token&state=st");
     assert_eq!(
         a(Service::Mal),
@@ -373,7 +373,7 @@ fn talks_to_myanimelist() {
     let (dir, d) = library(10);
     let db = dir.path().join("library.db");
     let far = now() + 3_600_000;
-    let api = |at| Api { service: Service::Mal, db: db.clone(), at: Some(at) };
+    let api = |at| Api { cancel: Default::default(), service: Service::Mal, db: db.clone(), at: Some(at) };
     let entry = |n| json!({ "id": 5, "num_chapters": 10, "my_list_status": { "status": "reading", "num_chapters_read": n, "score": 8 } }).to_string();
     let fresh = json!({ "access_token": "SECRET-two", "refresh_token": "SECRET-more", "expires_in": 3600 }).to_string();
     let read_token = || Session::unseal(&secret_of(d.raw(), Service::Mal).unwrap().unwrap().1.unwrap()).unwrap().token;
@@ -453,7 +453,7 @@ fn talks_to_myanimelist() {
 fn talks_to_anilist() {
     let (dir, d) = library(10);
     let db = dir.path().join("library.db");
-    let api = |at| Api { service: Service::AniList, db: db.clone(), at: Some(at) };
+    let api = |at| Api { cancel: Default::default(), service: Service::AniList, db: db.clone(), at: Some(at) };
     let link = Link { service: Service::AniList, status: "CURRENT".into(), ..book() };
     connect(&d, Service::AniList, 4, i64::MAX);
 

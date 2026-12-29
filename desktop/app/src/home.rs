@@ -205,7 +205,6 @@ impl App {
         } else {
             self.ask_home();
         }
-        self.show_home();
     }
 
     fn favourites(&self) -> Vec<crate::db::Source> {
@@ -266,7 +265,7 @@ impl App {
 
         let side = usize::from(anime);
         if let Some((_, lists)) = &self.home.lists[side] {
-            if self.db.quiet {
+            if self.db.session().is_some() {
                 all.push(Section::new("trending", say("Trending manga", "Trending anime"), false, lists.trending.iter().take(20).map(title).collect()));
             } else {
                 let taste = self.db.interests(anime).unwrap_or_default();
@@ -470,7 +469,7 @@ impl App {
     }
 
     fn ask_near(&mut self, side: usize) {
-        if self.db.quiet {
+        if self.db.session().is_some() {
             return;
         }
         let seeds = discover::seeds(&self.db.interests(side == 1).unwrap_or_default());

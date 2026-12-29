@@ -384,8 +384,8 @@ mod tests {
         d.set_favorite(a, true).unwrap();
         d.set_mode(a, 2).unwrap();
         let c = d.chapters(a).unwrap();
-        d.progress(a, c[2].id, 9, 10, true).unwrap();
-        d.progress(a, c[1].id, 5, 10, false).unwrap();
+        d.progress(a, c[2].id, 9, 10, true, None).unwrap();
+        d.progress(a, c[1].id, 5, 10, false, None).unwrap();
         d.raw().execute("UPDATE manga SET added=77 WHERE id=?1", [a]).unwrap();
         let shelf = d.add_category(false, "Mine").unwrap();
         d.set_categories(a, &[shelf].into()).unwrap();
@@ -485,7 +485,7 @@ mod tests {
         let a = library(&mut d, "1", &["one"]);
         let b = library(&mut d, "2", &["alpha", "beta"]);
         d.set_favorite(a, true).unwrap();
-        d.progress(a, d.chapters(a).unwrap()[0].id, 3, 9, true).unwrap();
+        d.progress(a, d.chapters(a).unwrap()[0].id, 3, 9, true, None).unwrap();
         d.move_series(a, b, Carry::default()).unwrap();
         assert!(d.chapters(b).unwrap().iter().all(|c| !c.read));
         assert_eq!(d.history(false, 9).unwrap()[0].manga.id, a);

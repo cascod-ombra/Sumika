@@ -152,7 +152,7 @@ export global Backend {
     in property <string> check-failed;
     callback check-library();
     callback stop-check();
-    callback forget(int);
+    callback forget(int, bool);
     in property <int> check-every;
     in property <bool> check-both;
     in property <bool> check-completed;
@@ -193,6 +193,8 @@ export global Backend {
     // The results of the search are on screen again.
     callback find-seen();
     callback ext-search(string);
+    in property <bool> ext-nsfw;
+    callback show-nsfw(bool);
     callback install(string);
     callback uninstall(string);
     in property <int> ext-updates;
@@ -357,6 +359,7 @@ export global Backend {
     in property <string> about-error;
     callback open-notices();
     callback pick-theme(int);
+    callback pick-glass-style(int);
     callback pick-default-mode(int);
     callback clear-cache();
 }

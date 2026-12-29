@@ -1,7 +1,8 @@
 import { Drawing } from "icons.slint";
 
 // The six palettes of the Android app (SumikaTheme.kt), by hand and not computed from an accent, and Glass:
-// clear panes over a soft picture made from a cover (`glass.rs`), which also gives the accent.
+// clear panes over a soft picture made from a cover (`glass.rs`), which also gives the accent. Dusk is the same
+// glass over one quiet blue of ours, whatever is being read.
 export global Theme {
     in-out property <int> picked: 6;
     // Dark theme at night and light theme by day, as Windows says: the two are chosen together.
@@ -11,17 +12,19 @@ export global Theme {
     in property <bool> system-dark: true;
     out property <int> choice: !follow ? picked : system-dark ? dark-pick : light-pick;
     out property <bool> light: choice >= 3 && choice <= 5;
-    out property <bool> glass: choice == 6;
+    out property <bool> glass: choice >= 6;
+    // What Glass makes of a cover: 0 two lights, 1 a gradient.
+    in property <int> glass-style;
     // The picture behind the window and the colour of what is lit, both from the same cover.
     in property <image> backdrop;
     in property <bool> has-backdrop;
     in property <color> glow: #b9c0ff;
-    out property <color> background: [#18181a, #0b1220, #160f1b, #ffffff, #f8dfe0, #ddebdd, #17171e][choice];
-    out property <color> card: [#262629, #141f33, #231829, #f1f1f4, #fdefef, #eff7ee, #ffffff18][choice];
-    out property <color> elevated: [#3a3a3f, #23324e, #38283f, #dedee4, #e9bfc3, #bfd6c1, #ffffff2b][choice];
-    out property <color> text: [#ffffff, #eef3fc, #f7f0fa, #111114, #37131e, #13271b, #ffffff][choice];
-    out property <color> muted: [#aeaeb5, #a0aec8, #b7a7c2, #5e5e66, #74404d, #445c4c, #ffffffd9][choice];
-    out property <color> accent: [#ffffff, #8fb8ff, #e3a6f5, #111114, #a3183f, #1c613c, root.glow][choice];
+    out property <color> background: [#18181a, #0b1220, #160f1b, #ffffff, #f8dfe0, #ddebdd, #17171e, #17171e][choice];
+    out property <color> card: [#262629, #141f33, #231829, #f1f1f4, #fdefef, #eff7ee, #ffffff18, #ffffff18][choice];
+    out property <color> elevated: [#3a3a3f, #23324e, #38283f, #dedee4, #e9bfc3, #bfd6c1, #ffffff2b, #ffffff2b][choice];
+    out property <color> text: [#ffffff, #eef3fc, #f7f0fa, #111114, #37131e, #13271b, #ffffff, #ffffff][choice];
+    out property <color> muted: [#aeaeb5, #a0aec8, #b7a7c2, #5e5e66, #74404d, #445c4c, #ffffffd9, #ffffffd9][choice];
+    out property <color> accent: [#ffffff, #8fb8ff, #e3a6f5, #111114, #a3183f, #1c613c, root.glow, root.glow][choice];
     out property <color> on-accent: light ? #ffffff : glass ? #17140f : background;
     out property <color> surface: glass ? #ffffff14 : background.mix(card, 50%);
     out property <color> outline: glass ? #ffffff2e : elevated.mix(text, 88%);

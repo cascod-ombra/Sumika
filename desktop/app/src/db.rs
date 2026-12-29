@@ -125,9 +125,22 @@ pub struct Download {
 
 pub struct Db {
     c: Connection,
-    /// Incognito: what is read or watched is not written.
-    pub quiet: bool,
+    /// The session a reader or player belongs to, even while it is closing.
+    session: Option<u64>,
+    last_session: u64,
 }
+
+// Only the queries behind the pages use this view. Backups and tracking still see
+// the real chapters. A chapter id can be reused after a source refresh.
+const REAL: &str = "CREATE TEMP VIEW IF NOT EXISTS shelf AS SELECT * FROM main.chapter";
+const PRIVATE: &str = "
+CREATE TEMP TABLE marks(id INTEGER PRIMARY KEY, read INTEGER DEFAULT 0, page INTEGER DEFAULT 0,
+    pages INTEGER DEFAULT 0, read_at INTEGER DEFAULT 0);
+CREATE TEMP TRIGGER discard_mark AFTER DELETE ON main.chapter BEGIN DELETE FROM marks WHERE id=old.id; END;
+CREATE TEMP VIEW shelf AS
+    SELECT c.id,c.manga,c.url,c.name,c.scanlator,c.date,c.memo,c.pos,c.gone,c.found,
+           ifnull(p.read,0) read, ifnull(p.page,0) page, ifnull(p.pages,0) pages, ifnull(p.read_at,0) read_at
+    FROM main.chapter c LEFT JOIN marks p ON p.id=c.id;";
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -279,7 +292,32 @@ impl Db {
         if version > VERSION {
             return Err("this library was made by a newer version of Sumika".into());
         }
-        Ok(Db { c, quiet: false })
+        c.execute_batch("PRAGMA temp_store=MEMORY").and_then(|_| c.execute_batch(REAL)).map_err(|e| e.to_string())?;
+        Ok(Db { c, session: None, last_session: 0 })
+    }
+
+    pub fn session(&self) -> Option<u64> {
+        self.session
+    }
+
+    pub fn set_incognito(&mut self, on: bool) -> R<()> {
+        if on == self.session.is_some() {
+            return Ok(());
+        }
+        let t = self.c.transaction()?;
+        t.execute_batch("DROP VIEW temp.shelf")?;
+        if on {
+            t.execute_batch(PRIVATE)?;
+        } else {
+            t.execute_batch("DROP TRIGGER temp.discard_mark; DROP TABLE temp.marks")?;
+            t.execute_batch(REAL)?;
+        }
+        t.commit()?;
+        self.session = on.then(|| {
+            self.last_session += 1;
+            self.last_session
+        });
+        Ok(())
     }
 
     /// For the tables of `tracking`, which has its own questions.
@@ -465,13 +503,13 @@ impl Db {
 
     pub fn chapters(&self, manga: i64) -> R<Vec<Chapter>> {
         let mut s = self.c.prepare(&format!(
-            "SELECT {CHAPTER} FROM chapter c WHERE manga=?1 AND {LISTED} ORDER BY pos"
+            "SELECT {CHAPTER} FROM shelf c WHERE manga=?1 AND {LISTED} ORDER BY pos"
         ))?;
         s.query_map([manga], chapter)?.collect()
     }
 
     pub fn chapter(&self, id: i64) -> R<Option<Chapter>> {
-        self.c.query_row(&format!("SELECT {CHAPTER} FROM chapter c WHERE id=?1"), [id], chapter).optional()
+        self.c.query_row(&format!("SELECT {CHAPTER} FROM shelf c WHERE id=?1"), [id], chapter).optional()
     }
 
     pub fn set_favorite(&self, id: i64, on: bool) -> R<()> {
@@ -489,7 +527,7 @@ impl Db {
              LEFT JOIN (SELECT c.manga, sum(c.read=0) unread, max(c.read_at) last_read, max(c.date) latest,
                 count(*) total, sum(c.found>0 AND c.read=0) fresh,
                 max(EXISTS(SELECT 1 FROM download d WHERE d.chapter=c.id AND d.state=1)) saved
-                FROM chapter c WHERE c.manga IN (SELECT id FROM manga WHERE favorite=1) AND {LISTED} GROUP BY c.manga) n ON n.manga=m.id
+                FROM shelf c WHERE c.manga IN (SELECT id FROM manga WHERE favorite=1) AND {LISTED} GROUP BY c.manga) n ON n.manga=m.id
              WHERE favorite=1 ORDER BY title COLLATE NOCASE"
         ))?;
         s.query_map([], |r| {
@@ -502,7 +540,7 @@ impl Db {
     }
 
     fn feed(&self, at: &str, rest: &str, anime: bool, limit: i64) -> R<Vec<Feed>> {
-        let mut s = self.c.prepare(&format!("SELECT c.manga, c.id, {at} FROM chapter c JOIN manga m ON m.id=c.manga WHERE m.anime=?1 AND {rest} LIMIT ?2"))?;
+        let mut s = self.c.prepare(&format!("SELECT c.manga, c.id, {at} FROM shelf c JOIN manga m ON m.id=c.manga WHERE m.anime=?1 AND {rest} LIMIT ?2"))?;
         let ids: Vec<(i64, i64, i64)> = s.query_map(params![anime, limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<R<_>>()?;
         let mut out = Vec::new();
         for (m, c, at) in ids {
@@ -521,7 +559,7 @@ impl Db {
     /// Of each series with chapters found and not read, the newest one and how many they are.
     pub fn fresh(&self, anime: bool, limit: usize) -> R<Vec<(Feed, usize)>> {
         let mut s = self.c.prepare(&format!(
-            "SELECT c.manga, c.id, c.found FROM chapter c JOIN manga m ON m.id=c.manga
+            "SELECT c.manga, c.id, c.found FROM shelf c JOIN manga m ON m.id=c.manga
              WHERE m.anime=?1 AND m.favorite=1 AND c.found>0 AND c.read=0 AND {LISTED} ORDER BY c.found DESC, c.manga, c.pos"
         ))?;
         let mut all: Vec<(i64, i64, i64, usize)> = Vec::new();
@@ -549,26 +587,33 @@ impl Db {
     }
 
     /// Out of the history: what is read stays read, and an unfinished chapter keeps its page.
-    pub fn forget(&self, manga: i64) -> R<()> {
+    pub fn forget(&self, manga: i64, reset: bool) -> R<()> {
+        if self.session.is_some() {
+            let action = if reset { "DELETE FROM marks" } else { "UPDATE marks SET read_at=0" };
+            return self.c.execute(&format!("{action} WHERE id IN (SELECT id FROM chapter WHERE manga=?1)"), [manga]).map(|_| ());
+        }
         self.c.execute("UPDATE chapter SET read_at=0 WHERE manga=?1 AND read_at>0", [manga]).map(|_| ())
     }
 
     /// New chapters not read yet, found after a moment.
     pub fn news(&self, anime: bool, after: i64) -> R<i64> {
         self.c.query_row(
-            &format!("SELECT count(*) FROM chapter c JOIN manga m ON m.id=c.manga WHERE m.favorite=1 AND m.anime=?1 AND c.found>?2 AND c.found>0 AND c.read=0 AND {LISTED}"),
+            &format!("SELECT count(*) FROM shelf c JOIN manga m ON m.id=c.manga WHERE m.favorite=1 AND m.anime=?1 AND c.found>?2 AND c.found>0 AND c.read=0 AND {LISTED}"),
             params![anime, after],
             |r| r.get(0),
         )
     }
 
     pub fn found_since(&self, at: i64) -> R<i64> {
-        self.c.query_row("SELECT count(*) FROM chapter c JOIN manga m ON m.id=c.manga WHERE m.favorite=1 AND c.found>=?1 AND c.read=0", [at.max(1)], |r| r.get(0))
+        self.c.query_row("SELECT count(*) FROM shelf c JOIN manga m ON m.id=c.manga WHERE m.favorite=1 AND c.found>=?1 AND c.read=0", [at.max(1)], |r| r.get(0))
     }
 
     /// What says something about the user's taste: the library, what was opened, and what is known of it on their accounts.
     /// Scores out of 100. AniList gives them as each user writes them: up to 5 they may be stars, and say nothing.
     pub fn interests(&self, anime: bool) -> R<Vec<Interest>> {
+        if self.session.is_some() {
+            return Ok(Vec::new());
+        }
         let mut s = self.c.prepare(&format!(
             "SELECT m.title, m.genres, ifnull(n.last,0), m.status=2 AND ifnull(n.unread,1)=0,
                 max(CASE WHEN t.service='ANILIST' THEN t.remote END), max(CASE WHEN t.service='MAL' THEN t.remote END), ifnull(max(CASE WHEN t.service='MAL' OR t.score>5 AND t.score<=10 THEN t.score*10 WHEN t.score>10 THEN t.score ELSE 0 END),0)
@@ -594,7 +639,7 @@ impl Db {
     /// Series with something read, last one first, each with the chapter to go on with.
     pub fn reading(&self, anime: bool, limit: i64) -> R<Vec<(Manga, Chapter)>> {
         let ids: Vec<i64> = {
-            let mut s = self.c.prepare("SELECT manga FROM chapter JOIN manga m ON m.id=manga WHERE read_at>0 AND m.anime=?2 GROUP BY manga ORDER BY max(read_at) DESC LIMIT ?1")?;
+            let mut s = self.c.prepare("SELECT manga FROM shelf JOIN manga m ON m.id=manga WHERE read_at>0 AND m.anime=?2 GROUP BY manga ORDER BY max(read_at) DESC LIMIT ?1")?;
             s.query_map(params![limit, anime], |r| r.get(0))?.collect::<R<_>>()?
         };
         let mut out = Vec::new();
@@ -607,7 +652,7 @@ impl Db {
     }
 
     fn chapters_with_time(&self, manga: i64) -> R<Vec<(Chapter, i64)>> {
-        let mut s = self.c.prepare(&format!("SELECT {CHAPTER}, c.read_at FROM chapter c WHERE manga=?1 AND {LISTED} ORDER BY pos"))?;
+        let mut s = self.c.prepare(&format!("SELECT {CHAPTER}, c.read_at FROM shelf c WHERE manga=?1 AND {LISTED} ORDER BY pos"))?;
         s.query_map([manga], |r| Ok((chapter(r)?, r.get(10)?)))?.collect()
     }
 
@@ -621,9 +666,23 @@ impl Db {
         Ok(resume(&all).or_else(|| if all.iter().any(|(c, _)| c.read) { None } else { all.last().map(|(c, _)| c.clone()) }))
     }
 
-    pub fn progress(&self, manga: i64, chapter: i64, page: i64, pages: i64, finished: bool) -> R<bool> {
-        if self.quiet {
-            return Ok(false);
+    /// Read in the user's own library, whatever a session shows.
+    pub fn read_for_real(&self, chapter: i64) -> bool {
+        self.c.query_row("SELECT read FROM chapter WHERE id=?1", [chapter], |r| r.get(0)).unwrap_or(false)
+    }
+
+    /// `session` is that of the page which saves, taken when it opened. A private page never reaches the library,
+    /// not even after its session ended; a page opened before the session goes on writing to it.
+    pub fn progress(&self, manga: i64, chapter: i64, page: i64, pages: i64, finished: bool, session: Option<u64>) -> R<bool> {
+        if session.is_some() {
+            if session != self.session {
+                return Ok(false);
+            }
+            return self.c.execute(
+                "INSERT INTO marks(id,page,pages,read,read_at) SELECT id,?2,?3,?4,?5 FROM chapter WHERE id=?1 AND manga=?6
+                 ON CONFLICT(id) DO UPDATE SET page=?2, pages=?3, read=(read OR ?4), read_at=?5",
+                params![chapter, page, pages, finished, now(), manga],
+            ).map(|n| n != 0);
         }
         self.c
             .execute(
@@ -633,7 +692,20 @@ impl Db {
             .map(|n| n != 0)
     }
 
+    /// Marking by hand never adds to history. Only marking unread resets the position.
+    fn mark(&self, manga: i64, chapter: i64, read: bool, which: &str) -> R<bool> {
+        self.c.execute(
+            &format!("INSERT INTO marks(id,read) SELECT c.id,?3 FROM shelf c WHERE c.manga=?1 AND {which}
+                      AND (c.read<>?3 OR (?3=0 AND c.page<>0))
+                      ON CONFLICT(id) DO UPDATE SET read=?3, page=CASE WHEN ?3 THEN page ELSE 0 END"),
+            params![manga, chapter, read],
+        ).map(|n| n != 0)
+    }
+
     pub fn set_read(&self, manga: i64, chapter: i64, read: bool) -> R<bool> {
+        if self.session.is_some() {
+            return self.mark(manga, chapter, read, "c.id=?2");
+        }
         let far = crate::tracking::store::highest(&self.c, manga);
         let n = self.c.execute("UPDATE chapter SET read=?2, page=0 WHERE id=?1 AND manga=?3", params![chapter, read, manga])?;
         crate::tracking::store::put_back(&self.c, manga, far).map(|_| n != 0)
@@ -641,6 +713,9 @@ impl Db {
 
     /// Marks this chapter and all the older ones. Whether any was not read yet.
     pub fn set_read_below(&self, manga: i64, chapter: i64) -> R<bool> {
+        if self.session.is_some() {
+            return self.mark(manga, chapter, true, &format!("{LISTED} AND pos>=(SELECT pos FROM chapter WHERE id=?2 AND manga=?1)"));
+        }
         self.c
             .execute(
                 &format!(
@@ -654,6 +729,9 @@ impl Db {
 
     /// Every chapter read, or none. Whether anything changed.
     pub fn set_read_all(&self, manga: i64, read: bool) -> R<bool> {
+        if self.session.is_some() {
+            return self.mark(manga, 0, read, LISTED);
+        }
         let n = self.c.execute(&format!("UPDATE chapter AS c SET read=?2, page=0 WHERE manga=?1 AND (read<>?2 OR page<>0) AND {LISTED}"), params![manga, read])?;
         if !read {
             crate::tracking::store::all_back(&self.c, manga)?;
@@ -820,7 +898,7 @@ mod tests {
         d.update_manga(a, &json!({}), &list(&["2"], "/")).unwrap();
         d.update_manga(b, &json!({}), &list(&["1"], "/")).unwrap();
         assert_eq!(d.chapters(b).unwrap()[0].id, old);
-        assert!(!d.progress(a, old, 9, 10, true).unwrap());
+        assert!(!d.progress(a, old, 9, 10, true, None).unwrap());
         assert!(!d.set_read(a, old, true).unwrap());
         assert!(!d.set_read_below(a, old).unwrap());
         let c = d.chapter(old).unwrap().unwrap();
@@ -835,7 +913,7 @@ mod tests {
         d.set_favorite(id, true).unwrap();
         d.update_manga(id, &json!({}), &list(&["3", "2", "1"], "/")).unwrap();
         let all: Vec<i64> = d.chapters(id).unwrap().iter().map(|c| c.id).collect();
-        d.progress(id, all[2], 9, 10, true).unwrap();
+        d.progress(id, all[2], 9, 10, true, None).unwrap();
         d.add_downloads(&all[1..2]).unwrap();
         d.save_download(&Download { kept: Kept::Done, ..d.download(all[1]).unwrap().unwrap() }).unwrap();
         d.update_manga(id, &json!({}), &list(&["3", "1"], "/")).unwrap();
@@ -865,7 +943,7 @@ mod tests {
         let m = d.open_manga("1", false, &json!({"url": "/a", "title": "A"})).unwrap().id;
         d.update_manga(m, &json!({"title": "A"}), &list(&["3", "2", "1"], "/old/")).unwrap();
         let two = d.chapters(m).unwrap()[1].id;
-        d.progress(m, two, 9, 10, true).unwrap();
+        d.progress(m, two, 9, 10, true, None).unwrap();
         d.update_manga(m, &json!({}), &list(&["4", "3", "2", "1"], "/old/")).unwrap();
         assert_eq!(names(&d, m), ["4", "3", "2", "1"]);
         assert!(d.chapters(m).unwrap()[2].read);
@@ -911,9 +989,9 @@ mod tests {
         d.update_manga(m, &json!({}), &list(&["3", "2", "1"], "/")).unwrap();
         let id = |d: &Db, n: usize| d.chapters(m).unwrap()[3 - n].id;
         assert_eq!(d.next_to_read(m).unwrap().unwrap().name, "1");
-        d.progress(m, id(&d, 1), 4, 10, false).unwrap();
+        d.progress(m, id(&d, 1), 4, 10, false, None).unwrap();
         assert_eq!(d.next_to_read(m).unwrap().unwrap().name, "1");
-        d.progress(m, id(&d, 1), 9, 10, true).unwrap();
+        d.progress(m, id(&d, 1), 9, 10, true, None).unwrap();
         assert_eq!(d.next_to_read(m).unwrap().unwrap().name, "2");
         d.set_read_below(m, id(&d, 3)).unwrap();
         assert!(d.next_to_read(m).unwrap().is_none());
@@ -927,7 +1005,7 @@ mod tests {
             let m = d.open_manga(source, anime, &json!({"url": "/a", "title": source})).unwrap().id;
             d.set_favorite(m, true).unwrap();
             d.update_manga(m, &json!({}), &list(&["1"], "/")).unwrap();
-            d.progress(m, d.chapters(m).unwrap()[0].id, 5, 1440, false).unwrap();
+            d.progress(m, d.chapters(m).unwrap()[0].id, 5, 1440, false, None).unwrap();
         }
         for (title, anime) in [("1", false), ("2", true)] {
             let (taste, going) = (d.interests(anime).unwrap(), d.reading(anime, 9).unwrap());
@@ -935,6 +1013,153 @@ mod tests {
             assert_eq!((taste[0].title.as_str(), going[0].0.anime, going[0].0.title.as_str()), (title, anime, title));
         }
         assert_eq!(d.library().unwrap().iter().map(|m| (m.anime, m.unread)).collect::<Vec<_>>(), [(false, 1), (true, 1)]);
+    }
+
+    #[test]
+    fn incognito_shows_only_this_sessions_reading_and_watching() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let mut d = Db::open(&path).unwrap();
+        let mut series = Vec::new();
+        for (source, anime) in [("m", false), ("a", true)] {
+            let m = d.open_manga(source, anime, &json!({"url": "/", "title": source})).unwrap().id;
+            d.set_favorite(m, true).unwrap();
+            d.update_manga(m, &json!({}), &list(&["1"], "/")).unwrap();
+            d.update_manga(m, &json!({}), &list(&["2", "1"], "/")).unwrap();
+            let all = d.chapters(m).unwrap();
+            d.progress(m, all[0].id, 9, 10, true, None).unwrap();
+            series.push((anime, m, all[0].id, all[1].id));
+        }
+        // A second connection detects any commit to the real file, even one undone later.
+        let other = Db::open(&path).unwrap();
+        let version = || other.c.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = version();
+        d.set_incognito(true).unwrap();
+        let session = d.session();
+        assert!(session.is_some());
+        for &(anime, m, new, first) in &series {
+            assert!(d.history(anime, 10).unwrap().is_empty() && d.reading(anime, 10).unwrap().is_empty());
+            assert!(d.interests(anime).unwrap().is_empty());
+            let row = d.library().unwrap().into_iter().find(|r| r.id == m).unwrap();
+            assert_eq!((row.unread, row.fresh, row.last_read), (2, 1, 0));
+            let c = d.chapter(new).unwrap().unwrap();
+            assert_eq!((c.read, c.page, c.pages), (false, 0, 0));
+            assert_eq!(d.next_to_read(m).unwrap().unwrap().id, first);
+            assert_eq!(d.fresh(anime, 1).unwrap()[0].0.chapter.id, new);
+            assert_eq!(d.news(anime, 0).unwrap(), 1);
+            let (at, length) = if anime { (360, 1440) } else { (4, 20) };
+            assert!(d.progress(m, first, at, length, false, session).unwrap());
+            d.set_incognito(true).unwrap();
+            assert_eq!(d.session(), session);
+            let h = &d.history(anime, 1).unwrap()[0];
+            assert_eq!((h.chapter.id, h.chapter.page, h.chapter.pages), (first, at, length));
+            assert_eq!(d.reading(anime, 1).unwrap()[0].1.page, at);
+            assert_eq!(d.next_to_read(m).unwrap().unwrap().page, at);
+            assert!(d.progress(m, first, length - 1, length, true, session).unwrap());
+            assert!(d.progress(m, first, at, length, false, session).unwrap());
+            assert_eq!(d.next_to_read(m).unwrap().unwrap().id, new);
+            assert!(d.set_read(m, new, true).unwrap());
+            assert!(d.updates(anime, 1).unwrap()[0].chapter.read);
+            assert!(d.fresh(anime, 1).unwrap().is_empty());
+            assert_eq!(d.news(anime, 0).unwrap(), 0);
+            let row = d.library().unwrap().into_iter().find(|r| r.id == m).unwrap();
+            assert_eq!((row.unread, row.fresh, row.last_read > 0), (0, 0, true));
+            assert_eq!(other.history(anime, 1).unwrap()[0].chapter.id, new);
+            assert_eq!(other.chapter(first).unwrap().unwrap().pages, 0);
+        }
+        d.set_incognito(false).unwrap();
+        for &(anime, _, new, first) in &series {
+            assert_eq!(d.history(anime, 1).unwrap()[0].chapter.id, new);
+            assert_eq!(d.chapter(first).unwrap().unwrap().pages, 0);
+        }
+        // What the session had went with it: the next one starts with nothing.
+        d.set_incognito(true).unwrap();
+        for &(anime, ..) in &series {
+            assert!(d.history(anime, 1).unwrap().is_empty());
+        }
+        d.set_incognito(false).unwrap();
+        assert_eq!(version(), before);
+    }
+
+    #[test]
+    fn a_page_opened_before_incognito_goes_on_writing_to_the_library() {
+        let mut d = db();
+        let m = d.open_manga("s", false, &json!({"url": "/"})).unwrap().id;
+        d.update_manga(m, &json!({}), &list(&["2", "1"], "/")).unwrap();
+        let ids: Vec<_> = d.chapters(m).unwrap().iter().map(|c| c.id).collect();
+        d.set_incognito(true).unwrap();
+        assert!(d.progress(m, ids[0], 9, 10, true, None).unwrap());
+        assert!(d.progress(m, ids[1], 9, 10, true, d.session()).unwrap());
+        // Each went its way: what deletes downloads looks only at the library.
+        assert_eq!([d.read_for_real(ids[0]), d.read_for_real(ids[1])], [true, false]);
+        assert_eq!(d.chapters(m).unwrap().iter().map(|c| c.read).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(d.history(false, 1).unwrap()[0].chapter.id, ids[1]);
+        d.set_incognito(false).unwrap();
+        assert_eq!(d.chapters(m).unwrap().iter().map(|c| c.read).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(d.history(false, 1).unwrap()[0].chapter.id, ids[0]);
+    }
+
+    #[test]
+    fn incognito_drops_late_saves_and_ends_on_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let mut d = Db::open(&path).unwrap();
+        let m = d.open_manga("s", false, &json!({"url": "/"})).unwrap().id;
+        d.update_manga(m, &json!({}), &list(&["1"], "/")).unwrap();
+        let id = d.chapters(m).unwrap()[0].id;
+        d.set_incognito(true).unwrap();
+        let page = d.session();
+        assert!(d.progress(m, id, 1, 10, false, page).unwrap());
+        d.set_incognito(false).unwrap();
+        assert!(!d.progress(m, id, 9, 10, true, page).unwrap());
+        assert!(d.history(false, 1).unwrap().is_empty());
+        d.set_incognito(true).unwrap();
+        assert_ne!(d.session(), page);
+        assert!(!d.progress(m, id, 9, 10, true, page).unwrap());
+        assert!(d.history(false, 1).unwrap().is_empty());
+        assert!(d.progress(m, id, 9, 10, true, d.session()).unwrap());
+        drop(d);
+        let d = Db::open(&path).unwrap();
+        assert_eq!(d.session(), None);
+        assert!(d.history(false, 1).unwrap().is_empty());
+        assert!(!d.chapter(id).unwrap().unwrap().read);
+    }
+
+    #[test]
+    fn incognito_marks_and_clears_only_the_private_series() {
+        let mut d = db();
+        let m = d.open_manga("s", true, &json!({"url": "/"})).unwrap().id;
+        d.update_manga(m, &json!({}), &list(&["3", "2", "1"], "/")).unwrap();
+        let ids: Vec<_> = d.chapters(m).unwrap().iter().map(|c| c.id).collect();
+        d.progress(m, ids[0], 5, 6, true, None).unwrap();
+        d.c.execute("INSERT INTO track(manga,service,owner,remote,title,status,progress,score,total,waiting) VALUES(?1,'MAL',1,5,'A','watching',1,0,3,3)", [m]).unwrap();
+        let kept = |d: &Db| d.chapters(m).unwrap().iter().map(|c| (c.read, c.page, c.pages)).collect::<Vec<_>>();
+        let own = kept(&d);
+        d.set_incognito(true).unwrap();
+        let middle = || d.chapter(ids[1]).unwrap().unwrap();
+        assert!(!d.set_read(m, -1, true).unwrap());
+        assert!(!d.set_read_below(m + 1, ids[0]).unwrap());
+        assert!(d.set_read_below(m, ids[1]).unwrap());
+        assert!(!d.set_read_below(m, ids[1]).unwrap());
+        assert_eq!(d.chapters(m).unwrap().iter().map(|c| c.read).collect::<Vec<_>>(), [false, true, true]);
+        assert!(d.history(true, 1).unwrap().is_empty());
+        assert!(d.set_read_all(m, false).unwrap());
+        assert!(d.progress(m, ids[1], 40, 100, false, d.session()).unwrap());
+        assert!(d.set_read(m, ids[1], true).unwrap());
+        d.forget(m, false).unwrap();
+        assert!(d.history(true, 1).unwrap().is_empty());
+        assert_eq!((middle().read, middle().page, middle().pages), (true, 40, 100));
+        assert!(d.set_read(m, ids[1], false).unwrap());
+        assert_eq!((middle().read, middle().page, middle().pages), (false, 0, 100));
+        assert!(d.progress(m, ids[1], 50, 100, false, d.session()).unwrap());
+        assert!(d.set_read_all(m, true).unwrap());
+        d.forget(m, true).unwrap();
+        assert!(d.chapters(m).unwrap().iter().all(|c| !c.read && c.page == 0 && c.pages == 0));
+        assert!(d.history(true, 1).unwrap().is_empty());
+        d.set_incognito(false).unwrap();
+        assert_eq!(d.history(true, 1).unwrap()[0].chapter.id, ids[0]);
+        assert_eq!(kept(&d), own);
+        assert_eq!(d.c.query_row("SELECT waiting FROM track", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
     }
 
     #[test]
@@ -1035,7 +1260,7 @@ mod tests {
         let all = d.chapters(id).unwrap();
         d.set_read(id, all[0].id, true).unwrap();
         check(&d, 4, 3, 1, "1 new", 0.25);
-        d.progress(id, all[1].id, 1, 10, false).unwrap();
+        d.progress(id, all[1].id, 1, 10, false, None).unwrap();
         d.update_manga(id, &json!({}), &list(&["2", "1"], "/")).unwrap();
         check(&d, 2, 2, 0, "", 0.0);
         d.set_read_all(id, true).unwrap();
@@ -1064,17 +1289,14 @@ mod tests {
         assert!(d.updates(true, 9).unwrap().is_empty() && d.history(false, 9).unwrap().is_empty());
 
         let c = d.chapters(m).unwrap();
-        d.progress(m, c[3].id, 9, 10, true).unwrap();
+        d.progress(m, c[3].id, 9, 10, true, None).unwrap();
         d.c.execute("UPDATE chapter SET read_at=read_at-5 WHERE read_at>0", []).unwrap();
-        d.progress(m, c[2].id, 4, 10, false).unwrap();
+        d.progress(m, c[2].id, 4, 10, false, None).unwrap();
         assert_eq!(names(d.history(false, 9).unwrap()), ["2"]);
         let l = &d.library().unwrap()[0];
         assert_eq!((l.unread, l.last_read > 0, l.latest > now() - 2 * day, l.saved), (4, true, true, false));
-        d.forget(m).unwrap();
+        d.forget(m, false).unwrap();
         assert!(d.history(false, 9).unwrap().is_empty() && d.chapters(m).unwrap()[3].read);
-        d.quiet = true;
-        assert!(!d.progress(m, c[0].id, 3, 10, true).unwrap());
-        assert!(d.history(false, 9).unwrap().is_empty() && !d.chapters(m).unwrap()[0].read);
         // Restored from a backup: only what was read is there, and nothing was ever asked to the site.
         d.c.execute_batch("DELETE FROM chapter WHERE read=0; UPDATE chapter SET found=0; UPDATE manga SET fetched=0").unwrap();
         d.update_manga(m, &json!({}), &more).unwrap();

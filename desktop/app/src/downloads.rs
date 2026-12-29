@@ -589,9 +589,9 @@ impl App {
     }
 
     /// Left behind after being read or seen to the end.
-    pub fn after_saved(&mut self, manga: i64, chapter: i64) {
-        // Left before its mark, or in incognito: still to be read.
-        if !self.db.chapter(chapter).is_ok_and(|c| c.is_some_and(|c| c.read)) {
+    pub fn after_saved(&mut self, manga: i64, chapter: i64, incognito: Option<u64>) {
+        // A private completion never deletes a download, even after the session ends.
+        if incognito.is_some() || !self.db.read_for_real(chapter) {
             return;
         }
         if self.number("downloads-delete-read", 0) == 1 && self.db.download(chapter).ok().flatten().is_some_and(|d| d.manga == manga && d.kept == Kept::Done) {

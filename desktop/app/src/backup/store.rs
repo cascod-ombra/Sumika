@@ -4,8 +4,8 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::json;
 use std::collections::HashMap;
 
-// In the order of theme.slint. Glass is only here: the phone reads it as its own default.
-const THEMES: [&str; 7] = ["dark", "indigo", "plum", "white", "pink", "green", "glass"];
+// In the order of theme.slint. Glass and Dusk are only here: the phone reads them as its own default.
+const THEMES: [&str; 8] = ["dark", "indigo", "plum", "white", "pink", "green", "glass", "dusk"];
 const MODES: [(i64, &str); 4] = [(0, "RIGHT_TO_LEFT"), (1, "LEFT_TO_RIGHT"), (2, "VERTICAL"), (3, "LONG_STRIP")];
 
 pub(super) fn mode(name: &str) -> Option<i64> {

@@ -122,11 +122,11 @@ impl App {
         b.on_library_open_page(|i| with(move |a| a.open_library_page(i)));
         b.on_check_library(|| with(|a| a.check_library(true)));
         b.on_stop_check(|| with(|a| a.stop_check()));
-        b.on_forget(|m| {
+        b.on_forget(|m, reset| {
             with(move |a| {
-                let r = a.db.forget(m as i64);
+                let r = a.db.forget(m as i64, reset);
                 if a.check(r).is_some() {
-                    a.toast("Removed from the history. What you read stays marked.");
+                    a.toast(if reset { "Removed from history and progress reset." } else { "Removed from history. Progress kept." });
                 }
                 a.load_library();
             })

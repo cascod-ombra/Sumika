@@ -126,6 +126,7 @@ struct Sheet {
 #[derive(Default)]
 pub struct Tracking {
     sides: [Side; 2],
+    cancel: crate::host::Cancel,
     timer: Timer,
     sheet: Option<Sheet>,
     /// Changes with every search and tab: an answer for an older one is dropped.
@@ -197,6 +198,16 @@ impl App {
         self.track.sides.iter_mut().for_each(|s| s.look = true);
         self.track_work();
         self.show_accounts();
+    }
+
+    pub fn track_quiet(&mut self, on: bool) {
+        self.track_close();
+        if on {
+            std::mem::take(&mut self.track.cancel).cancel();
+            self.track.timer.stop();
+        } else {
+            self.track_look();
+        }
     }
 
     // Accounts
@@ -322,7 +333,7 @@ impl App {
 
     /// Something of this series was just read to its end.
     pub fn track_finished(&mut self, manga: i64) {
-        if !store::finished(self.db.raw(), manga).unwrap_or(false) {
+        if self.db.session().is_some() || !store::finished(self.db.raw(), manga).unwrap_or(false) {
             return;
         }
         // The network may be back: worth a try now. When the service asked to wait, it is not.
@@ -345,6 +356,9 @@ impl App {
     /// Starts what there is to do, or sets when to look again. Nothing to do: no thread and no timer.
     fn track_work(&mut self) {
         self.track.timer.stop();
+        if self.db.session().is_some() {
+            return;
+        }
         if let Some(at) = ALL.iter().filter_map(|s| self.track_side(*s)).min() {
             let wait = at.saturating_duration_since(Instant::now()) + Duration::from_millis(20);
             self.track.timer.start(TimerMode::SingleShot, wait, || with(|a| a.track_work()));
@@ -357,7 +371,8 @@ impl App {
         }
         let account = self.account(s).filter(|a| a.ready)?;
         let c = self.db.raw();
-        let (now_at, api) = (Instant::now(), self.api(s));
+        let now_at = Instant::now();
+        let api = Api { cancel: self.track.cancel.clone(), ..self.api(s) };
         let side = &mut self.track.sides[s as usize];
         let mut waiting = store::links(c, &account, true).unwrap_or_default();
         waiting.sort_by_key(|l| l.manga == side.last);
@@ -385,7 +400,18 @@ impl App {
         if due {
             let links = store::links(c, &account, false).unwrap_or_default();
             (side.busy, side.pulling, side.looked) = (true, true, Some(now_at));
-            job(move || look(&api, &account, links), move |a, r| a.track_looked(s, r));
+            let cancel = api.cancel.clone();
+            job(move || look(&api, &account, links), move |a, r| {
+                if cancel.is_cancelled() {
+                    // Even a partial reply must not mark anything after the switch.
+                    let side = &mut a.track.sides[s as usize];
+                    (side.busy, side.pulling, side.looked, side.look) = (false, false, None, true);
+                    a.track_work();
+                    a.show_accounts();
+                } else {
+                    a.track_looked(s, r);
+                }
+            });
             return None;
         }
         wake
@@ -513,13 +539,16 @@ impl App {
         };
         self.show_link();
         let Some(l) = store_link(self, s, manga) else { return self.track_search(&title) };
+        if self.db.session().is_some() {
+            return;
+        }
         // What is kept here is from the last exchange: the account may have changed since.
         self.tell("", true);
-        let api = self.api(s);
+        let api = Api { cancel: self.track.cancel.clone(), ..self.api(s) };
         job(
             move || (api.read(&l), l),
             move |a, (r, l)| {
-                if let Ok(new) = &r {
+                if a.db.session().is_none() && let Ok(new) = &r {
                     let _ = store::seen(a.db.raw(), new);
                 }
                 if a.track.turn != turn {
@@ -540,10 +569,16 @@ impl App {
         t.set_linked(link.is_some());
         if let Some(l) = &link {
             t.set_title(l.title.as_str().into());
-            t.set_status(status(l).into());
-            t.set_progress(format!("{} / {}", l.progress, if l.total > 0 { l.total.to_string() } else { "?".into() }).into());
+            if self.db.session().is_some() {
+                t.set_status("".into());
+                t.set_progress("".into());
+                t.set_waiting("".into());
+            } else {
+                t.set_status(status(l).into());
+                t.set_progress(format!("{} / {}", l.progress, if l.total > 0 { l.total.to_string() } else { "?".into() }).into());
+                t.set_waiting(if l.waiting > 0 { format!("{} waits to be sent", l.waiting) } else { String::new() }.into());
+            }
             t.set_score(if l.score > 0.0 { format!("{}", (l.score * 10.0).round() / 10.0) } else { "Not scored".into() }.into());
-            t.set_waiting(if l.waiting > 0 { format!("{} waits to be sent", l.waiting) } else { String::new() }.into());
         }
         if let Some(sheet) = &mut self.track.sheet {
             sheet.link = link;
@@ -564,7 +599,7 @@ impl App {
                 if l.total > 0 {
                     info += &format!(" · {}", n(l.total));
                 }
-                if !l.status.is_empty() {
+                if self.db.session().is_none() && !l.status.is_empty() {
                     info += &format!(" · {}, {}", status(l), l.progress);
                 }
                 TrackResult { title: l.title.as_str().into(), info: info.into() }
@@ -620,7 +655,7 @@ impl App {
         self.track.turn += 1;
         let c = self.db.raw();
         let mut r = store::add(c, &l);
-        if r.is_ok() && account.pull {
+        if r.is_ok() && account.pull && self.db.session().is_none() {
             r = store::bring(c, &l, l.progress, &l.status).map(|_| ());
         }
         if self.check(r).is_none() {

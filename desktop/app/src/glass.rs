@@ -1,4 +1,4 @@
-//! The picture behind the Glass theme: a cover, blurred until only its colours are left and never too light for the
+//! The picture behind the Glass theme: two soft lights in the two main colours of a cover, never too light for the
 //! words written on it, and the colour of what is lit. One picture as large as the window, made again only when the
 //! cover or the size changes; nothing at all with the other themes.
 
@@ -18,6 +18,10 @@ const VIVID: f32 = 0.07;
 /// Larger windows get it enlarged: nobody can tell, and it is much less memory.
 const LARGEST: (u32, u32) = (2560, 1600);
 const GLOW: [f32; 3] = [0.725, 0.753, 1.0];
+/// The theme that keeps our quiet blue (theme.slint).
+const DUSK: i32 = 7;
+/// The background picked in Appearance: 0 is the two lights.
+const GRADIENT: i32 = 1;
 
 type Rgb = [f32; 3];
 
@@ -25,7 +29,7 @@ type Rgb = [f32; 3];
 pub struct Glass {
     /// Covers it may come from, the best first.
     pub covers: Vec<String>,
-    made_of: Option<(Vec<(PathBuf, Option<SystemTime>)>, (u32, u32))>,
+    made_of: Option<(Vec<(PathBuf, Option<SystemTime>)>, u32, i32, (u32, u32))>,
     timer: Timer,
 }
 
@@ -54,16 +58,9 @@ fn colours(p: &pictures::Pixels) -> Vec<Rgb> {
     p.as_slice().iter().map(|c| [c.r, c.g, c.b].map(|v| v as f32 / 255.0)).collect()
 }
 
-/// The part of a cover that fills the window, and the whole of it, both tiny.
-fn read(path: &Path) -> Result<(Vec<Rgb>, Vec<Rgb>), String> {
-    pictures::with_page(path, |src| {
-        let (sw, sh) = (src.width() as f64, src.height() as f64);
-        let k = (sw / W as f64).min(sh / H as f64);
-        let (cw, ch) = (W as f64 * k, H as f64 * k);
-        let part = pictures::resize(src, ((sw - cw) / 2.0, (sh - ch) * 0.3, cw, ch), (W as u32, H as u32))?;
-        let whole = pictures::resize(src, (0.0, 0.0, sw, sh), (40, 60))?;
-        Ok((colours(&part), colours(&whole)))
-    })
+/// A cover, tiny: only its colours are wanted.
+fn read(path: &Path) -> Result<Vec<Rgb>, String> {
+    pictures::with_page(path, |src| Ok(colours(&pictures::resize(src, (0.0, 0.0, src.width() as f64, src.height() as f64), (40, 60))?)))
 }
 
 fn blur(from: &[Rgb], sigma: f32) -> Vec<Rgb> {
@@ -146,8 +143,8 @@ fn of_hue(turn: f32, much: f32) -> Rgb {
     })
 }
 
-/// The hue that takes most room in a cover, as a light tint black words can be read on.
-fn glow(whole: &[Rgb]) -> Rgb {
+/// How much room each of 24 hues takes in a cover.
+fn hues(whole: &[Rgb]) -> [f32; 24] {
     let mut room = [0f32; 24];
     for c in whole {
         let (much, high) = (spread(c), c[0].max(c[1]).max(c[2]));
@@ -157,16 +154,71 @@ fn glow(whole: &[Rgb]) -> Rgb {
             room[((turn / 6.0).rem_euclid(1.0) * 24.0) as usize % 24] += much.min(0.14);
         }
     }
-    let Some(best) = (0..24).max_by(|a, b| room[*a].total_cmp(&room[*b])).filter(|i| room[*i] > 0.0) else { return GLOW };
-    let turn = (best as f32 + 0.5) / 24.0;
-    (0..12).map(|i| of_hue(turn, 0.42 - 0.03 * i as f32)).find(|c| light(*c) > 0.5).unwrap_or(GLOW)
+    room
 }
 
-/// From the first cover with some colour; from none, a quiet one of ours.
-fn make(files: &[PathBuf], to: (u32, u32)) -> Made {
-    let found = files.iter().filter_map(|f| read(f).ok()).find(|(_, whole)| whole.iter().map(spread).sum::<f32>() / whole.len() as f32 > VIVID);
+fn most(room: &[f32; 24]) -> Option<usize> {
+    (0..24).max_by(|a, b| room[*a].total_cmp(&room[*b])).filter(|i| room[*i] > 0.0)
+}
+
+fn of_bin(bin: usize) -> f32 {
+    (bin as f32 + 0.5) / 24.0
+}
+
+/// The hue that takes most room, as a light tint black words can be read on.
+fn glow(whole: &[Rgb]) -> Rgb {
+    let Some(best) = most(&hues(whole)) else { return GLOW };
+    (0..12).map(|i| of_hue(of_bin(best), 0.42 - 0.03 * i as f32)).find(|c| light(*c) > 0.5).unwrap_or(GLOW)
+}
+
+/// The other look to choose: one slope from a neighbour of the main colour to another, across the window.
+fn slope(whole: &[Rgb]) -> Vec<Rgb> {
+    let (from, to) = match most(&hues(whole)) {
+        Some(first) => {
+            let ink = |turn: f32, high: f32| of_hue(turn.rem_euclid(1.0), 0.62).map(|v| v * high);
+            (ink(of_bin(first) - 1.5 / 24.0, 0.62), ink(of_bin(first) + 2.5 / 24.0, 0.46))
+        }
+        None => ([0.34; 3], [0.24; 3]),
+    };
+    (0..W * H)
+        .map(|n| {
+            let t = ((n % W) as f32 / (W - 1) as f32 + (n / W) as f32 / (H - 1) as f32) / 2.0;
+            [0, 1, 2].map(|k| from[k] + (to[k] - from[k]) * t)
+        })
+        .collect()
+}
+
+/// A light in the main colour of the cover at the top left and one in its second at the foot on the right, over a
+/// dark ground. A cover with one colour takes a neighbour of it; a grey one stays grey.
+fn lights(whole: &[Rgb]) -> Vec<Rgb> {
+    let room = hues(whole);
+    let (ground, one, two) = match most(&room) {
+        Some(first) => {
+            // At least 60 degrees from the first, and not a few stray pixels.
+            let apart = |i: usize| (i + 24 - first) % 24;
+            let second = (0..24)
+                .filter(|&i| (4..=20).contains(&apart(i)) && room[i] > room[first] * 0.12)
+                .max_by(|a, b| room[*a].total_cmp(&room[*b]))
+                .unwrap_or((first + 3) % 24);
+            ([0.11, 0.11, 0.13], of_hue(of_bin(first), 0.62).map(|v| v * 0.75), of_hue(of_bin(second), 0.62).map(|v| v * 0.65))
+        }
+        None => ([0.12; 3], [0.5; 3], [0.4; 3]),
+    };
+    let mix = |a: Rgb, b: Rgb, t: f32| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t.clamp(0.0, 1.0));
+    (0..W * H)
+        .map(|n| {
+            let (x, y) = ((n % W) as f32 / (W - 1) as f32, (n / W) as f32 / (H - 1) as f32);
+            let near = |cx: f32, cy: f32| (-(((x - cx) * 1.6).powi(2) + (y - cy).powi(2)) / 0.28).exp();
+            mix(mix(ground, one, near(0.1, 0.05)), two, near(0.95, 0.75))
+        })
+        .collect()
+}
+
+/// From the first cover with more colour than `least`; from none, a quiet one of ours.
+fn make(files: &[PathBuf], least: f32, style: i32, to: (u32, u32)) -> Made {
+    let found = files.iter().filter_map(|f| read(f).ok()).find(|whole| whole.iter().map(spread).sum::<f32>() / whole.len() as f32 > least);
     let (part, tint) = match found {
-        Some((part, whole)) => (part, glow(&whole)),
+        Some(whole) => (if style == GRADIENT { slope(&whole) } else { lights(&whole) }, glow(&whole)),
         None => {
             let mix = |n: usize| ((n % W) as f32 / W as f32 + (n / W) as f32 / H as f32) / 2.0;
             ((0..W * H).map(|n| [0.23 + 0.25 * mix(n), 0.25, 0.56 - 0.09 * mix(n)]).collect(), GLOW)
@@ -199,16 +251,24 @@ impl App {
         }
         let k = (LARGEST.0 as f32 / size.width as f32).min(LARGEST.1 as f32 / size.height as f32).min(1.0);
         let to = (((size.width as f32 * k) as u32).max(1), ((size.height as f32 * k) as u32).max(1));
-        let files: Vec<PathBuf> = self.series_cover().into_iter().chain(self.glass.covers.iter().cloned()).map(|u| self.paths.cover(&u)).filter(|f| f.is_file()).collect();
+        // An open series shows its own cover, however grey: never the colours of another. Elsewhere the dull ones
+        // are passed over. Dusk takes no cover at all.
+        let (covers, least) = match (theme.get_choice() == DUSK, self.series_cover()) {
+            (true, _) => (Vec::new(), VIVID),
+            (false, Some(own)) => (vec![own], -1.0),
+            (false, None) => (self.glass.covers.clone(), VIVID),
+        };
+        let files: Vec<PathBuf> = covers.iter().map(|u| self.paths.cover(u)).filter(|f| f.is_file()).collect();
         // With its date: a broken cover may be fetched again in the same place.
         let dated = files.iter().map(|f| (f.clone(), f.metadata().and_then(|m| m.modified()).ok())).collect();
-        let what = Some((dated, to));
+        let style = theme.get_glass_style();
+        let what = Some((dated, least.to_bits(), style, to));
         if self.glass.made_of == what {
             return;
         }
         self.glass.made_of = what.clone();
         self.cpu.run(move || {
-            let made = make(&files, to);
+            let made = make(&files, least, style, to);
             post(move |a| {
                 // Another one may have been asked for since, or another theme.
                 if a.glass.made_of == what {
@@ -267,6 +327,23 @@ mod tests {
     }
 
     #[test]
+    fn two_lights_in_the_two_main_colours() {
+        // Red over most of the cover, blue over a third: red at the top left, blue at the foot on the right.
+        let cover: Vec<Rgb> = (0..2400).map(|i| if i % 3 == 0 { [0.1, 0.1, 0.9] } else { [0.9, 0.1, 0.1] }).collect();
+        let p = lights(&cover);
+        let (top, foot) = (p[5 * W + 9], p[39 * W + 91]);
+        assert!(top[0] > top[2] * 2.0 && foot[2] > foot[0] * 1.5, "{top:?} {foot:?}");
+        assert!(lights(&[[0.5; 3]; 10]).iter().all(|c| c[0] == c[1] && c[1] == c[2]));
+    }
+
+    #[test]
+    fn the_gradient_runs_across_the_main_colour() {
+        let p = slope(&[[0.1, 0.1, 0.9]; 10]);
+        assert!(p[0][2] > p[0][0] && p[0][2] > p[W * H - 1][2] && p[0] != p[W * H - 1], "{:?} {:?}", p[0], p[W * H - 1]);
+        assert!(slope(&[[0.5; 3]; 10]).iter().all(|c| c[0] == c[1] && c[1] == c[2]));
+    }
+
+    #[test]
     fn grey_missing_and_broken_covers_are_passed_over() {
         let dir = tempfile::tempdir().unwrap();
         let save = |name: &str, c: [u8; 4]| {
@@ -277,10 +354,14 @@ mod tests {
         let (grey, red, blue) = (save("grey", [150, 150, 150, 255]), save("red", [220, 30, 30, 255]), save("blue", [30, 30, 220, 255]));
         let broken = dir.path().join("broken");
         std::fs::write(&broken, b"<html>").unwrap();
-        let made = make(&[grey.clone(), dir.path().join("none"), broken, red, blue], (64, 36));
+        let made = make(&[grey.clone(), dir.path().join("none"), broken, red, blue], VIVID, 0, (64, 36));
         assert_eq!((made.picture.width(), made.picture.height()), (64, 36));
         assert!(made.glow.red() > made.glow.blue());
-        let ours = make(&[grey], (1, 1)).glow;
-        assert_eq!(ours, make(&[], (64, 36)).glow);
+        let ours = make(std::slice::from_ref(&grey), VIVID, 0, (64, 36));
+        assert_eq!(ours.glow, make(&[], VIVID, 0, (1, 1)).glow);
+        // The open series: its grey is kept, not exchanged for our blue.
+        let own = make(&[grey], -1.0, 0, (64, 36));
+        let tint = |m: &Made| m.picture.as_slice().iter().map(|c| c.b as i32 - c.r as i32).max().unwrap();
+        assert!(tint(&own) <= 2 && tint(&ours) > 10, "{} {}", tint(&own), tint(&ours));
     }
 }

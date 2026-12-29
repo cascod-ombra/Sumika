@@ -319,7 +319,12 @@ impl App {
         let known: HashSet<String> = self.exts.values().map(|e| e.file.clone()).collect();
         let paths = self.paths.clone();
         let _ = self.db.clean();
+        // Listed now: a session started meanwhile has folders of its own, which stay.
+        let private = crate::reader::left_private(&paths.data);
         self.cpu.run(move || {
+            for dir in private {
+                let _ = std::fs::remove_dir_all(dir);
+            }
             for f in std::fs::read_dir(paths.dir("extensions")).into_iter().flatten().flatten() {
                 if !known.contains(&*f.file_name().to_string_lossy()) {
                     let _ = std::fs::remove_file(f.path());
@@ -380,6 +385,12 @@ impl App {
             })
         });
         b.on_find_seen(|| with(|a| a.resume_find()));
+        b.on_show_nsfw(|on| {
+            with(move |a| {
+                let _ = a.db.set("ext-nsfw", if on { "1" } else { "0" });
+                a.show_extensions();
+            })
+        });
         b.on_ext_search(|t| {
             with(move |a| {
                 a.ext_query = t.trim().to_lowercase();
@@ -493,6 +504,12 @@ impl App {
         b.on_pick_theme(|i| {
             with(move |a| a.pick_theme(i));
         });
+        b.on_pick_glass_style(|s| {
+            with(move |a| {
+                let _ = a.db.set("glass-style", &s.clamp(0, 1).to_string());
+                a.load_theme();
+            })
+        });
         b.on_pick_follow(|on| {
             with(move |a| {
                 a.follow_system(on);
@@ -501,9 +518,19 @@ impl App {
         });
         b.on_pick_incognito(|on| {
             with(move |a| {
-                a.db.quiet = on;
+                if on == a.db.session().is_some() {
+                    return;
+                }
+                let changed = a.db.set_incognito(on);
+                if a.check(changed).is_none() {
+                    return;
+                }
+                a.opening += 1; // discard a saved chapter still being looked up
                 a.b().set_incognito(on);
+                a.track_quiet(on);
                 a.home_quiet(on);
+                a.show_series();
+                a.load_library();
                 a.toast(if on { "Incognito is on until you turn it off or close Sumika" } else { "Incognito is off" });
             })
         });
@@ -991,10 +1018,11 @@ impl App {
 
     pub fn load_theme(&mut self) {
         let number = |k: &str| self.db.get(k).and_then(|v| v.parse::<i32>().ok());
-        let known = |i: &i32| (0..=GLASS).contains(i);
+        let known = |i: &i32| (0..=LAST_THEME).contains(i);
         let picked = number("theme").filter(known).unwrap_or(GLASS);
         let theme = self.ui.global::<Theme>();
         theme.set_picked(picked);
+        theme.set_glass_style(number("glass-style").filter(|s| *s == 1).unwrap_or(0));
         theme.set_dark_pick(number("theme-dark").filter(|i| known(i) && !is_light(*i)).unwrap_or(if is_light(picked) { 0 } else { picked }));
         theme.set_light_pick(number("theme-light").filter(|i| is_light(*i)).unwrap_or(if is_light(picked) { picked } else { 3 }));
         let follow = number("theme-follow") == Some(1);
@@ -1003,7 +1031,7 @@ impl App {
 
     /// Always the one for its half of the day too, as on Android.
     fn pick_theme(&mut self, i: i32) {
-        let i = i.clamp(0, GLASS);
+        let i = i.clamp(0, LAST_THEME);
         // Glass was only what it starts with: picking a light theme leaves it for the night.
         if self.db.get("theme").is_none() && is_light(i) {
             let _ = self.db.set("theme-dark", &GLASS.to_string());
@@ -1108,6 +1136,8 @@ impl App {
 
         let on = self.spoken(true);
         let q = &self.ext_query;
+        let adults = self.db.get("ext-nsfw").as_deref() == Some("1");
+        self.b().set_ext_nsfw(adults);
         let mut rows: Vec<(u8, String, ExtItem)> = Vec::new();
         for e in installed.iter().filter(|e| repo::is_anime(&e.pkg) == self.anime) {
             if !e.name.to_lowercase().contains(q) {
@@ -1120,7 +1150,7 @@ impl App {
             };
             rows.push((!update as u8, e.name.to_lowercase(), self.ext_row(&e.pkg, &e.name, info, true, update, e.nsfw)));
         }
-        for o in offers.values().filter(|o| !mine.contains_key(o.pkg.as_str())) {
+        for o in offers.values().filter(|o| (adults || !o.nsfw) && !mine.contains_key(o.pkg.as_str())) {
             if !o.name.to_lowercase().contains(q) || !(o.langs.is_empty() || o.langs.iter().any(|l| on.contains(crate::langs::code(l)))) {
                 continue;
             }
@@ -1772,6 +1802,8 @@ impl App {
 
 /// The themes, in the order of `theme.slint`: three dark ones, three light ones and Glass.
 const GLASS: i32 = 6;
+// Dusk, the last one in theme.slint.
+const LAST_THEME: i32 = 7;
 
 fn is_light(theme: i32) -> bool {
     (3..=5).contains(&theme)

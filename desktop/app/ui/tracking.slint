@@ -114,8 +114,8 @@ export component TrackSheet inherits Sheet {
     if TrackUi.linked: VerticalLayout {
         spacing: 8px;
         Text { text: TrackUi.title; color: Theme.text; font-size: 17px; font-weight: 600; wrap: word-wrap; overflow: elide; max-height: 70px; }
-        Fact { name: "Status"; value: TrackUi.status; }
-        Fact { name: "Progress"; value: TrackUi.progress; }
+        if TrackUi.status != "": Fact { name: "Status"; value: TrackUi.status; }
+        if TrackUi.progress != "": Fact { name: "Progress"; value: TrackUi.progress; }
         Fact { name: "Score"; value: TrackUi.score; }
         if TrackUi.waiting != "": Fact { name: ""; value: TrackUi.waiting; }
     }

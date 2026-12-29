@@ -87,8 +87,10 @@ bar. Never for cards or rows.
 A seventh theme, and the one a new installation starts with; whoever picked another keeps it (`theme.slint`, `glass.rs`).
 The software renderer has no live blur, so what is behind is one still picture:
 
-- **Backdrop**: the cover of the open series, or of the first one in "Continue", then of the last ones
-  added, with some colour in it; without any, a quiet blue of ours. Blurred until only the colours are left, and darkened until white at 85% on the clearest pane is at
+- **Backdrop**: the cover of the open series, however grey. With no series open, the first cover with some colour
+  among "Continue" and the last ones added; without any, a quiet blue of ours, which is also the whole of **Dusk**,
+  the eighth theme. The picture is made from the colours, never the blurred cover: two soft lights in the two main colours over a dark ground,
+  or, if picked in Appearance, a gradient around the main one. It is darkened until white at 85% on the clearest pane is at
   least 4.5:1 (`words_can_be_read_on_any_cover`). It is made again only when the cover, the window or the theme changes.
 - **Accent**: the hue with most room in that cover, as a light tint with dark words on it.
 - **Panes** (`Pane`): a veil of white, a thin rim and a line of light at the top. Nothing is clipped or blurred.

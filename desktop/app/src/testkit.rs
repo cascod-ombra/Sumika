@@ -229,7 +229,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
         "filter" => ui.global::<Backend>().invoke_library_pick_filter(rest.parse().unwrap_or(0)),
         "sort" => ui.global::<Backend>().invoke_library_pick_sort(rest.parse().unwrap_or(0)),
         "look" => ui.global::<Backend>().invoke_check_library(),
-        "forget" => ui.global::<Backend>().invoke_forget(rest.parse().unwrap_or(0)),
+        "forget" => ui.global::<Backend>().invoke_forget(rest.parse().unwrap_or(0), false),
         "watch" => {
             let (k, v) = rest.split_once(' ').unwrap_or_default();
             ui.global::<Player>().invoke_pick_watch(k.into(), v.parse().unwrap_or(-1));
@@ -249,6 +249,7 @@ fn run(ui: &AppWindow, line: &str) -> String {
         "pin" => ui.global::<Backend>().invoke_pin_source(rest.into()),
         "incognito" => ui.global::<Backend>().invoke_pick_incognito(rest == "1"),
         "theme" => ui.global::<Backend>().invoke_pick_theme(rest.parse().unwrap_or(0)),
+        "glass-style" => ui.global::<Backend>().invoke_pick_glass_style(rest.parse().unwrap_or(0)),
         "follow" => ui.global::<Backend>().invoke_pick_follow(rest == "1"),
         "tab" => ui.global::<Backend>().invoke_go_tab(rest.parse().unwrap_or(0)),
         "check-update" => ui.global::<Backend>().invoke_check_update(),

@@ -99,6 +99,7 @@ pub fn other() -> Option<String> {
 #[derive(Clone)]
 pub struct Api {
     pub service: Service,
+    pub cancel: crate::host::Cancel,
     /// The library file, where the accounts are.
     pub db: PathBuf,
     /// See `other`.
@@ -229,7 +230,7 @@ struct Answer {
 
 impl Api {
     pub fn new(service: Service, db: PathBuf) -> Api {
-        Api { service, db, at: other() }
+        Api { service, db, at: other(), cancel: Default::default() }
     }
 
     fn address(&self, real: &str, fake: &str) -> String {
@@ -263,6 +264,10 @@ impl Api {
     }
 
     fn send(&self, ask: &Ask, token: Option<&str>) -> R<Answer> {
+        // Incognito can start while waiting for the service or between pages of a pull.
+        if self.cancel.is_cancelled() {
+            return Err(Oops::Left);
+        }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .timeout_connect(Some(Duration::from_secs(15)))

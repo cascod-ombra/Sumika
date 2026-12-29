@@ -16,6 +16,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Pages asked ahead of the one being read, and how many come down together.
@@ -73,6 +74,9 @@ impl Page {
 pub struct Reader {
     /// Changes with every chapter opened: late answers of an older one are recognised and dropped.
     pub session: u64,
+    incognito: Option<u64>,
+    /// Also held by pending downloads, so they cannot recreate a discarded directory.
+    temporary: Option<Arc<tempfile::TempDir>>,
     pub manga: Manga,
     pub chapter: Chapter,
     pub ext: ExtFile,
@@ -124,6 +128,12 @@ pub fn addresses(list: &Value) -> Vec<String> {
     list.as_array().into_iter().flatten().map(|p| path(&p["url"]) + " " + &path(&p["imageUrl"])).collect()
 }
 
+/// The folders of private chapters still on disk: the app was closed while their pages were coming.
+pub fn left_private(data: &std::path::Path) -> Vec<PathBuf> {
+    let private = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().starts_with("private-reader-");
+    std::fs::read_dir(data).into_iter().flatten().flatten().filter(private).map(|e| e.path()).collect()
+}
+
 /// The chapters around `id` in a list that goes from the newest to the oldest. Other versions of
 /// the same chapter (same name, other group) are skipped.
 pub fn around(all: &[Chapter], id: i64) -> (Option<Chapter>, Option<Chapter>) {
@@ -166,6 +176,15 @@ impl App {
             return;
         };
         let (next, previous) = around(&all, chapter);
+        let incognito = self.db.session();
+        let temporary = if incognito.is_some() && own.is_none() {
+            match tempfile::Builder::new().prefix("private-reader-").tempdir_in(&self.paths.data) {
+                Ok(dir) => Some(Arc::new(dir)),
+                Err(_) => return self.toast("Could not open a temporary folder for this chapter."),
+            }
+        } else {
+            None
+        };
         self.session += 1;
         let mode = Mode::from_stored(m.mode.unwrap_or(self.default_mode.stored()));
         let old = self.reader.take();
@@ -189,7 +208,9 @@ impl App {
             auto_tick: Instant::now(),
             own,
             session: self.session,
-            dir: self.paths.chapter(&m.source, &c.url),
+            dir: temporary.as_ref().map_or_else(|| self.paths.chapter(&m.source, &c.url), |dir| dir.path().to_owned()),
+            incognito,
+            temporary,
             manga: m,
             chapter: c,
             ext,
@@ -244,10 +265,14 @@ impl App {
         let (host, ext, cancel, session) = (self.host.clone(), r.ext.clone(), r.cancel.clone(), r.session);
         let source = r.manga.source.clone();
         let list = r.dir.join("pages.json");
+        let private = r.incognito.is_some();
         let memo: Value = serde_json::from_str(&r.chapter.memo).unwrap_or(json!({}));
         let ask = json!({ "chapter": r.chapter.url, "name": r.chapter.name, "memo": memo });
         self.net.run(move || {
             let got = host.ask(&ext, &source, "pages", ask, &cancel);
+            if private {
+                return post(move |app| app.got_pages(session, got));
+            }
             if let Ok(v) = &got {
                 let dir = list.parent().unwrap_or(&list);
                 // Pages are kept by number: if the site changed them, the kept ones are of no use.
@@ -419,7 +444,9 @@ impl App {
             r.pages[i].fetch = Fetch::Running;
             let (host, ext, cancel, source) = (self.host.clone(), r.ext.clone(), r.cancel.clone(), r.manga.source.clone());
             let ask = json!({ "chapter": r.chapter.url, "index": i, "url": r.pages[i].url, "imageUrl": r.pages[i].image_url });
+            let temporary = r.temporary.clone();
             self.net.run(move || {
+                let _keep = temporary;
                 let got = host.download(&ext, &source, "image", ask, &file, &cancel).and_then(|_| {
                     pictures::size_of(&file).ok_or_else(|| {
                         let _ = std::fs::remove_file(&file);
@@ -442,7 +469,7 @@ impl App {
         let state = (current, finished);
         if r.pages[first..=current].iter().all(|p| p.size().is_some()) && r.saved != Some(state) {
             r.saved = Some(state);
-            let written = self.db.progress(r.manga.id, r.chapter.id, current as i64, n as i64, finished).unwrap_or(false);
+            let written = self.db.progress(r.manga.id, r.chapter.id, current as i64, n as i64, finished, r.incognito).unwrap_or(false);
             // Only what was not read yet is news for the accounts.
             if written && finished && !r.chapter.read {
                 r.chapter.read = true;
@@ -592,7 +619,9 @@ impl App {
         r.items.clear();
         r.keys.clear();
         r.relayout();
-        let _ = self.db.set_mode(r.manga.id, mode.stored());
+        if r.incognito.is_none() {
+            let _ = self.db.set_mode(r.manga.id, mode.stored());
+        }
         self.ui.global::<Backend>().set_reader_mode(mode.index());
         self.seek(at);
     }
@@ -843,7 +872,7 @@ impl App {
     /// A chapter is left behind for another one, or for good.
     fn left(&mut self, r: Option<&Reader>) {
         if let Some(r) = r.filter(|r| r.own.is_some() && r.saved.is_some_and(|s| s.1)) {
-            self.after_saved(r.manga.id, r.chapter.id);
+            self.after_saved(r.manga.id, r.chapter.id, r.incognito);
         }
     }
 
@@ -1061,7 +1090,7 @@ impl Reader {
         let size = self.size(i)?;
         Some(Picture {
             to: pixels(size, self.rect_of(i), self.scale),
-            crop: self.options.crop,
+            crop: self.options.crop && self.incognito.is_none(),
             grey: self.options.grey,
             invert: self.options.invert,
         })
@@ -1153,6 +1182,16 @@ fn begin(page: i64, pages: i64, now: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_private_folders_are_left_over() {
+        let data = tempfile::tempdir().unwrap();
+        for name in ["private-reader-a1", "pages", "covers"] {
+            std::fs::create_dir(data.path().join(name)).unwrap();
+        }
+        assert_eq!(left_private(data.path()), [data.path().join("private-reader-a1")]);
+        assert!(left_private(&data.path().join("missing")).is_empty());
+    }
 
     #[test]
     fn a_shorter_version_is_not_finished_by_opening_it() {

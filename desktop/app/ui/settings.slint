@@ -175,9 +175,13 @@ component Appearance inherits VerticalLayout {
     CardGroup {
         SwitchRow { title: "Follow the system"; hint: "Uses the dark and the light theme chosen below, together with Windows."; on: Theme.follow; changed-to(v) => { Backend.pick-follow(v); } }
     }
+    if Theme.choice == 6 || (Theme.follow && Theme.dark-pick == 6): CardGroup {
+        ValueRow { title: "Glass background"; options: ["Two lights", "Gradient"]; current: Theme.glass-style; picked(i) => { Backend.pick-glass-style(i); } }
+    }
     Themes {
         title: "Dark themes";
         ThemeTile { index: 6; name: "Glass"; page: #1d2340; backdrop: @linear-gradient(150deg, #2c3a78 0%, #43305c 55%, #5a3324 100%); card: #ffffff33; high: #ffffff33; ink: #ffffff; muted: #ffffffb0; accent: Theme.glow; on-accent: #17140f; }
+        ThemeTile { index: 7; name: "Dusk"; page: #1b1e3c; backdrop: @linear-gradient(150deg, #262b55 0%, #262247 55%, #241c38 100%); card: #ffffff33; high: #ffffff33; ink: #ffffff; muted: #ffffffb0; accent: #b9c0ff; on-accent: #17140f; }
         ThemeTile { index: 0; name: "Dark"; page: #18181a; card: #262629; high: #3a3a3f; ink: #ffffff; muted: #aeaeb5; accent: #ffffff; on-accent: #18181a; }
         ThemeTile { index: 1; name: "Indigo"; page: #0b1220; card: #141f33; high: #23324e; ink: #eef3fc; muted: #a0aec8; accent: #8fb8ff; on-accent: #0b1220; }
         ThemeTile { index: 2; name: "Plum"; page: #160f1b; card: #231829; high: #38283f; ink: #f7f0fa; muted: #b7a7c2; accent: #e3a6f5; on-accent: #160f1b; }
@@ -306,7 +310,7 @@ component Library inherits VerticalLayout {
     }
     CardGroup {
         title: "Privacy";
-        SwitchRow { title: "Incognito"; hint: "What you read and watch is not remembered nor sent to your accounts, until you turn this off or close Sumika."; on: Backend.incognito; changed-to(v) => { Backend.pick-incognito(v); } }
+        SwitchRow { title: "Incognito"; hint: "Starts a session as if nothing had been read or watched before. History and progress of the session disappear when you turn it off or close Sumika, and your own come back. Library and downloads are still saved."; on: Backend.incognito; changed-to(v) => { Backend.pick-incognito(v); } }
     }
 }
 
