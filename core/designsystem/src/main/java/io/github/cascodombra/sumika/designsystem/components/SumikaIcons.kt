@@ -605,6 +605,13 @@ object SumikaIcons {
         )
     }
 
+    val Stop: ImageVector by lazy {
+        sumikaIcon("Stop",
+            shape = "M7.8 6H16.2A1.8 1.8 0 0 1 18 7.8V16.2A1.8 1.8 0 0 1 16.2 18H7.8A1.8 1.8 0 0 1 6 16.2V7.8A1.8 1.8 0 0 1 7.8 6Z",
+            solid = true,
+        )
+    }
+
     val NextSolid: ImageVector by lazy {
         sumikaIcon("NextSolid",
             shape = "M5.4 6.2V17.8A.9 .9 0 0 0 6.8 18.6L15.4 12.8A.9 .9 0 0 0 15.4 11.2L6.8 5.4A.9 .9 0 0 0 5.4 6.2Z",

@@ -1,8 +1,8 @@
 package io.github.cascodombra.sumika.anime
 
-import android.app.PendingIntent
+import android.app.Notification
 import android.content.Context
-import android.content.Intent
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -11,23 +11,32 @@ import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import io.github.cascodombra.sumika.MainActivity
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.anime.tv.TvService
 import io.github.cascodombra.sumika.work.UpdateWorker.Companion.hideTitlesWhenLocked
 
 /**
  * Tells Android what is playing, for the media controls of the system, headset buttons and watches. It exists only
- * while the player is on screen or in its small window. Main thread only; [close] before the player is released.
+ * while the player is on screen or in its small window, or a television plays. Main thread only; [close] before the
+ * player is released. There may be two: one of the television, and one of a player opened meanwhile on the phone.
  */
 @OptIn(UnstableApi::class)
-class NowPlaying(private val context: Context, player: Player, private val title: String, private val episode: String) {
+class NowPlaying(private val context: Context, player: Player, private var title: String, private var episode: String) {
     private var player = player
     private var shown = SessionPlayer(player, title, episode)
-    private val session = MediaSession.Builder(context, shown).setId("player").setSessionActivity(openApp()).build()
+    private val session = MediaSession.Builder(context, shown).setId("player-${++count}").setSessionActivity(TvService.openApp(context)).setCallback(Stops()).build()
+
+    // Media3 shows our own buttons in the system's controls only once this kind of controller has asked for them.
+    private val buttons = MediaController.Builder(context, session.token)
+        .setConnectionHints(Bundle().apply { putBoolean("androidx.media3.session.MediaNotificationManager", true) }).buildAsync()
     private val notifications = NotificationManagerCompat.from(context)
     private val events = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = post()
@@ -37,10 +46,23 @@ class NowPlaying(private val context: Context, player: Player, private val title
     private var previous: (() -> Unit)? = null
     private var next: (() -> Unit)? = null
     private var image: ByteArray? = null
+    private var card: Notification? = null
+    val hasArtwork get() = image != null
+
+    /** The television has another episode of the same series. */
+    fun episode(title: String, episode: String) {
+        this.title = title
+        this.episode = episode
+        shown.about(title, episode)
+        post()
+    }
 
     /** The controls move to another player: the television, or back. There they stay with the app closed or the phone locked. */
     fun moveTo(other: Player, television: Boolean) {
-        if (other === player) return
+        // Made for a television, it has had that player from the start.
+        if (other === player && television == onTv) return
+        if (onTv && !television) forgetCard()
+        else if (television && visible) notifications.cancel(LOCAL)
         player.removeListener(events)
         player = other
         onTv = television
@@ -51,11 +73,33 @@ class NowPlaying(private val context: Context, player: Player, private val title
         }
         session.player = shown
         other.addListener(events)
-        TvService.card = null
-        if (visible || onTv) post() else notifications.cancel(ID)
+        session.setMediaButtonPreferences(if (onTv) listOf(stopButton) else emptyList())
+        post()
+    }
+
+    private val stopButton by lazy {
+        CommandButton.Builder(CommandButton.ICON_STOP).setDisplayName(context.getString(R.string.player_tv_stop)).setSessionCommand(STOP)
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW).build()
+    }
+
+    /** Stop in the system's controls does what it does in the notification: with the app closed too. */
+    private class Stops : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(STOP).build()).build()
+
+        override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
+            if (command == STOP) TvService.onStop?.invoke()
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
     }
 
     init { player.addListener(events) }
+
+    private fun forgetCard() {
+        if (TvService.card === card) TvService.card = null
+        card = null
+    }
 
     /** Previous and next episode; null when there is none. */
     fun neighbours(previous: (() -> Unit)?, next: (() -> Unit)?) {
@@ -74,15 +118,16 @@ class NowPlaying(private val context: Context, player: Player, private val title
     fun show(show: Boolean) {
         visible = show
         shown.onScreen = show || onTv
-        if (show || onTv) post() else notifications.cancel(ID)
+        if (show || onTv) post() else notifications.cancel(LOCAL)
     }
 
     fun close() {
         visible = false
         player.removeListener(events)
+        MediaController.releaseFuture(buttons)
         session.release()
-        TvService.card = null
-        if (!onTv) notifications.cancel(ID)
+        // That of the television is the service's, and goes with it.
+        if (onTv) forgetCard() else notifications.cancel(LOCAL)
     }
 
     // Media notifications need no permission; without it, only the ordinary notification is missing.
@@ -94,28 +139,31 @@ class NowPlaying(private val context: Context, player: Player, private val title
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(episode)
-            .setContentIntent(openApp())
+            .setContentIntent(TvService.openApp(context))
+            .apply { if (onTv) addAction(R.drawable.ic_stop, context.getString(R.string.player_tv_stop), TvService.stopIntent(context)) }
             .setStyle(MediaStyleNotificationHelper.MediaStyle(session))
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .hideTitlesWhenLocked(context, context.getString(R.string.notify_channel_playing))
             .build()
-        if (onTv) TvService.card = notification
-        notifications.notify(ID, notification)
+        if (onTv) {
+            card = notification
+            TvService.card = notification
+        }
+        notifications.notify(if (onTv) TvService.NOTIFICATION else LOCAL, notification)
     }
 
-    private fun openApp(): PendingIntent = PendingIntent.getActivity(
-        context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
-    )
-
     private companion object {
-        const val ID = TvService.NOTIFICATION
+        /** Not that of the television, which may be playing something else. */
+        const val LOCAL = 1005
+        val STOP = SessionCommand("io.github.cascodombra.sumika.TV_STOP", Bundle.EMPTY)
+        var count = 0
     }
 }
 
 /** The player with what it does not know: title, cover, and the episodes before and after. */
 @OptIn(UnstableApi::class)
-internal class SessionPlayer(player: Player, private val title: String, private val episode: String) : ForwardingSimpleBasePlayer(player) {
+internal class SessionPlayer(player: Player, private var title: String, private var episode: String) : ForwardingSimpleBasePlayer(player) {
     private var previous: (() -> Unit)? = null
     private var next: (() -> Unit)? = null
     private var image: ByteArray? = null
@@ -131,6 +179,12 @@ internal class SessionPlayer(player: Player, private val title: String, private 
 
     fun artwork(image: ByteArray) {
         this.image = image
+        invalidateState()
+    }
+
+    fun about(title: String, episode: String) {
+        this.title = title
+        this.episode = episode
         invalidateState()
     }
 

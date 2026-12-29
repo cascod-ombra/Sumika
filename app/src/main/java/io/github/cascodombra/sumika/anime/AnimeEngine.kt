@@ -276,6 +276,16 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
         return tvShow(TvMedia.open(data, DataSpec(Uri.parse(video.videoUrl)), sounds = sounds, language = PlayerSettings.audioLanguage(context), picked = audio), texts, subtitle, own)
     }
 
+    /** Called by a reader on the television server. Interrupting it also stops the wait for the list. */
+    internal fun renewTvStream(
+        episode: EpisodeEntity, anime: AnimeEntity, label: String, client: OkHttpClient, privatePlayback: Boolean,
+        audio: String?, subtitle: String?, own: SubtitleChoice,
+    ): TvMedia? = kotlinx.coroutines.runBlocking {
+        invalidateVideos(episode.id)
+        val option = awaitVideos(episode, anime).firstOrNull { it.label == label } ?: return@runBlocking null
+        tvStream(option.video, client, privatePlayback, audio, subtitle, own).media
+    }
+
     /** The same for a downloaded episode; null if it is not on the phone. */
     internal suspend fun tvDownload(episodeId: Long, audio: String?, subtitle: String?, own: SubtitleChoice): TvShow? {
         val meta = downloads.meta(episodeId) ?: return null
@@ -285,7 +295,13 @@ class AnimeEngine(private val context: Context, db: SumikaDatabase) {
             TvSound(DataSpec.Builder().setUri(Uri.parse(it.url)).setKey(it.customCacheKey).build(), it.lang)
         }
         val texts = meta.subtitles.filter { File(it.path).isFile }.mapIndexed { i, t -> TvText(t.lang, t.lang, i == 0) { File(t.path).readText() } }
-        val media = TvMedia.open(data, spec, meta.request.streamKeys.map { it.toStreamKey() }, Int.MAX_VALUE, sounds, PlayerSettings.audioLanguage(context), audio)
+        val media = TvMedia.open(data, spec, meta.request.streamKeys.map { it.toStreamKey() }, Int.MAX_VALUE, sounds, PlayerSettings.audioLanguage(context), audio) {
+            val cache = downloads.downloadCache()
+            val key = episodeCacheKeyFactory(episodeId).buildCacheKey(spec)
+            // With a hole in it, what is here is not all of it.
+            val here = cache.getCachedLength(key, 0, C.LENGTH_UNSET.toLong())
+            if (here == cache.getCachedSpans(key).sumOf { span -> span.length }) here else C.LENGTH_UNSET.toLong()
+        }
         return tvShow(media, texts, subtitle, own)
     }
 

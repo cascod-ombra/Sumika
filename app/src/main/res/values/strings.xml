@@ -820,6 +820,8 @@
     <string name="player_tv_again">Search again</string>
     <string name="player_tv_no_seek">The TV can\'t jump inside this video</string>
     <string name="player_tv_stopped">Stopped on the TV</string>
+    <string name="player_tv_stop">Stop on the TV</string>
+    <string name="player_tv_gave_up">The TV stopped: this video no longer loads</string>
     <string name="player_tv_lost">The TV no longer answers</string>
     <string name="player_tv_refused">The TV can\'t play this video. Try another quality.</string>
     <string name="player_tv_format">This format can\'t go to a TV. Try another quality.</string>

@@ -8,7 +8,7 @@ import kotlin.concurrent.thread
  * Gets what comes next while the television is still taking what came before, so that a slow answer of the source is not
  * a stop on its screen. At most [limit] bytes wait, or one block when it alone is larger.
  */
-internal class Ahead(private val limit: Long) {
+internal class Ahead(private val limit: Long, private val waiting: (Boolean) -> Unit = {}) {
     private val lock = Object()
     private val ready = ArrayDeque<ByteArray>()
     private var bytes = 0L
@@ -36,7 +36,8 @@ internal class Ahead(private val limit: Long) {
     private fun take(first: Boolean): ByteArray? = synchronized(lock) {
         if (ready.isEmpty() && !ended) {
             val since = System.nanoTime()
-            while (ready.isEmpty() && !ended) lock.wait()
+            waiting(true)
+            try { while (ready.isEmpty() && !ended) lock.wait() } finally { waiting(false) }
             if (!first && ready.isNotEmpty()) { gaps++; waitedMs += (System.nanoTime() - since) / 1_000_000 }
         }
         val block = ready.poll()

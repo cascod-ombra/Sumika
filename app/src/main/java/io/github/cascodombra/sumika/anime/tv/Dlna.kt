@@ -91,17 +91,19 @@ internal const val RENDERING = "urn:schemas-upnp-org:service:RenderingControl:1"
 data class TvPosition(val positionMs: Long, val durationMs: Long, val uri: String)
 
 /** The commands of one television. Every call blocks and may throw [IOException]. */
-internal class TvRemote(val device: TvDevice, network: HomeNetwork) {
-    private val http = TvHttp(network)
+internal class TvRemote(val device: TvDevice, @Volatile var network: HomeNetwork) {
+    @Volatile private var active: TvHttp? = null
+
+    fun interrupt() { active?.interrupt() }
 
     // These two wait: the television may be asking its owner whether to allow this phone.
     fun load(uri: String, metadata: String) { call("SetAVTransportURI", "CurrentURI" to uri, "CurrentURIMetaData" to metadata, patience = 30_000) }
-    fun play() { call("Play", "Speed" to "1", patience = 30_000) }
+    fun play(patience: Int = 30_000) { call("Play", "Speed" to "1", patience = patience) }
     fun pause() { call("Pause") }
     fun stop() { call("Stop") }
     fun seek(ms: Long) { call("Seek", "Unit" to "REL_TIME", "Target" to dlnaTime(ms)) }
-    fun state(): String = call("GetTransportInfo").text("CurrentTransportState")
-    fun position(): TvPosition = call("GetPositionInfo").let {
+    fun state(patience: Int = 5_000): String = call("GetTransportInfo", patience = patience).text("CurrentTransportState")
+    fun position(patience: Int = 5_000): TvPosition = call("GetPositionInfo", patience = patience).let {
         TvPosition(parseDlnaTime(it.text("RelTime")) ?: 0, parseDlnaTime(it.text("TrackDuration")) ?: 0, it.text("TrackURI"))
     }
     fun volume(): Int? = device.rendering?.let { call("GetVolume", "Channel" to "Master", to = it, service = RENDERING).text("CurrentVolume").toIntOrNull() }
@@ -115,7 +117,11 @@ internal class TvRemote(val device: TvDevice, network: HomeNetwork) {
             args.forEach { (k, v) -> append("<$k>${escapeXml(v)}</$k>") }
             append("</u:$action></s:Body></s:Envelope>")
         }
-        val (status, answer) = http.request("POST", to, mapOf("Content-Type" to "text/xml; charset=\"utf-8\"", "SOAPACTION" to "\"$service#$action\""), body.toByteArray(), patience)
+        val http = TvHttp(network)
+        active = http
+        val (status, answer) = try {
+            http.request("POST", to, mapOf("Content-Type" to "text/xml; charset=\"utf-8\"", "SOAPACTION" to "\"$service#$action\""), body.toByteArray(), patience)
+        } finally { active = null }
         if (status !in 200..299) throw TvRefused(action, runCatching { parseXml(answer).text("errorCode").toInt() }.getOrDefault(status))
         return parseXml(answer)
     }
@@ -126,14 +132,19 @@ internal class TvRemote(val device: TvDevice, network: HomeNetwork) {
  * and that stays true, but no television on a home network speaks anything else.
  */
 internal class TvHttp(private val network: HomeNetwork) {
+    @Volatile private var active: Socket? = null
+
+    fun interrupt() { try { active?.close() } catch (_: IOException) { } }
+
     fun get(uri: URI): String = request("GET", uri).let { (status, body) -> if (status == 200) body else throw IOException("HTTP $status") }
 
     fun request(method: String, uri: URI, headers: Map<String, String> = emptyMap(), body: ByteArray = ByteArray(0), patience: Int = 5_000): Pair<Int, String> {
         val port = if (uri.port > 0) uri.port else 80
         Socket().use { socket ->
+            active = socket
             network.bind(socket)
             socket.soTimeout = patience
-            socket.connect(InetSocketAddress(InetAddress.getByName(uri.host), port), 3_000)
+            socket.connect(InetSocketAddress(InetAddress.getByName(uri.host), port), minOf(patience, 3_000))
             val path = (uri.rawPath?.ifEmpty { "/" } ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
             val head = buildString {
                 append("$method $path HTTP/1.1\r\nHost: ${uri.host}:$port\r\nConnection: close\r\nContent-Length: ${body.size}\r\n")

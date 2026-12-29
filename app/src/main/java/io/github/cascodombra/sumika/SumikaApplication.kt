@@ -112,13 +112,14 @@ class SumikaApplication : Application(), SingletonImageLoader.Factory {
         return try {
             block(animeEngine())
         } finally {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                if (io.github.cascodombra.sumika.mode.ModeStore.get(this@SumikaApplication) != ContentMode.ANIME) {
-                    animeHold.requestRelease(isAnimeMode = false)
-                }
-                unholdAnimeEngine()
-            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { letAnimeEngineGo() }
         }
+    }
+
+    /** Ends a hold; in Manga mode the engine goes with the last one, whoever created it. */
+    suspend fun letAnimeEngineGo() {
+        if (io.github.cascodombra.sumika.mode.ModeStore.get(this) != ContentMode.ANIME) animeHold.requestRelease(isAnimeMode = false)
+        unholdAnimeEngine()
     }
 
     fun cancelAnimeEngineRelease() {

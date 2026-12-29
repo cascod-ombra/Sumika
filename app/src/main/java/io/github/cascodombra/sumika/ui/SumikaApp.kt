@@ -101,6 +101,9 @@ import io.github.cascodombra.sumika.ui.settings.SettingsScreen
 import io.github.cascodombra.sumika.ui.explore.ExploreScreen
 import io.github.cascodombra.sumika.ui.manga.MangaScreen
 import io.github.cascodombra.sumika.ui.reader.ReaderScreen
+import io.github.cascodombra.sumika.anime.tv.TvKeeper
+import io.github.cascodombra.sumika.ui.anime.TvBar
+import io.github.cascodombra.sumika.ui.anime.TvBarHeight
 import io.github.cascodombra.sumika.SumikaApplication
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SManga
@@ -241,7 +244,8 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
     } else libraryPage != null
     LaunchedEffect(covered) { if (covered) keyboard?.hide() }
     // Space taken at the bottom by the floating bar and by the system one, so the end of a list clears both.
-    val barInset = TabBarHeight + TabBarMargin * 2 + steadyNavigationBar.asPaddingValues().calculateBottomPadding()
+    val onTelevision by TvKeeper.shown.collectAsStateWithLifecycle()
+    val barInset = TabBarHeight + TabBarMargin * 2 + (if (onTelevision != null) TvBarHeight + TabBarMargin else 0.dp) + steadyNavigationBar.asPaddingValues().calculateBottomPadding()
     CompositionLocalProvider(LocalGlassSource provides hazeState, LocalBarInset provides barInset) {
     Box(Modifier.fillMaxSize().background(SumikaColors.background)) {
         Box(Modifier.fillMaxSize()) {
@@ -338,6 +342,21 @@ fun SumikaApp(showSplash: Boolean, openUpdates: Boolean = false, onUpdatesOpened
                 .padding(horizontal = TabBarSide, vertical = TabBarMargin)
                 .sumikaGlass(hazeState),
         )
+        onTelevision?.let { now ->
+            TvBar(
+                now,
+                // With "Manga only" there is no anime side to open: it can still be paused and stopped.
+                onOpen = {
+                    if (mode != ContentMode.ANIME) switchMode(ContentMode.ANIME)
+                    AnimeNav.playEpisode = now.episodeId
+                }.takeIf { only != ContentMode.MANGA },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(steadyNavigationBar)
+                    .padding(start = TabBarSide, end = TabBarSide, bottom = TabBarHeight + TabBarMargin * 2)
+                    .sumikaGlass(hazeState),
+            )
+        }
         PageHost(openChapter, motion = PageMotion.FADE) { id -> io.github.cascodombra.sumika.designsystem.theme.SumikaDarkTheme { key(id) { ReaderScreen(startChapterId = id, onBack = { openChapter = null }) } } }
         if (shown == ContentMode.ANIME) AnimeOverlays()
         // Over everything, because any screen may need it: the site asking to see a person, or opened from a menu.

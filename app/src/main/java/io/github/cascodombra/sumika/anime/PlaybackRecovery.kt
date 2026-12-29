@@ -23,7 +23,7 @@ internal enum class PlaybackFailure {
 }
 
 internal fun playbackFailure(errorCode: Int, httpStatus: Int?): PlaybackFailure = when {
-    httpStatus == 401 || httpStatus == 403 || httpStatus == 404 || httpStatus == 410 -> PlaybackFailure.LINK
+    httpStatus == 401 || httpStatus == 403 || httpStatus == 404 || httpStatus == 410 || httpStatus == 416 -> PlaybackFailure.LINK
     errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
         errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> PlaybackFailure.NETWORK
     else -> PlaybackFailure.OTHER

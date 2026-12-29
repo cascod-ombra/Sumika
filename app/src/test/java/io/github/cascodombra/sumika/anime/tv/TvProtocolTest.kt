@@ -77,11 +77,26 @@ class TvProtocolTest {
         assertTrue(TvServer.parseRange("bytes=9-3", 100)!!.isEmpty())
     }
 
+    private fun at(base: Long) = TvClock().apply { start(base) }
+
     @Test fun positionInAStreamThatStartsHalfway() {
         // Counted from its own start, and by the times inside it.
-        assertEquals(605_000L, TvPlayer.tvToEpisode(5_000, 600_000, 604_000))
-        assertEquals(605_000L, TvPlayer.tvToEpisode(605_000, 600_000, 604_000))
-        assertEquals(5_000L, TvPlayer.tvToEpisode(5_000, 0, 4_000))
+        assertEquals(605_000L, at(600_000).episode(5_000, 604_000))
+        assertEquals(605_000L, at(600_000).episode(605_000, 604_000))
+        assertEquals(5_000L, at(0).episode(5_000, 4_000))
+    }
+
+    @Test fun theClockOfAStreamDoesNotChangeAfterASilence() {
+        val own = at(300_000)
+        assertEquals(302_000L, own.episode(2_000, 302_500))
+        // Three minutes went by unheard, and what was expected stood still.
+        assertEquals(482_000L, own.episode(182_000, 317_000))
+        val whole = at(300_000)
+        assertEquals(300_000L, whole.episode(0, 301_000))
+        assertEquals(302_000L, whole.episode(302_000, 302_500))
+        assertEquals(700_000L, whole.episode(700_000, 320_000))
+        whole.start(300_000)
+        assertEquals(302_000L, whole.episode(2_000, 302_500))
     }
 
     @Test fun stoppedIsNotAlwaysTheEnd() {

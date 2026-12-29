@@ -41,6 +41,23 @@ internal class TvSound(val spec: DataSpec, val language: String)
 /** A video in a form a television can play, read through the player's own client, headers and caches. */
 @OptIn(UnstableApi::class)
 internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String) {
+    /** Each read takes its links, headers and keys from the same copy. */
+    @Volatile var current: TvMedia = this
+        private set
+
+    fun takeOver(fresh: TvMedia): Boolean {
+        val same = when (this) {
+            is File -> fresh is File && length > 0 && length == fresh.length && mime == fresh.mime
+            is Parts -> fresh is Parts && match(parts, fresh.parts) && match(sound, fresh.sound)
+        }
+        if (same) current = fresh.current
+        return same
+    }
+
+    private fun match(a: List<TvPart>, b: List<TvPart>) = a.size == b.size && a.indices.all { i ->
+        kotlin.math.abs(a[i].startMs - b[i].startMs) <= 50 && kotlin.math.abs(a[i].span.endMs - b[i].span.endMs) <= 50
+    }
+
     /** A single file: the television asks for the bytes it wants. */
     class File(factory: DataSource.Factory, val spec: DataSpec, val length: Long, mime: String) : TvMedia(factory, mime)
 
@@ -65,13 +82,16 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
 
         fun indexAt(ms: Long): Int = parts.indexOfLast { it.startMs <= ms }.coerceAtLeast(0)
 
+        /** The piece that starts closest to [ms]: from the one before, ten seconds further could be none at all. */
+        fun indexNear(ms: Long): Int = parts.indices.minBy { kotlin.math.abs(parts[it].startMs - ms) }
+
         /**
          * Gives the pieces from [first] on as the television must get them. [patiently] tries again what does not load; it
          * is called from several threads.
          */
         fun forEachFrom(first: Int, shape: TvShape, patiently: (() -> ByteArray) -> ByteArray, send: (ByteArray) -> Unit) {
-            Together(parts.size, AT_ONCE) { i, slowDown -> patiently { slowerAfter(slowDown) { read(parts[i]) } } }.use { pictures ->
-                Together(sound.size, AT_ONCE) { i, slowDown -> patiently { slowerAfter(slowDown) { plain(sound[i]) } } }.use { sounds ->
+            Together(parts.size, AT_ONCE) { i, slowDown -> patiently { slowerAfter(slowDown) { (current as Parts).run { read(parts[i]) } } } }.use { pictures ->
+                Together(sound.size, AT_ONCE) { i, slowDown -> patiently { slowerAfter(slowDown) { (current as Parts).run { plain(sound[i]) } } } }.use { sounds ->
                     val mixer = if (sound.isEmpty()) null else mixer(first, sounds::get)
                     val shaper = TsShape(shape)
                     for (i in first until parts.size) {
@@ -115,7 +135,8 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
         /**
          * Looks at the video and prepares it. [streamKeys] are the renditions of a download: only those are on the phone.
          * [sounds] are those that come next to the video, [language] the one wanted and
-         * [picked] the name of the one chosen now. Blocks.
+         * [picked] the name of the one chosen now. [lengthOf] is asked when the source does not say how long
+         * a file is, as for a download: without it a television cannot move inside the video. Blocks.
          */
         fun open(
             factory: DataSource.Factory,
@@ -125,6 +146,7 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
             sounds: List<TvSound> = emptyList(),
             language: String? = null,
             picked: String? = null,
+            lengthOf: () -> Long = { C.LENGTH_UNSET.toLong() },
         ): TvMedia {
             val source = factory.createDataSource()
             val head = ByteArray(HEAD_BYTES)
@@ -148,7 +170,8 @@ internal sealed class TvMedia(val factory: DataSource.Factory, val mime: String)
             }
             // A single file has no room for another sound.
             if (sounds.isNotEmpty()) throw TvUnsupported(TvObstacle.SEPARATE_AUDIO)
-            return File(factory, spec, length, fileMime(start) ?: throw TvUnsupported(TvObstacle.FORMAT))
+            val mime = fileMime(start) ?: throw TvUnsupported(TvObstacle.FORMAT)
+            return File(factory, spec, if (length > 0) length else lengthOf(), mime)
         }
 
         /** A sound that can go with the video; without [spec] it is already inside. */

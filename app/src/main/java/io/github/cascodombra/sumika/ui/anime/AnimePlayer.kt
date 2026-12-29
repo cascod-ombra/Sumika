@@ -1,7 +1,5 @@
 package io.github.cascodombra.sumika.ui.anime
 
-import io.github.cascodombra.sumika.data.info
-import io.github.cascodombra.sumika.download.DownloadAhead
 import io.github.cascodombra.sumika.ui.site.RetryAfterVisit
 import io.github.cascodombra.sumika.ui.site.SiteDoor
 import io.github.cascodombra.sumika.ui.site.rememberSiteCheck
@@ -51,7 +49,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import io.github.cascodombra.sumika.anime.toSegments
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,20 +96,27 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.ui.compose.ContentFrame
-import coil3.request.allowHardware
-import coil3.toBitmap
-import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import io.github.cascodombra.sumika.R
 import io.github.cascodombra.sumika.SumikaApplication
 import io.github.cascodombra.sumika.anime.AnimeEngine
 import io.github.cascodombra.sumika.anime.AutoResume
-import io.github.cascodombra.sumika.anime.FallbackStep
 import io.github.cascodombra.sumika.anime.NowPlaying
 import io.github.cascodombra.sumika.anime.PlaybackFailure
+import io.github.cascodombra.sumika.anime.EpisodeLog
+import io.github.cascodombra.sumika.anime.EpisodeReady
+import io.github.cascodombra.sumika.anime.Patience
+import io.github.cascodombra.sumika.anime.Recovery
 import io.github.cascodombra.sumika.anime.ServerFallback
-import io.github.cascodombra.sumika.anime.serverOptions
+import io.github.cascodombra.sumika.anime.await
+import io.github.cascodombra.sumika.anime.findSegments
+import io.github.cascodombra.sumika.anime.loadMessage
+import io.github.cascodombra.sumika.anime.meteredCap
+import io.github.cascodombra.sumika.anime.openEpisode
+import io.github.cascodombra.sumika.anime.preferredVideo
+import io.github.cascodombra.sumika.anime.recovery
+import io.github.cascodombra.sumika.anime.skippableAt
+import io.github.cascodombra.sumika.anime.televisionFailure
 import io.github.cascodombra.sumika.anime.awaitInternet
 import io.github.cascodombra.sumika.anime.failure
 import io.github.cascodombra.sumika.anime.isConnectionProblem
@@ -121,16 +125,21 @@ import io.github.cascodombra.sumika.anime.upscale.UpscaleDecision
 import io.github.cascodombra.sumika.anime.upscale.UpscaleLevel
 import io.github.cascodombra.sumika.anime.upscale.UpscaleLimit
 import io.github.cascodombra.sumika.anime.upscale.UpscaledPlayer
-import io.github.cascodombra.sumika.anime.selectInitialVideoIndex
-import io.github.cascodombra.sumika.anime.tv.TvShow
 import io.github.cascodombra.sumika.anime.tv.TvTrack
 import io.github.cascodombra.sumika.anime.tv.TsShape
 import io.github.cascodombra.sumika.anime.tv.TvShape
 import io.github.cascodombra.sumika.anime.tv.AwakeLifecycle
-import io.github.cascodombra.sumika.anime.tv.TvDevice
 import io.github.cascodombra.sumika.anime.tv.TvEnd
+import io.github.cascodombra.sumika.anime.tv.TvEvents
 import io.github.cascodombra.sumika.anime.tv.TvLink
-import io.github.cascodombra.sumika.anime.tv.TvMedia
+import io.github.cascodombra.sumika.anime.tv.TvKeeper
+import io.github.cascodombra.sumika.anime.tv.TvSession
+import io.github.cascodombra.sumika.anime.tv.TvTarget
+import io.github.cascodombra.sumika.anime.tv.clientOf
+import io.github.cascodombra.sumika.anime.tv.coverBytes
+import io.github.cascodombra.sumika.anime.tv.message
+import io.github.cascodombra.sumika.anime.tv.put
+import io.github.cascodombra.sumika.anime.tv.tvSource
 import io.github.cascodombra.sumika.anime.tv.TvObstacle
 import io.github.cascodombra.sumika.anime.tv.TvPlayer
 import io.github.cascodombra.sumika.anime.tv.TvService
@@ -139,13 +148,9 @@ import io.github.cascodombra.sumika.anime.SubtitleChoice
 import io.github.cascodombra.sumika.anime.SubtitleDelay
 import io.github.cascodombra.sumika.anime.SubtitleFile
 import io.github.cascodombra.sumika.anime.Subtitles
-import io.github.cascodombra.sumika.anime.streamChoices
-import io.github.cascodombra.sumika.anime.shouldPrefetchNextEpisode
-import io.github.cascodombra.sumika.data.AnimeEntity
-import io.github.cascodombra.sumika.data.EpisodeEntity
+import io.github.cascodombra.sumika.data.Incognito
 import io.github.cascodombra.sumika.designsystem.components.PillChip
 import io.github.cascodombra.sumika.designsystem.theme.DarkColors
-import io.github.cascodombra.sumika.sourceapi.SourceRuntime
 import io.github.cascodombra.sumika.ui.format.TimeFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -159,23 +164,20 @@ import kotlinx.coroutines.launch
 
 private sealed interface Load {
     data object Loading : Load
-    data class Failed(val message: String) : Load
-    data class Ready(
-        val anime: AnimeEntity,
-        val episode: EpisodeEntity,
-        val videos: List<VideoOption>,
-        val prev: EpisodeEntity?,
-        val next: EpisodeEntity?,
-        val offlineSource: MediaSource? = null,
-        val subtitles: SubtitleFile? = null,
-    ) : Load
+    /** [network] = the connection was missing: with a television waiting it is tried again by itself. */
+    data class Failed(val message: String, val network: Boolean) : Load
+    data class Ready(val episode: EpisodeReady) : Load
+}
+
+/** What the television of this screen is doing, for who has to decide about it from outside the page of an episode. */
+private class OnTv {
+    var player: TvPlayer? = null
+    /** Handed over already, or at its end, or impossible to play: there is nothing left to hand over once the screen is gone. */
+    var finished = false
 }
 
 /** One choosable audio or subtitle track of the current video. */
 private data class TrackChoice(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean, val language: String? = null)
-
-/** The television chosen by the user. */
-private data class TvTarget(val device: TvDevice)
 
 private const val PIP_ACTION = "io.github.cascodombra.sumika.PIP_PLAY_PAUSE"
 
@@ -197,42 +199,68 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
     val app = context.applicationContext as SumikaApplication
     val engine: AnimeEngine = remember { app.animeEngine() }
     val library = engine.library
-    var load by remember(episodeId) { mutableStateOf<Load>(Load.Loading) }
+    // Come back to the episode that went on without the screen: it is taken as it is.
+    val kept = remember(episodeId) { TvKeeper.sessionOf(episodeId) }
+    val whole = remember(episodeId) { kept?.settled == true }
+    var load by remember(episodeId) { mutableStateOf<Load>(kept?.ready?.takeIf { whole }?.let { Load.Ready(it) } ?: Load.Loading) }
     var reloadTick by remember { mutableIntStateOf(0) }
-    val noVideos = stringResource(R.string.player_no_videos)
+    // The television in use, kept from one episode to the next. The phone may go to sleep meanwhile.
+    var tv by remember { mutableStateOf(kept?.target) }
+    // What a television began in incognito stays out of the history, also in the next episodes and once incognito has ended.
+    var privateFrom by remember { mutableStateOf<Int?>(null) }
+    // The phone got by itself to the episode that is on the television: from here on there is only one.
+    remember(kept) { kept?.also { tv = it.target; privateFrom = it.privateSession } }
+    val onTv = remember { OnTv() }
 
     LaunchedEffect(episodeId, reloadTick) {
+        if (load is Load.Ready) return@LaunchedEffect
         load = Load.Loading
-        load = try {
-            val episode = library.episode(episodeId) ?: error("Episode not found")
-            val anime = library.animeOnce(episode.animeId) ?: error("Anime not found")
-            val (next, prev) = library.neighbours(episode)
-            val offlineSource = engine.downloadedMediaSource(episodeId)
-            val subtitles = kotlinx.coroutines.withContext(Subtitles.io) { Subtitles.load(context, episodeId) }
-            if (offlineSource != null) {
-                Load.Ready(anime, episode, emptyList(), prev, next, offlineSource, subtitles)
-            } else {
-                val videos = engine.awaitVideos(episode, anime, forceRefresh = reloadTick > 0)
-                if (videos.isEmpty()) Load.Failed(noVideos) else Load.Ready(anime, episode, videos, prev, next, subtitles = subtitles)
+        val patience = Patience(Patience.SOURCE_MS)
+        var again = reloadTick > 0
+        while (true) {
+            val failed = try {
+                load = Load.Ready(engine.openEpisode(context, episodeId, again))
+                return@LaunchedEffect
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Load.Failed(loadMessage(context, e), isConnectionProblem(e))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            val root = generateSequence(e) { it.cause }.last()
-            Load.Failed(root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName)
+            load = failed
+            // Nobody may be looking at the phone.
+            if (tv == null || !failed.network || !patience.await(context)) return@LaunchedEffect
+            again = true
         }
     }
 
-    // The television in use, kept from one episode to the next. The phone may go to sleep meanwhile.
-    var tv by remember { mutableStateOf<TvTarget?>(null) }
     val view = LocalView.current
+    val episodeNow by rememberUpdatedState(episodeId)
     LaunchedEffect(tv == null) { view.keepScreenOn = tv == null }
+    // Disposed after the page of the episode, which comes later in here: that has already handed over what was playing.
     DisposableEffect(tv) {
         val target = tv ?: return@DisposableEffect onDispose { }
-        TvService.start(context, target.device.name)
+        // Taken back, or replaced by what is about to play. Before the service starts: it must not be stopped after.
+        if (kept == null || target != kept.target || !TvKeeper.give(kept, whole)) TvKeeper.end()
+        // The real activity comes back even when Compose was kept awake for the television.
+        val lifecycle = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) TvService.start(context, target.device.name)
+        }
+        if (lifecycle == null) TvService.start(context, target.device.name) else lifecycle.addObserver(observer)
+        TvService.onStop = { onTv.player?.quit() ?: run { tv = null } }
         AwakeLifecycle.keep = true
         onDispose {
-            TvService.stop(context)
+            lifecycle?.removeObserver(observer)
+            // Between two episodes there is nothing to hand over but the television: the keeper starts the next one.
+            val page = AnimeNav.playEpisode
+            val failed = load as? Load.Failed
+            if (tv == target && TvKeeper.shown.value == null && !onTv.finished && if (failed == null) page == null || page == episodeNow else failed.network && page == episodeNow) {
+                TvKeeper.take(context, TvSession(target, episodeNow, privateFrom ?: Incognito.session.value?.id))
+            }
+            if (TvKeeper.shown.value == null) {
+                TvService.onStop = null
+                TvService.stop(context)
+            }
             AwakeLifecycle.keep = false
         }
     }
@@ -273,15 +301,18 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
                     if (check != null) SiteDoor.pass(check) else reloadTick++
                 }
             }
-            is Load.Ready -> PlayerContent(
-                state,
+            is Load.Ready -> androidx.compose.runtime.key(state.episode.episode.id) { PlayerContent(
+                state.episode,
                 engine,
                 activity,
                 onBack,
                 onEpisode = { AnimeNav.play(engine, it) },
                 target = tv,
-                onTarget = { tv = it },
-            )
+                onTarget = { tv = it; if (it == null) privateFrom = null },
+                kept = kept.takeIf { whole },
+                onTv = onTv,
+                privateFrom = privateFrom,
+            ) }
         }
         if (load !is Load.Ready) {
             IconButton(onClick = onBack, modifier = Modifier.padding(8.dp)) {
@@ -294,15 +325,18 @@ fun AnimePlayerScreen(episodeId: Long, onBack: () -> Unit) {
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Activity?, onBack: () -> Unit, onEpisode: (Long) -> Unit, target: TvTarget?, onTarget: (TvTarget?) -> Unit) {
+private fun PlayerContent(
+    state: EpisodeReady, engine: AnimeEngine, activity: Activity?, onBack: () -> Unit, onEpisode: (Long) -> Unit,
+    target: TvTarget?, onTarget: (TvTarget?) -> Unit, kept: TvSession?, onTv: OnTv, privateFrom: Int?,
+) {
     val library = engine.library
     val scope = rememberCoroutineScope()
     val source = library.source(state.anime.source)
-    val client = (source as? AnimeHttpSource)?.client ?: SourceRuntime.network.client
+    val client = remember { engine.clientOf(state) }
     val context = LocalContext.current
     // How late the subtitles are shown: those of the video, and those of a file added by the user.
-    var trackDelay by remember { mutableIntStateOf(Subtitles.delay(context, state.anime.id, file = false)) }
-    var fileDelay by remember { mutableIntStateOf(Subtitles.delay(context, state.anime.id, file = true)) }
+    var trackDelay by remember { mutableIntStateOf(kept?.trackDelay ?: Subtitles.delay(context, state.anime.id, file = false)) }
+    var fileDelay by remember { mutableIntStateOf(kept?.fileDelay ?: Subtitles.delay(context, state.anime.id, file = true)) }
     val playerDelay = remember { SubtitleDelay().apply { ms = trackDelay } }
     val player: ExoPlayer = remember { engine.buildPlayer(playerDelay) }
     // What the screen draws: the same player, with the GPU stage in between when a sharper picture is wanted.
@@ -310,18 +344,10 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var upscale by remember { mutableStateOf(io.github.cascodombra.sumika.anime.PlayerSettings.upscale(context)) }
     LaunchedEffect(upscale) { picture.choice = upscale }
     // Data saving: on a metered network streams start at most at the chosen quality (read once per screen).
-    val meteredCap = remember {
-        if (io.github.cascodombra.sumika.net.currentNetworkCost(context) == io.github.cascodombra.sumika.net.NetworkCost.METERED) {
-            io.github.cascodombra.sumika.anime.meteredHeightCap(io.github.cascodombra.sumika.anime.PlayerSettings.meteredQuality(context))
-        } else {
-            null
-        }
-    }
-    var playingOffline by remember(state.episode.id) { mutableStateOf(state.offlineSource != null) }
-    var streamVideos by remember(state.episode.id) { mutableStateOf(state.videos) }
-    var videoIndex by remember(state.episode.id) {
-        mutableIntStateOf(selectInitialVideoIndex(streamChoices(state.videos), meteredCap))
-    }
+    val meteredCap = remember { meteredCap(context) }
+    var playingOffline by remember(state.episode.id) { mutableStateOf(kept?.offline ?: (state.offlineSource != null)) }
+    var streamVideos by remember(state.episode.id) { mutableStateOf(kept?.videos ?: state.videos) }
+    var videoIndex by remember(state.episode.id) { mutableIntStateOf(kept?.index ?: preferredVideo(state.videos, null, meteredCap)) }
     // About the stream in use, and cleared by useStream. Not keyed on videoIndex: the player's listener
     // lives as long as the player and would go on writing to the values of the first stream.
     var playbackReady by remember(state.episode.id) { mutableStateOf(false) }
@@ -333,12 +359,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var activeProbeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val noVideos = stringResource(R.string.player_no_videos)
     val offlineLabel = stringResource(R.string.player_offline)
-    var isPlaying by remember { mutableStateOf(false) }
-    var buffering by remember { mutableStateOf(true) }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
+    var isPlaying by remember { mutableStateOf(kept?.screen?.isPlaying() == true) }
+    var buffering by remember { mutableStateOf((kept?.screen as? TvPlayer)?.playbackState?.equals(Player.STATE_BUFFERING) ?: true) }
+    var position by remember { mutableLongStateOf(kept?.screen?.getCurrentPosition() ?: 0L) }
+    var duration by remember { mutableLongStateOf(kept?.duration ?: 0L) }
     var cues by remember { mutableStateOf("") }
-    var subtitleFile by remember(state.episode.id) { mutableStateOf(state.subtitles) }
+    var subtitleFile by remember(state.episode.id) { mutableStateOf(if (kept != null) kept.file else state.subtitles) }
     var fileCues by remember(state.episode.id) { mutableStateOf("") }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -348,17 +374,17 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var handledRetry by remember { mutableIntStateOf(0) }
     var playAfterRetry by remember { mutableStateOf(true) }
     var resuming by remember { mutableStateOf(false) }
-    val autoResume = remember(state.episode.id) { AutoResume() }
-    val fallback = remember(state.episode.id) { ServerFallback() }
+    val autoResume = remember(state.episode.id) { kept?.resume ?: AutoResume() }
+    val fallback = remember(state.episode.id) { kept?.fallback ?: ServerFallback() }
     // Whether the stream in use ever played.
-    var everPlayed by remember(state.episode.id) { mutableStateOf(false) }
+    var everPlayed by remember(state.episode.id) { mutableStateOf(kept?.everPlayed == true) }
     val switchingText = stringResource(R.string.player_trying_other)
     // The server or quality in use, found again by name in a refreshed list.
     var wantedLabel by remember(state.episode.id) { mutableStateOf<String?>(null) }
     var controls by remember { mutableStateOf(true) }
     var settings by remember { mutableStateOf(false) }
     var fill by remember { mutableStateOf(false) }
-    val privateSession = remember { io.github.cascodombra.sumika.data.Incognito.session.value?.id }
+    val privateSession = remember { if (kept != null) kept.privateSession else privateFrom.takeIf { target != null } ?: Incognito.session.value?.id }
     val privatePlayback = privateSession != null
     val holdToSpeed = remember { io.github.cascodombra.sumika.anime.PlayerSettings.holdSpeed(context) }
     var speed by remember { mutableFloatStateOf(io.github.cascodombra.sumika.AppPrefs.playerSpeed(context)) }
@@ -369,12 +395,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val seekMs = remember { io.github.cascodombra.sumika.anime.PlayerSettings.seekSeconds(context) * 1000L }
     val autoplay = remember { io.github.cascodombra.sumika.anime.PlayerSettings.autoplayNext(context) }
     val hideAfter = remember { io.github.cascodombra.sumika.anime.PlayerSettings.hideAfterMs(context).toLong() }
-    var segments by remember { mutableStateOf<List<io.github.cascodombra.sumika.anime.Segment>>(emptyList()) }
-    val skipped = remember { mutableSetOf<Long>() }
+    var segments by remember { mutableStateOf(kept?.segments ?: emptyList()) }
+    val skipped = remember { kept?.skipped ?: mutableSetOf() }
     var notice by remember { mutableStateOf<String?>(null) }
     var subStyle by remember { mutableStateOf(SubStyle.load(context)) }
-    var sleepAt by remember { mutableStateOf<Long?>(null) }
-    var sleepAtEnd by remember { mutableStateOf(false) }
+    var sleepAt by remember { mutableStateOf(kept?.sleepAt) }
+    var sleepAtEnd by remember { mutableStateOf(kept?.sleepAtEnd == true) }
     val app = context.applicationContext as io.github.cascodombra.sumika.SumikaApplication
     var inPip by remember { mutableStateOf(false) }
     LaunchedEffect(inPip) { picture.pictureInPicture = inPip }
@@ -384,12 +410,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val next by rememberUpdatedState(state.next)
 
     // The television, when the episode plays there. Everything below that acts on playback goes through live().
-    var tv by remember { mutableStateOf<TvPlayer?>(null) }
+    var tv by remember { mutableStateOf(kept?.screen as? TvPlayer) }
+    // Taken back from the keeper: already connected and loaded, to be left alone.
+    val adopted = remember { arrayOf(kept != null, kept != null) }
     fun live(): Player = tv ?: player
     // What the television has, and what was chosen for it in this episode.
-    var onTelevision by remember { mutableStateOf<TvShow?>(null) }
-    var tvAudio by remember(state.episode.id) { mutableStateOf<String?>(null) }
-    var tvSubtitle by remember(state.episode.id) { mutableStateOf<String?>(null) }
+    var onTelevision by remember { mutableStateOf(kept?.show) }
+    var tvAudio by remember(state.episode.id) { mutableStateOf(kept?.audio) }
+    var tvSubtitle by remember(state.episode.id) { mutableStateOf(kept?.subtitle) }
     // Whether the languages were changed there, and how to go back if the television gets nothing from a choice.
     var pickedOnTv by remember { mutableStateOf(false) }
     var undoPick by remember(state.episode.id) { mutableStateOf<(() -> Unit)?>(null) }
@@ -398,7 +426,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     var noServers by remember(state.episode.id) { mutableStateOf(false) }
     // Where to go on, and whether to play, when the episode moves between phone and television.
     var carry by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
-    var card by remember { mutableStateOf<NowPlaying?>(null) }
+    var card by remember { mutableStateOf(kept?.card) }
 
     // In incognito nothing about the episode stays: the file and the delays last as long as the player.
     val notSaved = stringResource(R.string.player_sub_not_saved)
@@ -415,7 +443,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     }
     fun delayNow() = if (subtitleFile?.on == true) fileDelay else trackDelay
     // The one the television really has.
-    var delayOnTv by remember { mutableIntStateOf(0) }
+    var delayOnTv by remember { mutableIntStateOf(kept?.sentDelay ?: 0) }
     fun setSubtitleDelay(file: Boolean, ms: Int) {
         if (file) fileDelay = ms else trackDelay = ms
         if (!privatePlayback) Subtitles.setDelay(context, state.anime.id, file, ms)
@@ -477,6 +505,48 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val togglePlayNow by rememberUpdatedState(::togglePlay)
 
     var tvListener by remember { mutableStateOf<Player.Listener?>(null) }
+
+    // When the screen goes away, what is on the television goes on with the keeper. Asked by effects that live as long
+    // as the page: the television may have been chosen after they began.
+    val targetNow by rememberUpdatedState(target)
+    var tryingServer by remember { mutableStateOf(false) }
+    fun leavesForAnother() = AnimeNav.playEpisode.let { it != null && it != episode.id }
+    fun failedForGood() = error != null && !tryingServer && !resuming
+    fun goesOn(): Boolean {
+        val screen = tv ?: return false
+        return targetNow != null && !screen.over && screen.mediaItemCount > 0 && !leavesForAnother() && !failedForGood() &&
+            (screen.playbackState != Player.STATE_ENDED || upNext)
+    }
+    fun handOver() {
+        val screen = tv ?: return
+        val session = TvSession(targetNow ?: return, episode.id, privateSession)
+        session.has(state)
+        session.screen = screen
+        session.onTv = true
+        session.show = onTelevision
+        session.videos = streamVideos
+        session.index = videoIndex
+        session.offline = playingOffline
+        session.audio = tvAudio
+        session.subtitle = tvSubtitle
+        session.file = subtitleFile
+        session.trackDelay = trackDelay
+        session.fileDelay = fileDelay
+        session.sentDelay = delayOnTv
+        session.sleepAt = sleepAt
+        session.sleepAtEnd = sleepAtEnd
+        session.segments = segments
+        session.skipped = skipped
+        session.resume = autoResume
+        session.fallback = fallback
+        session.everPlayed = everPlayed
+        // Halfway through another attempt the television has nothing good yet: the keeper makes it instead.
+        session.trouble = if (error != null) failure else PlaybackFailure.NETWORK.takeIf { handledRetry != retryTick }
+        session.upNext = upNext
+        session.duration = duration
+        session.card = card
+        TvKeeper.take(context, session)
+    }
 
     // Player lifecycle: listener, resume position, release with the screen.
     DisposableEffect(player) {
@@ -540,6 +610,9 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         player.addListener(listener)
         // Only one of the two ever plays: the same listener serves both.
         tvListener = listener
+        tv?.addListener(listener)
+        onTv.player = tv
+        onTv.finished = false
         player.setPlaybackSpeed(speed)
         // Last audio and subtitle languages chosen are preferred again.
         preferLanguages(context, player)
@@ -560,13 +633,17 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             runCatching { context.unregisterReceiver(receiver) }
             val pos = tv?.resumePoint ?: player.currentPosition
             val dur = live().duration
-            if (dur > 0) engineScopeSave(engine, episode.id, pos, dur, privateSession)
+            val goesOn = goesOn()
+            // Still playing: what is deleted once watched must wait.
+            if (dur > 0) engineScopeSave(engine, episode.id, pos, dur, privateSession, allowAutoDelete = !goesOn)
             player.removeListener(listener)
             activeProbeJob?.cancel()
             picture.close()
             player.release()
-            tv?.release()
-            TvService.onRemoved = null
+            onTv.player = null
+            onTv.finished = !leavesForAnother() && tv != null && (goesOn || tv?.over == true || tv?.playbackState == Player.STATE_ENDED || failedForGood())
+            tv?.removeListener(listener)
+            if (goesOn) handOver() else tv?.release()
         }
     }
 
@@ -644,19 +721,35 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             playAgain()
         }
     }
+    fun tvFailure(e: Throwable) {
+        failure = televisionFailure(e)
+        tryingServer = true
+        error = e.message ?: e.javaClass.simpleName
+        carry = null
+        buffering = false
+    }
     val onTargetNow by rememberUpdatedState(onTarget)
+    val events = object : TvEvents {
+        override fun noSeek() { notice = tvNoSeek; controls = true }
+        override fun ended(why: TvEnd) {
+            carry = (tv?.resumePoint ?: live().currentPosition) to false
+            notice = when (why) { TvEnd.STOPPED_THERE -> tvStopped; TvEnd.LOST -> tvLost; TvEnd.REFUSED -> tvRefused }
+            controls = true
+            onTargetNow(null)
+        }
+        override fun trouble(e: Throwable) = tvFailure(e)
+    }
     LaunchedEffect(target) {
         if (target == null && tv == null) return@LaunchedEffect
         val from = live()
         val old = tv
-        val new = target?.let { t ->
-            TvLink.connect(context, t.device, onNoSeek = { notice = tvNoSeek; controls = true }) { why ->
-                carry = (tv?.resumePoint ?: live().currentPosition) to false
-                notice = when (why) { TvEnd.STOPPED_THERE -> tvStopped; TvEnd.LOST -> tvLost; TvEnd.REFUSED -> tvRefused }
-                controls = true
-                onTargetNow(null)
-            }
+        if (adopted[0]) {
+            adopted[0] = false
+            tv?.events = events
+            return@LaunchedEffect
         }
+        val new = target?.let { TvLink.connectWhenHome(context, it.device) }
+        new?.events = events
         if (target != null && new == null) {
             // Off the network: the phone goes on by itself.
             notice = tvLost
@@ -679,19 +772,14 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         forgetPicks()
         tv = new
         onTelevision = null
-        TvService.onRemoved = new?.let { p -> { p.release() } }
+        onTv.player = new
         card?.moveTo(new ?: player, new != null)
         old?.release()
     }
 
     val shapeFixed = stringResource(R.string.player_tv_shape_fixed)
     val shapeFull = stringResource(R.string.player_tv_shape_full)
-    val obstacles = mapOf(
-        TvObstacle.FORMAT to stringResource(R.string.player_tv_format),
-        TvObstacle.SEPARATE_AUDIO to stringResource(R.string.player_tv_audio),
-        TvObstacle.PROTECTED to stringResource(R.string.player_tv_protected),
-        TvObstacle.LIVE to stringResource(R.string.player_tv_live),
-    )
+    val obstacles = TvObstacle.entries.associateWith { stringResource(it.message) }
     val notThisTrack = stringResource(R.string.player_tv_track)
     /** A sound or subtitles that cannot be had: what is on the television goes on as it was. */
     fun staysOnTv(screen: TvPlayer): Boolean {
@@ -704,19 +792,17 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         buffering = screen.playbackState == Player.STATE_BUFFERING
         return true
     }
-    suspend fun sendToTv(screen: TvPlayer, from: Long, play: Boolean, open: suspend (SubtitleChoice) -> TvShow) {
+    suspend fun sendToTv(screen: TvPlayer, from: Long, play: Boolean, option: VideoOption?) {
         try {
-            val subtitles = SubtitleChoice(subtitleFile, fileDelay, trackDelay)
             val late = delayNow()
-            val show = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { open(subtitles) }
-            screen.shape = shape
-            onTelevision = show
-            // It went on with the previous stream while this one was being prepared.
-            val same = carry == null && handledRetry == retryTick && screen.mediaItemCount > 0
-            screen.load(
-                show.media, state.anime.title + " - " + episode.name, show.text, show.lateMs, if (same) screen.resumePoint else from,
-                maxOf(duration, episode.durationMs), if (same) screen.playWhenReady else play,
-            )
+            screen.put(
+                engine.tvSource(state, option, privatePlayback, tvAudio, tvSubtitle), SubtitleChoice(subtitleFile, fileDelay, trackDelay), shape,
+                state.anime.title + " - " + episode.name, maxOf(duration, episode.durationMs), onShow = { onTelevision = it },
+            ) {
+                // It went on with the previous stream while this one was being prepared.
+                val same = carry == null && screen.mediaItemCount > 0
+                (if (same) screen.resumePoint else from) to (if (same && handledRetry == retryTick) screen.playWhenReady else play)
+            }
             delayOnTv = late
             undoPick = null
             handledRetry = retryTick
@@ -734,33 +820,31 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             if (staysOnTv(screen)) return
-            val status = generateSequence<Throwable>(e) { it.cause }.take(10).filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
-            failure = if (status == null && isConnectionProblem(e)) PlaybackFailure.NETWORK else io.github.cascodombra.sumika.anime.playbackFailure(0, status)
-            error = e.message ?: e.javaClass.simpleName
-            // With something still on the television, that is where the episode is.
-            carry = if (screen.mediaItemCount > 0) null else from to play
-            buffering = false
+            tvFailure(e)
+            if (screen.mediaItemCount == 0) carry = from to play
         }
     }
 
     // (Re)load immediately when offline mode or chosen video changes without blocking on MIME probing.
     // When the URL does not identify its container/playlist, probe in parallel and switch if HLS/DASH.
     LaunchedEffect(playingOffline, videoIndex, probedMimeOverride, probedAudioMimes, retryTick, tv, reload) {
+        if (adopted[1]) { adopted[1] = false; return@LaunchedEffect }
         activeProbeJob?.cancel()
         playbackReady = false
         // The television is chosen, but the previous episode's is still being let go.
         if (target != null && tv == null) return@LaunchedEffect
         val moved = carry
         val keep = (moved?.first ?: (tv?.resumePoint ?: player.currentPosition).takeIf { live().mediaItemCount > 0 })?.takeIf { it > 0 }
-        val resume = keep ?: episode.positionMs.takeIf { !episode.seen && it > 0 && (episode.durationMs == 0L || it < episode.durationMs * 0.95) } ?: 0L
+        val resume = keep ?: state.resumeMs
         val play = moved?.second ?: tv?.takeIf { it.mediaItemCount > 0 && handledRetry == retryTick }?.playWhenReady ?: (handledRetry == retryTick || playAfterRetry)
         val screen = tv
         error = null
+        tryingServer = false
         failure = null
         if (screen != null) buffering = true
         val sourceToPlay = if (playingOffline && state.offlineSource != null) {
             if (screen != null) {
-                sendToTv(screen, resume, play) { engine.tvDownload(episode.id, tvAudio, tvSubtitle, it) ?: throw java.io.IOException("Not on this device") }
+                sendToTv(screen, resume, play, null)
                 return@LaunchedEffect
             }
             state.offlineSource
@@ -770,8 +854,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                     buffering = true
                     engine.awaitVideos(episode, state.anime).also { loaded ->
                         streamVideos = loaded
-                        val preferred = loaded.indexOfFirst { it.label == wantedLabel }.takeIf { it >= 0 }
-                            ?: selectInitialVideoIndex(streamChoices(loaded), meteredCap)
+                        val preferred = preferredVideo(loaded, wantedLabel, meteredCap)
                         if (preferred != videoIndex) {
                             useStream(preferred)
                             return@LaunchedEffect
@@ -780,9 +863,8 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    val root = generateSequence(e) { it.cause }.last()
                     failure = if (isConnectionProblem(e)) PlaybackFailure.NETWORK else PlaybackFailure.OTHER
-                    error = root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName
+                    error = loadMessage(context, e)
                     buffering = false
                     return@LaunchedEffect
                 }
@@ -794,7 +876,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
             }
             val option = videos[videoIndex]
             if (screen != null) {
-                sendToTv(screen, resume, play) { engine.tvStream(option.video, client, privatePlayback, tvAudio, tvSubtitle, it) }
+                sendToTv(screen, resume, play, option)
                 return@LaunchedEffect
             }
             val hint = AnimeEngine.inferMimeHint(option.video.videoUrl)
@@ -843,33 +925,24 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         val why = failure
         if (error == null || why == null) return@LaunchedEffect
         // The site is waiting for the user: leave the question on screen.
-        if (eu.kanade.tachiyomi.network.SiteCheck.find(error) != null) return@LaunchedEffect
-        if (why == PlaybackFailure.NETWORK) {
-            // A server that never played, with others to choose from, is given up sooner.
-            val patient = everPlayed || streamVideos.size < 2
-            val wait = if (patient) autoResume.nextDelayMs(live().currentPosition) else autoResume.nextDelayMs(live().currentPosition, limit = 1)
-            if (wait != null) {
+        if (eu.kanade.tachiyomi.network.SiteCheck.find(error) != null) { tryingServer = false; return@LaunchedEffect }
+        // A television goes on with the phone locked.
+        suspend fun onScreen() { if (tv == null) lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) } }
+        when (val step = recovery(why, live().currentPosition, everPlayed, streamVideos, videoIndex, meteredCap, autoResume, fallback)) {
+            is Recovery.Wait -> {
                 resuming = true
                 awaitInternet(context)
-                delay(wait)
-                // A television goes on with the phone locked.
-                if (tv == null) lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
-                retry(play = live().playWhenReady)
-                return@LaunchedEffect
-            }
-        }
-        // Without a list there is nothing to choose from: the source itself did not answer.
-        if (streamVideos.isEmpty()) return@LaunchedEffect
-        when (val step = fallback.next(serverOptions(streamVideos), videoIndex, why, meteredCap)) {
-            FallbackStep.GiveUp -> {}
-            FallbackStep.Refresh -> {
-                // A television goes on with the phone locked.
-                if (tv == null) lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+                delay(step.ms)
+                onScreen()
                 retry(play = live().playWhenReady)
             }
-            is FallbackStep.Switch -> {
-                // A television goes on with the phone locked.
-                if (tv == null) lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+            Recovery.GiveUp -> tryingServer = false
+            Recovery.Refresh -> {
+                onScreen()
+                retry(play = live().playWhenReady)
+            }
+            is Recovery.Switch -> {
+                onScreen()
                 playAfterRetry = live().playWhenReady
                 notice = switchingText.format(streamVideos[step.index].label)
                 useStream(step.index)
@@ -880,52 +953,17 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
 
     // Position ticker, progress saving, watch time, and next-episode video-list prefetch.
     LaunchedEffect(player, episode.id) {
-        var watched = 0L
-        var lastSave = 0L
-        var lastTick = System.currentTimeMillis()
-        var prefetchedNext = false
-        var playedWell = 0L
-        // "Download ahead": off, in incognito or at the last episode there is nothing to wait for.
-        var ahead = !privatePlayback && next != null && io.github.cascodombra.sumika.anime.PlayerSettings.downloadAhead(context) > 0
-        var watchedHere = 0L
+        val log = EpisodeLog(app, engine, state, privateSession)
         while (isActive) {
             // Controls on screen: smooth seek bar. Hidden: one tick a second is enough for skip
             // buttons, prefetch and saving, and halves the screen's recompositions while watching.
             val uiVisible = controls || settings
             delay(if (uiVisible) 500L else 1_000L)
-            val now = System.currentTimeMillis()
             val playing = live()
             position = carry?.first ?: playing.currentPosition
             if (uiVisible) buffered = playing.bufferedPosition
             if (playing.duration > 0) duration = playing.duration
-            if (playing.isPlaying) {
-                watched += now - lastTick
-                playedWell += now - lastTick
-                watchedHere += now - lastTick
-                // It works again: a problem later on is a new one, with new links and all servers to try.
-                if (playedWell > 30_000) { fallback.reset(); playedWell = 0L }
-            }
-            if (error != null) playedWell = 0L
-            lastTick = now
-            if (!prefetchedNext && shouldPrefetchNextEpisode(position, duration)) {
-                next?.let { nextEp ->
-                    prefetchedNext = true
-                    engine.prefetchVideos(nextEp.id)
-                }
-            }
-            if (ahead && watchedHere >= DownloadAhead.WATCHED_FOR_MS &&
-                // How much a television has ready is not known: with a stream on it, nothing else takes the network.
-                (playingOffline || tv == null && duration > 0 && playing.bufferedPosition >= minOf(playing.currentPosition + DownloadAhead.STREAM_READY_MS, duration - 1_000))
-            ) {
-                ahead = false
-                val app = context.applicationContext as SumikaApplication
-                app.appScope.launch { DownloadAhead.anime(app, engine, episode.animeId, episode.id) }
-            }
-            if (now - lastSave > 5_000 && duration > 0) {
-                lastSave = now
-                library.saveProgress(episode.id, carry?.first ?: tv?.resumePoint ?: position, duration, privateSession, allowAutoDelete = false)
-                if (watched > 0) { library.addWatchTime(episode.id, episode.animeId, watched, privateSession); watched = 0 }
-            }
+            log.tick(playing, position, carry?.first ?: tv?.resumePoint ?: position, duration, playingOffline, error != null, fallback)
         }
     }
 
@@ -938,11 +976,11 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     val goTo by rememberUpdatedState(onEpisode)
     DisposableEffect(player) {
         if (privatePlayback) return@DisposableEffect onDispose { }
-        val controls = NowPlaying(context.applicationContext, player, state.anime.title, episode.name)
+        val controls = card ?: NowPlaying(context.applicationContext, player, state.anime.title, episode.name)
         card = controls
         tv?.let { controls.moveTo(it, true) }
         controls.neighbours(state.prev?.let { p -> { goTo(p.id) } }, state.next?.let { n -> { goTo(n.id) } })
-        val cover = scope.launch {
+        val cover = if (controls.hasArtwork) null else scope.launch {
             coverBytes(context, io.github.cascodombra.sumika.image.animeCoverRequestBuilder(context, source, state.anime.thumbnailUrl))?.let(controls::artwork)
         }
         // Added now, the observer is told at once that the screen is already there.
@@ -952,9 +990,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            cover.cancel()
-            card = null
-            controls.close()
+            cover?.cancel()
+            // Disposed before the player, which hands them over with the television.
+            if (!goesOn()) {
+                card = null
+                controls.close()
+            }
         }
     }
 
@@ -974,15 +1015,12 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
     // Opening/ending/recap times: from the source, otherwise from AniSkip (needs the MyAnimeList id).
     val segmentsKnown = duration > 0
     LaunchedEffect(playingOffline, videoIndex, segmentsKnown) {
-        val own = streamVideos.getOrNull(videoIndex)?.video?.timestamps?.toSegments().orEmpty()
-        if (own.isNotEmpty() || !segmentsKnown) { segments = own; return@LaunchedEffect }
-        if (!io.github.cascodombra.sumika.anime.PlayerSettings.aniSkip(context) || episode.number <= 0f) return@LaunchedEffect
-        val mal = state.anime.malId ?: runCatching { state.anime.info().names.firstNotNullOfOrNull { app.scores.find(it, "ANIME") }?.malId }.getOrNull() ?: return@LaunchedEffect
-        segments = io.github.cascodombra.sumika.anime.AniSkipClient { app.http }.find(mal, episode.number.toInt(), duration)
+        if (segmentsKnown && kept != null && segments.isNotEmpty() && segments === kept.segments && videoIndex == kept.index) return@LaunchedEffect
+        findSegments(app, state.anime, episode, streamVideos.getOrNull(videoIndex), duration).let { if (it.isNotEmpty() || !segmentsKnown) segments = it }
     }
     val skipButtonsOn = remember { io.github.cascodombra.sumika.anime.PlayerSettings.skipButtons(context) }
     val currentSkip = if (skipButtonsOn) {
-        segments.firstOrNull { it.skippable && it.contains(position) && it.endMs - position > 1_000 }
+        segments.skippableAt(position)
     } else {
         null
     }
@@ -1056,7 +1094,7 @@ private fun PlayerContent(state: Load.Ready, engine: AnimeEngine, activity: Acti
                 nextName = state.next?.name,
                 upNext = upNext,
                 cues = if (subtitleFile?.on == true) fileCues else cues,
-                error = if (resuming && error != null) stringResource(R.string.player_no_connection) else error?.let { stringResource(R.string.player_error, it) },
+                error = if (tryingServer) null else if (resuming && error != null) stringResource(R.string.player_no_connection) else error?.let { stringResource(R.string.player_error, it) },
                 canChooseQuality = streamVideos.size > 1,
                 segments = segments,
                 skip = currentSkip,
@@ -1440,19 +1478,10 @@ private fun upscaleNote(choice: UpscaleLevel, now: UpscaleDecision): String? = w
     UpscaleLimit.TOO_SLOW -> stringResource(if (now.level == UpscaleLevel.OFF) R.string.player_upscale_slow_off else R.string.player_upscale_slow_light)
 }
 
-/** The cover for the system's media controls, small: Android passes it between processes. */
-private suspend fun coverBytes(context: Context, request: coil3.request.ImageRequest.Builder): ByteArray? {
-    val result = coil3.SingletonImageLoader.get(context).execute(request.size(320).allowHardware(false).build())
-    val image = (result as? coil3.request.SuccessResult)?.image ?: return null
-    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-        java.io.ByteArrayOutputStream().also { image.toBitmap().compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
-    }
-}
-
 /** Saves the last position after the screen is gone (the composition scope is already cancelled). */
-private fun engineScopeSave(engine: AnimeEngine, episodeId: Long, position: Long, duration: Long, session: Int?) {
+private fun engineScopeSave(engine: AnimeEngine, episodeId: Long, position: Long, duration: Long, session: Int?, allowAutoDelete: Boolean) {
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-        runCatching { engine.library.saveProgress(episodeId, position, duration, session) }
+        runCatching { engine.library.saveProgress(episodeId, position, duration, session, allowAutoDelete) }
     }
 }
 
