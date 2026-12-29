@@ -2,7 +2,7 @@
 #![cfg_attr(not(feature = "testkit"), windows_subsystem = "windows")]
 
 /// What the person sees. A release has the tag `windows-0.01-alpha`: never one that starts with "v", which are Android's.
-pub(crate) const VERSION: &str = "0.02(alpha)";
+pub(crate) const VERSION: &str = "0.03(alpha)";
 
 mod app;
 mod autobackup;
