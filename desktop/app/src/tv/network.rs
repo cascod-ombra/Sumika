@@ -58,6 +58,21 @@ fn addresses() -> Vec<(Ipv4Addr, u8)> {
 }
 
 impl Home {
+    /// Prefer the interface that already carries the video.
+    pub(super) fn now(self) -> Option<Self> {
+        if super::LOCAL && self.peer.is_loopback() {
+            return Some(Self { local: Ipv4Addr::LOCALHOST, ..self });
+        }
+        self.on(&addresses())
+    }
+
+    fn on(self, list: &[(Ipv4Addr, u8)]) -> Option<Self> {
+        let local = list.iter().copied()
+            .filter(|&(ip, prefix)| ip != self.peer && (u32::from(ip) ^ u32::from(self.peer)) >> (32 - prefix) == 0)
+            .max_by_key(|&(ip, _)| ip == self.local)?.0;
+        Some(Self { local, ..self })
+    }
+
     pub(super) fn connect(self, port: u16, seconds: u64) -> io::Result<TcpStream> {
         if !private(self.peer) || !private(self.local) {
             return Err(ErrorKind::PermissionDenied.into());
@@ -85,7 +100,7 @@ impl Home {
                 let mut write = FD_SET { fd_count: 1, ..Default::default() };
                 write.fd_array[0] = s;
                 let mut error = write;
-                let timeout = TIMEVAL { tv_sec: 3, tv_usec: 0 };
+                let timeout = TIMEVAL { tv_sec: seconds.min(3) as i32, tv_usec: 0 };
                 if select(0, None, Some(&mut write), Some(&mut error), Some(&timeout)) <= 0 {
                     return Err(ErrorKind::TimedOut.into());
                 }
@@ -95,10 +110,14 @@ impl Home {
             }
             stream.set_nonblocking(false)?;
             stream.set_read_timeout(Some(Duration::from_secs(seconds)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(seconds.min(5))))?;
             Ok(stream)
         }
     }
+}
+
+pub(super) fn connected() -> bool {
+    !addresses().is_empty()
 }
 
 pub(super) fn search(cancel: Cancel, found: impl Fn(Device) + Sync) {
@@ -194,4 +213,15 @@ pub(super) fn ask_all(list: Vec<(Home, Url)>, found: impl Fn(Device) + Sync) {
             std::thread::sleep(Duration::from_millis(10));
         }
     });
+}
+
+#[test]
+fn the_interface_of_the_tv() {
+    let a = Ipv4Addr::new(192, 168, 1, 2);
+    let b = Ipv4Addr::new(192, 168, 1, 3);
+    let h = Home { local: a, peer: Ipv4Addr::new(192, 168, 1, 4) };
+    assert_eq!(h.on(&[(a, 24), (b, 24)]), Some(h));
+    assert_eq!(h.on(&[(b, 24)]).unwrap().local, b);
+    assert_eq!(h.on(&[(b, 30)]), None);
+    assert_eq!(h.on(&[]), None);
 }

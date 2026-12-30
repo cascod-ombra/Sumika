@@ -1,0 +1,37 @@
+import { Theme, Icon, Pane } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Button, IconButton, KeyAction } from "parts.slint";
+import { Backend, Player } from "backend.slint";
+
+// What plays on a TV while its player is closed: under the pages, never over them.
+export component MiniPlayer inherits Pane {
+    property <string> what: Player.title + " · " + Player.episode;
+    height: 64px;
+    HorizontalLayout {
+        padding-right: 10px; spacing: 4px;
+        open := Rectangle {
+            horizontal-stretch: 1;
+            border-radius: root.border-radius;
+            background: t.has-hover ? Theme.hover : transparent;
+            animate background { duration: Theme.quick; }
+            accessible-role: button;
+            accessible-label: "Open the player. Playing on " + Player.tv + ": " + root.what;
+            accessible-action-default => { Player.show(); }
+            HorizontalLayout {
+                padding-left: 20px; padding-right: 12px; spacing: 16px;
+                VerticalLayout { alignment: center; Icon { icon: Icons.tv; tint: Theme.accent; } }
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0;
+                    Text { text: root.what; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                    Text { text: Player.error != "" ? Player.error : "Playing on " + Player.tv; color: Theme.muted; font-size: 13px; overflow: elide; }
+                }
+            }
+            t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Player.show(); } }
+            KeyAction { radius: root.border-radius; activate => { Player.show(); } }
+        }
+        // Only a site that asks for a check stops here: the person is needed.
+        if Player.error != "": VerticalLayout { alignment: center; padding-right: 6px; Button { small: true; primary: true; text: "Open the check"; clicked => { Backend.open-check(Player.error); } } }
+        if Player.error == "": VerticalLayout { alignment: center; IconButton { icon: Player.paused ? Icons.play : Icons.pause; label: Player.paused ? "Play" : "Pause"; clicked => { Player.toggle(); } } }
+        VerticalLayout { alignment: center; IconButton { icon: Icons.close; label: "Stop playing on the TV"; clicked => { Player.stop(); } } }
+    }
+}

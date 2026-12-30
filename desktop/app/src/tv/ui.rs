@@ -6,6 +6,38 @@ use crate::app::{App, post};
 use crate::host::Cancel;
 use serde_json::Value;
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::Power::{PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest};
+use windows::Win32::System::Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0};
+
+/// Owned by the player: an episode can end before the next one is ready.
+struct Power(HANDLE);
+
+impl Power {
+    fn new() -> Option<Self> {
+        let mut reason: Vec<u16> = "Playing on a TV".encode_utf16().chain([0]).collect();
+        let context = REASON_CONTEXT {
+            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            Reason: REASON_CONTEXT_0 { SimpleReasonString: windows::core::PWSTR(reason.as_mut_ptr()) },
+            ..Default::default()
+        };
+        // SAFETY: the string lives through the call. Only this owner closes the handle.
+        unsafe {
+            let request = Self(PowerCreateRequest(&context).ok()?);
+            PowerSetRequest(request.0, PowerRequestSystemRequired).ok()?;
+            Some(request)
+        }
+    }
+}
+
+impl Drop for Power {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = PowerClearRequest(self.0, PowerRequestSystemRequired);
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
 
 /// How long what the TV says may still be about before the last order.
 const ECHO: Duration = Duration::from_millis(1200);
@@ -14,7 +46,13 @@ const ECHO: Duration = Duration::from_millis(1200);
 #[derive(Default)]
 pub(crate) struct Link {
     device: Option<Device>,
+    power: Option<Power>,
+    paused: Option<Instant>,
+    timer: slint::Timer,
+    retry: Option<(Instant, usize)>,
     remote: Option<Remote>,
+    /// The session of before, until another takes its place: if none does, letting go of it stops the TV.
+    aside: Option<Remote>,
     found: Vec<Device>,
     search: Option<Cancel>,
     /// Grows with every search: what older ones find is not for us.
@@ -47,10 +85,69 @@ fn recent(t: Option<Instant>, limit: Duration) -> bool {
 }
 
 impl Link {
-    pub fn next(before: Option<&Player>) -> Link {
+    pub fn next(before: Option<&mut Player>, follow: bool) -> Link {
         let mut link = Link::default();
-        link.device = before.and_then(|p| p.tv.device.clone());
+        if let Some(p) = before {
+            link.device = p.tv.device.clone();
+            link.power = p.tv.power.take();
+            link.aside = p.tv.handover(follow);
+        }
+        link.awake(false);
         link
+    }
+
+    fn handover(&mut self, follow: bool) -> Option<Remote> {
+        self.set_aside();
+        // A new episode chosen after a takeover starts a fresh session.
+        self.aside.take().filter(|r| follow || !super::lock(&r.receiver).replaced)
+    }
+
+    pub fn sleep(&mut self) {
+        self.power = None;
+        self.paused = None;
+        self.timer.stop();
+    }
+
+    pub fn awake(&mut self, paused: bool) {
+        if !self.on() {
+            return;
+        }
+        if paused && self.paused.is_some() {
+            return;
+        }
+        if self.power.is_none() {
+            self.power = Power::new();
+        }
+        if paused {
+            self.paused = Some(Instant::now());
+            self.timer.start(slint::TimerMode::SingleShot, Duration::from_secs(600), || crate::app::with(|a| {
+                if let Some(p) = a.player.as_mut().filter(|p| p.tv.paused.is_some()) {
+                    p.tv.power = None;
+                }
+            }));
+        } else if self.paused.take().is_some() {
+            self.timer.stop();
+        }
+    }
+
+    pub fn retry(&mut self) -> Option<Duration> {
+        let (since, n) = self.retry.get_or_insert_with(|| (Instant::now(), 0));
+        let delay = super::retry_after(*n);
+        *n += 1;
+        Some(delay.min(super::PATIENCE.checked_sub(since.elapsed())?))
+    }
+
+    pub fn expired(&self) -> bool {
+        self.retry.is_some_and(|(since, _)| since.elapsed() >= super::PATIENCE)
+    }
+
+    /// Something else is about to be asked for: what is on the TV stays there until it comes.
+    pub fn set_aside(&mut self) {
+        self.retry = None;
+        if let Some(r) = self.remote.take() {
+            r.aside.cancel();
+            self.aside = Some(r);
+        }
     }
 
     #[cfg(feature = "testkit")]
@@ -71,12 +168,23 @@ impl Link {
     }
 
     pub fn stop(&mut self) {
-        self.remote = None;
+        (self.remote, self.aside) = (None, None);
+    }
+
+    fn pause(&mut self, asking: bool, paused: bool) -> bool {
+        if !asking {
+            return self.send(Command::Pause(paused));
+        }
+        // The episode before still plays; the one asked for starts in the same way.
+        let sent = self.aside.as_ref().is_some_and(|r| r.send(Command::Pause(paused)));
+        if sent {
+            self.hold = paused;
+        }
+        sent
     }
 
     pub fn send(&mut self, c: Command) -> bool {
-        // A full queue is still a TV at work: what it says next puts things right.
-        let sent = self.remote.as_ref().is_some_and(|r| !matches!(r.tx.try_send(c), Err(std::sync::mpsc::TrySendError::Disconnected(_))));
+        let sent = self.remote.as_ref().is_some_and(|r| r.send(c));
         match c {
             Command::Volume(_) | Command::Mute(_) => self.sounded = Some(Instant::now()),
             Command::Seek(to) => {
@@ -198,11 +306,14 @@ impl App {
         if same {
             return;
         }
+        let retrying = p.tv.retry.is_some();
         p.tv.stop();
+        p.tv.sleep();
         p.position = p.tv.resume(p.position);
         p.tv.device = tv;
+        p.tv.awake(false);
         p.tv.pick = [None; 2];
-        p.tv.heard = false;
+        (p.tv.heard, p.tv.hold) = (false, false);
         // A place kept for the TV of before is of no use to this one.
         p.tv.begin(p.position);
         p.paused = false;
@@ -223,7 +334,7 @@ impl App {
         u.set_error("".into());
         let on = !name.is_empty();
         let empty = self.player.as_ref().is_none_or(|p| p.videos.is_empty());
-        if dead && !on || failed && empty {
+        if dead && !on || failed && empty || retrying {
             self.retry_video();
         } else if failed || !waiting {
             self.play();
@@ -244,6 +355,7 @@ impl App {
             p.duration = 0.0;
         }
         p.paused = std::mem::take(&mut p.tv.hold);
+        p.tv.awake(p.paused);
         (p.active, p.ended, p.seeking, p.waiting) = (true, false, false, false);
         (p.cached, p.watched, p.touched) = (0.0, 0.0, false);
         // Those of the engine here have other numbers.
@@ -261,7 +373,8 @@ impl App {
             pick: p.tv.pick,
         };
         let (turn, attempt, paused) = (p.turn, p.attempt, p.paused);
-        p.tv.remote = Some(start(device, episode, move |e| post(move |a| a.tv_event(turn, attempt, e))));
+        p.tv.set_aside();
+        p.tv.remote = Some(start(device, episode, p.tv.aside.take(), move |e| post(move |a| a.tv_event(turn, attempt, e))));
         let u = self.p();
         u.set_busy(true);
         u.set_paused(paused);
@@ -273,6 +386,7 @@ impl App {
     fn tv_event(&mut self, turn: u64, attempt: u64, e: Event) {
         let Some(p) = self.player.as_mut().filter(|p| p.turn == turn && p.attempt == attempt && p.tv.remote.is_some()) else { return };
         match e {
+            Event::Device(d) => p.tv.device = Some(d),
             Event::Tracks(t) => {
                 p.tracks = t;
                 if self.p().get_menu() == "tracks" {
@@ -285,12 +399,14 @@ impl App {
                     (p.shown, p.live) = (true, true);
                 }
                 // If not, the place asked for stays.
+                let sure = sure && !busy;
                 let at = if sure { at } else { p.position };
-                if p.live && (0.0..5.0).contains(&(at - p.position)) {
+                p.tv.awake(paused);
+                if sure && !paused && p.tv.sure && p.live && (0.0..=5.0).contains(&(at - p.position)) {
                     p.watched += at - p.position;
                 }
                 // It works: later failures start from scratch.
-                if p.watched > 60.0 {
+                if p.watched >= 60.0 {
                     p.refreshed = false;
                     p.failed.clear();
                 }
@@ -344,6 +460,7 @@ impl App {
                 }
             }
             Event::Error(e) => {
+                p.tv.hold = p.paused;
                 p.tv.pick = [None; 2];
                 // Addresses expire, and servers fail, there as here.
                 if e == FETCH && p.own.is_none() { self.broken(e) } else { self.video_error(e.into()) }
@@ -357,17 +474,14 @@ impl App {
         if !self.p().get_error().is_empty() {
             return self.retry_video();
         }
-        if asking {
-            // The video is still being asked for: starting now would throw that away.
-            return self.wake_bars();
-        }
-        if idle {
+        if !asking && idle {
             return self.play();
         }
         let Some(p) = &mut self.player else { return };
         let paused = !p.paused;
-        if p.tv.send(Command::Pause(paused)) {
+        if p.tv.pause(asking, paused) {
             p.paused = paused;
+            p.tv.awake(paused);
             self.p().set_paused(paused);
         }
         self.wake_bars();
@@ -435,6 +549,57 @@ mod tests {
         l.device = Some(Device { home, name: "TV".into(), id: "1".into(), protocol: super::super::Protocol::Cast(1) });
         l.begin(at);
         l
+    }
+
+    #[test]
+    fn second_review_explicit_episode_after_takeover() {
+        for follow in [true, false] {
+            let mut l = link(0.);
+            let (tx, _rx) = std::sync::mpsc::sync_channel(8);
+            let r = Remote { replacing: Cancel::default(), aside: Cancel::default(), tx, cancel: Cancel::default(), before: Default::default(), receiver: Default::default() };
+            super::super::lock(&r.receiver).replaced = true;
+            l.aside = Some(r);
+            assert_eq!(l.handover(follow).is_some(), follow);
+        }
+    }
+
+    #[test]
+    fn review_pause_controls_the_previous_episode_while_asking() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        let mut l = link(0.);
+        l.remote = Some(Remote { replacing: Cancel::default(), aside: Cancel::default(), tx, cancel: Cancel::default(), before: Default::default(), receiver: Default::default() });
+        l.set_aside();
+        for paused in [true, false, true] {
+            assert!(l.pause(true, paused));
+            assert_eq!(rx.try_recv().unwrap(), Command::Pause(paused));
+            assert_eq!(l.hold, paused);
+        }
+        l.stop();
+        assert_eq!(rx.try_recv().unwrap(), Command::Stop);
+    }
+
+    #[test]
+    fn letting_go_stops_the_tv_only_when_nothing_follows() {
+        let remote = || {
+            let (tx, rx) = std::sync::mpsc::sync_channel(8);
+            (Remote { replacing: Cancel::default(), aside: Cancel::default(), tx, cancel: Cancel::default(), before: Default::default(), receiver: Default::default() }, rx)
+        };
+        // Set aside twice, as when the servers and then the videos are asked for: it is still there, and says nothing.
+        let mut l = link(0.0);
+        let (r, rx) = remote();
+        l.remote = Some(r);
+        l.set_aside();
+        l.set_aside();
+        assert!(l.remote.is_none() && l.aside.as_ref().is_some_and(|r| r.aside.is_cancelled()) && rx.try_recv().is_err());
+        assert!(!l.send(Command::Pause(true)));
+        l.stop();
+        assert_eq!(rx.try_recv(), Ok(Command::Stop));
+        // The whole player goes.
+        let (r, rx) = remote();
+        l.remote = Some(r);
+        l.set_aside();
+        drop(l);
+        assert_eq!(rx.try_recv(), Ok(Command::Stop));
     }
 
     #[test]

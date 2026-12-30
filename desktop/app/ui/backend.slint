@@ -369,6 +369,7 @@ export struct PlayerRow { text: string, note: string, on: bool, heading: bool }
 export global Player {
     in property <string> tv;
     in property <bool> open;
+    in property <bool> mini; // closed, and the TV goes on: the bar under the pages
     in property <bool> video; // its pictures are on screen, over ours
     in property <string> title;
     in property <string> episode;
@@ -402,6 +403,8 @@ export global Player {
     callback pick(int);
     callback skip();
     callback retry();
+    callback show();
+    callback stop();
     callback key(string) -> bool;
 
     // Settings

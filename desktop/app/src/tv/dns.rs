@@ -122,7 +122,7 @@ pub(super) fn parse(data: &[u8], home: Home) -> Option<Device> {
             return None;
         }
     }
-    let (instance, _, _) = srv.iter().find(|(i, h, p)| *p == 8009 && ptr.contains(i) && ips.iter().any(|(a, ip)| a == h && *ip == home.peer))?;
+    let (instance, _, port) = srv.iter().find(|(i, h, p)| *p != 0 && ptr.contains(i) && ips.iter().any(|(a, ip)| a == h && *ip == home.peer))?;
     let (_, name, model, id) = txt.into_iter().find(|t| t.0 == *instance)?;
     Some(Device {
         home,
@@ -134,7 +134,7 @@ pub(super) fn parse(data: &[u8], home: Home) -> Option<Device> {
         } else {
             home.peer.to_string()
         },
-        protocol: Protocol::Cast(8009),
+        protocol: Protocol::Cast(*port as u16),
     })
 }
 

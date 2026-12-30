@@ -313,7 +313,8 @@ impl App {
         // What is read meanwhile would be written to the series that leaves, or over what the other one receives.
         let open = |id: i64| id == from.id || id == to;
         if self.reader.as_ref().is_some_and(|r| open(r.manga.id)) || self.player.as_ref().is_some_and(|p| open(p.manga.id)) {
-            return Err("It was open. Close it, then move it again.".into());
+            let on_tv = self.player.is_some() && !self.on_screen();
+            return Err(if on_tv { "It is playing on the TV. Stop it, then move it again." } else { "It was open. Close it, then move it again." }.into());
         }
         if self.ui.global::<crate::BackupUi>().get_busy() {
             return Err("A backup was being made or restored. Move it again when it is done.".into());

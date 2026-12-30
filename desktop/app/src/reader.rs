@@ -147,23 +147,42 @@ pub fn around(all: &[Chapter], id: i64) -> (Option<Chapter>, Option<Chapter>) {
     (pick(Box::new(all[..i].iter().rev())), pick(Box::new(all[i + 1..].iter())))
 }
 
+fn still_wanted(request: (u64, u64), current: Option<(u64, u64)>) -> bool {
+    current == Some(request)
+}
+
 impl App {
     pub fn read(&mut self, manga: i64, chapter: i64) {
         let (Ok(Some(m)), Ok(Some(c)), Ok(all)) = (self.db.manga(manga), self.db.chapter(chapter), self.db.chapters(manga)) else { return };
-        if c.manga != manga {
+        if c.manga != manga || self.same_episode(chapter) {
             return;
         }
         self.opening += 1;
+        let turn = self.opening;
         match self.saved(chapter) {
-            Some(d) => self.find_saved(d, move |a, files| a.open_chapter(m, c, all, files)),
-            None => self.open_chapter(m, c, all, Found::Missing),
+            // Unless something else was opened, or this was closed.
+            Some(d) => self.find_saved(d, move |a| a.opening == turn, move |a, files| a.open_chapter(m, c, all, files, false)),
+            None => self.open_chapter(m, c, all, Found::Missing, false),
         }
     }
 
-    fn open_chapter(&mut self, m: Manga, c: Chapter, all: Vec<Chapter>, files: Found) {
+    /// The next episode, by itself: it comes as long as the player is there, whatever is opened in the pages.
+    /// It goes on in the session of that player.
+    pub fn read_next(&mut self, manga: i64, chapter: i64) {
+        let session = self.player.as_ref().and_then(|p| p.incognito);
+        let (Ok(Some(m)), Ok(Some(c)), Ok(all)) = (self.db.manga(manga), self.db.chapter_for_session(chapter, session), self.db.chapters(manga)) else { return self.nothing_follows() };
+        // Replay keeps the same player but starts a new attempt.
+        let Some(request) = self.playback_request() else { return };
+        match self.saved(chapter) {
+            Some(d) => self.find_saved(d, move |a| still_wanted(request, a.playback_request()), move |a, files| a.open_chapter(m, c, all, files, true)),
+            None => self.open_chapter(m, c, all, Found::Missing, true),
+        }
+    }
+
+    fn open_chapter(&mut self, m: Manga, c: Chapter, all: Vec<Chapter>, files: Found, follow: bool) {
         let own = match files {
-            Found::Video(v) => return self.watch(m, c, &all, Some(*v)),
-            _ if m.anime => return self.watch(m, c, &all, None),
+            Found::Video(v) => return self.watch(m, c, &all, Some(*v), follow),
+            _ if m.anime => return self.watch(m, c, &all, None, follow),
             Found::Pages(p) => Some(p),
             Found::Missing => None,
         };
@@ -1182,6 +1201,15 @@ fn begin(page: i64, pages: i64, now: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_replay_supersedes_saved_next() {
+        let pending = (7, 2);
+        assert!(still_wanted(pending, Some(pending)));
+        assert!(!still_wanted(pending, None));
+        assert!(!still_wanted(pending, Some((8, 2))));
+        assert!(!still_wanted(pending, Some((7, 3))));
+    }
 
     #[test]
     fn only_private_folders_are_left_over() {

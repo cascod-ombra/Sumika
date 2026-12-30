@@ -701,8 +701,8 @@ impl App {
     }
 
     fn back(&mut self) {
-        if self.player.is_some() {
-            self.close_player();
+        if self.on_screen() {
+            self.leave_player();
         } else if self.reader.is_some() {
             self.close_reader();
         } else if self.b().get_moving() > 0 {
@@ -1297,6 +1297,10 @@ impl App {
         let Some(e) = self.exts.get(pkg).cloned() else { return };
         if self.installing.contains(pkg) {
             return;
+        }
+        // An address that expires, or the next episode, could not be asked for any more.
+        if self.player.as_ref().is_some_and(|p| p.ext.pkg == pkg) {
+            return self.toast("An episode of this extension is playing on the TV. Stop it, then uninstall.");
         }
         let r = self.db.remove_extension(pkg);
         if self.check(r).is_none() {

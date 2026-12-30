@@ -7,6 +7,7 @@ import { LibraryScreen, ExploreScreen, CatalogScreen, SeriesScreen, DownloadsScr
 import { HomeScreen } from "home.slint";
 import { ReaderScreen } from "reader.slint";
 import { PlayerScreen } from "player.slint";
+import { MiniPlayer } from "mini.slint";
 import { Button } from "parts.slint";
 import { AboutSheet, UpdateSheet } from "about.slint";
 import { BackupUi, BackupSheet } from "backup.slint";
@@ -193,16 +194,22 @@ export component AppWindow inherits Window {
             Rectangle {
                 clip: true;
                 horizontal-stretch: 1;
-                // Pages kept alive under another one, so the place in the list is not lost, are never seen through it.
-                property <bool> under: Backend.catalog-open || Backend.moving > 0;
-                if Backend.tab == 0 && !Backend.series-open: HomeScreen { visible: !parent.under; width: 100%; height: 100%; }
-                if Backend.tab == 1 && !Backend.catalog-open && !Backend.series-open: ExploreScreen { visible: !parent.under; width: 100%; height: 100%; }
-                if Backend.tab == 2 && !Backend.series-open: LibraryScreen { visible: !parent.under; width: 100%; height: 100%; }
-                if Backend.tab == 3 && !Backend.series-open: SettingsScreen { visible: !parent.under; width: 100%; height: 100%; }
-                if Backend.tab == 4 && !Backend.series-open: DownloadsScreen { visible: !parent.under; width: 100%; height: 100%; }
-                if Backend.catalog-open: CatalogScreen { visible: !Backend.series-open && Backend.moving == 0; width: 100%; height: 100%; }
-                if Backend.series-open: SeriesScreen { visible: Backend.moving == 0; width: 100%; height: 100%; }
-                if Backend.moving > 0: MoveScreen { width: 100%; height: 100%; }
+                property <length> below: Player.mini ? 76px + root.air : 0px;
+                Rectangle {
+                    x: 0; y: 0; width: 100%; height: parent.height - parent.below;
+                    clip: true;
+                    // Pages kept alive under another one, so the place in the list is not lost, are never seen through it.
+                    property <bool> under: Backend.catalog-open || Backend.moving > 0;
+                    if Backend.tab == 0 && !Backend.series-open: HomeScreen { visible: !parent.under; width: 100%; height: 100%; }
+                    if Backend.tab == 1 && !Backend.catalog-open && !Backend.series-open: ExploreScreen { visible: !parent.under; width: 100%; height: 100%; }
+                    if Backend.tab == 2 && !Backend.series-open: LibraryScreen { visible: !parent.under; width: 100%; height: 100%; }
+                    if Backend.tab == 3 && !Backend.series-open: SettingsScreen { visible: !parent.under; width: 100%; height: 100%; }
+                    if Backend.tab == 4 && !Backend.series-open: DownloadsScreen { visible: !parent.under; width: 100%; height: 100%; }
+                    if Backend.catalog-open: CatalogScreen { visible: !Backend.series-open && Backend.moving == 0; width: 100%; height: 100%; }
+                    if Backend.series-open: SeriesScreen { visible: Backend.moving == 0; width: 100%; height: 100%; }
+                    if Backend.moving > 0: MoveScreen { width: 100%; height: 100%; }
+                }
+                if Player.mini: MiniPlayer { x: 16px; y: parent.height - self.height - max(12px, root.air); width: parent.width - 32px; }
             }
         }
         if Backend.reader-open: ReaderScreen { width: 100%; height: 100%; }
@@ -219,7 +226,7 @@ export component AppWindow inherits Window {
         if Backend.question != "": QuestionSheet { width: 100%; height: 100%; }
         if root.updating: UpdateSheet { width: 100%; height: 100%; }
         if Backend.toast != "": Rectangle {
-            y: parent.height - self.height - 28px;
+            y: parent.height - self.height - (Player.mini && !Backend.reader-open ? 100px : 28px);
             width: min(note.preferred-width + 44px, parent.width - 60px); height: note.preferred-height + 24px;
             border-radius: 18px; background: Theme.menu; border-width: 1px; border-color: Theme.outline;
             note := Text { width: min(self.preferred-width, root.width - 120px); text: Backend.toast; color: Theme.text; font-size: 14px; wrap: word-wrap; }

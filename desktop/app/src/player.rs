@@ -62,12 +62,14 @@ enum Pick {
 
 pub struct Player {
     turn: u64,
-    incognito: Option<u64>,
+    pub incognito: Option<u64>,
     pub manga: Manga,
     chapter: Chapter,
     pub ext: ExtFile,
     /// The episode, when it is saved on this PC: nothing is asked to the source.
     own: Option<Own>,
+    /// Ended, and the next one is on its way by itself.
+    following: bool,
     next: Option<Chapter>,
     previous: Option<Chapter>,
     mpv: Mpv,
@@ -133,6 +135,22 @@ impl Drop for Player {
     fn drop(&mut self) {
         self.cancel.cancel();
     }
+}
+
+/// Whether an episode goes on when its screen is closed.
+fn goes_on(tv: bool, over: bool, error: bool) -> bool {
+    tv && !over && !error
+}
+
+/// What goes on by itself stays where it began, in the library or in a private session, also when incognito
+/// changed meanwhile. What the person opens belongs to now.
+fn episode_session(follow: bool, previous: Option<u64>, current: Option<u64>) -> Option<u64> {
+    if follow { previous } else { current }
+}
+
+fn connection_error(e: &str) -> bool {
+    let message = friendly(e);
+    message.starts_with("No connection") || message.starts_with("The site took too long") || e.to_ascii_lowercase().contains("timeout")
 }
 
 fn clock(s: f64) -> String {
@@ -223,7 +241,19 @@ pub fn card_mode(vendor: u32) -> Option<&'static str> {
     }
 }
 
+/// mpv can resume in place, without going through let_go() and starting another file.
+fn resume_here(ended: &mut bool, following: &mut bool, attempt: &mut u64) {
+    if std::mem::take(following) {
+        *attempt += 1;
+    }
+    *ended = false;
+}
+
 impl App {
+    pub(crate) fn playback_request(&self) -> Option<(u64, u64)> {
+        self.player.as_ref().map(|p| (p.turn, p.attempt))
+    }
+
     pub fn p(&self) -> Ui<'_> {
         self.ui.global::<Ui>()
     }
@@ -248,6 +278,8 @@ impl App {
         p.on_pick(|i| with(move |a| a.pick_row(i as usize)));
         p.on_skip(|| with(|a| a.skip()));
         p.on_retry(|| with(|a| a.retry_video()));
+        p.on_show(|| with(|a| a.show_player()));
+        p.on_stop(|| with(|a| a.close_player()));
         p.on_pressing(|on| with(move |a| a.press_video(on)));
         p.on_key(|k| player_key(&k));
         p.on_pick_watch(|k, v| with(move |a| a.pick_watch(&k, v)));
@@ -261,14 +293,24 @@ impl App {
         }
     }
 
-    pub fn watch(&mut self, m: Manga, c: Chapter, all: &[Chapter], own: Option<Own>) {
+    /// Whether the person sees the player: with the picture on a TV it can go on without its screen.
+    pub fn on_screen(&self) -> bool {
+        self.player.is_some() && self.p().get_open()
+    }
+
+    /// `follow`: it comes by itself after the one that ended, and then a player closed stays closed.
+    pub fn watch(&mut self, m: Manga, c: Chapter, all: &[Chapter], own: Option<Own>, follow: bool) {
         let Some(ext) = self.ext_of(&m.source).or_else(|| own.is_some().then(ExtFile::default)) else {
             if self.saved(c.id).is_none() {
                 self.toast(&friendly("NO_SOURCE"));
             }
+            if follow {
+                self.nothing_follows();
+            }
             return;
         };
         let Some(parent) = self.window_id() else { return self.toast("The video cannot be shown in this window.") };
+        let (shown, quiet) = (self.on_screen(), follow && self.player.is_some() && !self.on_screen());
         self.save_place(true);
         let (next, previous) = around(all, c.id);
         self.player_turn += 1;
@@ -289,12 +331,16 @@ impl App {
         #[cfg(feature = "testkit")]
         options.push(("ao".into(), "null".into()));
         // The old engine goes before the new one comes: one sound, one window.
-        let tv = tv::Link::next(self.player.as_ref());
+        let incognito = episode_session(follow && self.player.is_some(), self.player.as_ref().and_then(|p| p.incognito), self.db.session());
+        let tv = tv::Link::next(self.player.as_mut(), follow);
         self.left_video(Some(c.id));
         let made = Mpv::new(&self.paths.video.join("libmpv-2.dll"), parent, options, move |e| post(move |a| a.video_event(turn, e)));
         let mpv = match made {
             Ok(m) => m,
-            Err(e) => return self.toast(&e),
+            Err(e) => {
+                self.shut_player(shown);
+                return self.toast(&e);
+            }
         };
         let p = self.p();
         p.set_tv(tv.name().into());
@@ -313,15 +359,17 @@ impl App {
         p.set_note("".into());
         p.set_bars(false);
         p.set_held(false);
-        p.set_open(true);
+        p.set_open(!quiet);
+        p.set_mini(quiet);
         let start = start_at(&c) as f64;
         self.player = Some(Player {
             turn,
-            incognito: self.db.session(),
+            incognito,
             manga: m,
             chapter: c,
             ext,
             own,
+            following: false,
             next,
             previous,
             mpv,
@@ -372,28 +420,114 @@ impl App {
             drawn: [false; 2],
             jumped: Vec::new(),
         });
+        if quiet {
+            // The pages are in front: they show the one just seen.
+            self.after_reading();
+        } else {
+            self.bring_player();
+            self.check_card(false);
+        }
+        self.ask_servers(None);
+    }
+
+    fn bring_player(&mut self) {
         self.show_time();
         self.player_resized();
         self.wake_bars();
         self.ui.invoke_take_focus();
-        self.check_card(false);
-        self.ask_servers(None);
     }
 
-    pub fn close_player(&mut self) {
+    /// Back, or Escape: an episode on a TV goes on without its screen.
+    pub fn leave_player(&mut self) {
+        let error = !self.p().get_error().is_empty();
+        if self.player.as_ref().is_some_and(|p| goes_on(p.tv.on(), p.ended && !p.following, error)) { self.hide_player() } else { self.close_player() }
+    }
+
+    /// Only the screen goes. The engine here has nothing to do meanwhile: nothing of it moves or draws.
+    fn hide_player(&mut self) {
         self.opening += 1;
+        self.save_place(true);
+        self.search_tv(false);
+        let Some(p) = &mut self.player else { return };
+        p.mpv.command(&["stop"]);
+        p.mpv.show(false);
+        [&p.watch, &p.draw, &p.tune, &p.note, &p.hold].iter().for_each(|t| t.stop());
+        p.held = false;
+        let p = self.p();
+        p.set_note("".into());
+        p.set_bars(false);
+        p.set_mini(true);
+        self.put_away(true);
+    }
+
+    /// The screen again, as it was: from the bar, or opening the same episode.
+    pub fn show_player(&mut self) {
+        if self.player.is_none() || self.on_screen() {
+            return;
+        }
+        self.opening += 1;
+        let p = self.p();
+        p.set_mini(false);
+        p.set_open(true);
+        self.bring_player();
+    }
+
+    /// True when this episode is the one on the TV: there is nothing to load. Not if incognito changed since: opened
+    /// now it is another way of watching, to remember or not.
+    pub fn same_episode(&mut self, chapter: i64) -> bool {
+        let same = !self.on_screen() && self.player.as_ref().is_some_and(|p| p.chapter.id == chapter && !p.ended && p.incognito == self.db.session());
+        if same {
+            self.show_player();
+        }
+        same
+    }
+
+    /// The episode saved on this PC that a TV is reading now.
+    pub fn saved_playing(&self) -> Option<i64> {
+        self.player.as_ref().filter(|p| p.tv.on() && p.own.is_some()).map(|p| p.chapter.id)
+    }
+
+    /// The next episode was to come by itself, and cannot.
+    pub fn nothing_follows(&mut self) {
+        let Some(p) = &mut self.player else { return };
+        p.following = false;
+        p.tv.sleep();
+        if !self.on_screen() {
+            self.close_player();
+        }
+    }
+
+    /// The end of it, also on a TV.
+    pub fn close_player(&mut self) {
+        let shown = self.on_screen();
+        // Behind the pages, what the person is opening there has nothing to do with it.
+        if shown || self.player.is_none() {
+            self.opening += 1;
+        }
         if self.player.is_none() {
             return;
         }
         self.save_place(true);
         self.left_video(None);
+        self.shut_player(shown);
+    }
+
+    fn shut_player(&mut self, shown: bool) {
+        self.p().set_mini(false);
+        self.put_away(shown);
+    }
+
+    fn put_away(&mut self, shown: bool) {
         let p = self.p();
         p.set_open(false);
         p.set_held(false);
         p.set_video(false);
         p.set_menu("".into());
         p.set_rows(ModelRc::default());
-        self.set_fullscreen(false);
+        // Behind the pages the whole screen may be of the reader.
+        if shown {
+            self.set_fullscreen(false);
+        }
         self.after_reading();
     }
 
@@ -430,9 +564,10 @@ impl App {
     /// Leaves what is playing or being asked, before something else.
     fn let_go(&mut self) {
         let Some(p) = &mut self.player else { return };
-        p.tv.stop();
+        p.tv.set_aside();
         p.position = p.tv.resume(p.position);
         p.attempt += 1;
+        p.following = false;
         p.cancel.cancel();
         p.cancel = Cancel::default();
         if p.active {
@@ -444,14 +579,33 @@ impl App {
     }
 
     fn ask_player(&mut self, cmd: &'static str, params: Value, done: impl FnOnce(&mut App, Result<Value, String>) + Send + 'static) {
-        let Some(p) = &self.player else { return };
+        let Some(p) = &mut self.player else { return };
+        p.tv.awake(p.paused);
         let (host, ext, source, cancel, turn, attempt) = (self.host.clone(), p.ext.clone(), p.manga.source.clone(), p.cancel.clone(), p.turn, p.attempt);
         self.net.run(move || {
-            let got = host.ask(&ext, &source, cmd, params, &cancel);
+            let got = host.ask(&ext, &source, cmd, params.clone(), &cancel);
             post(move |a| {
-                if a.player.as_ref().is_some_and(|p| p.turn == turn && p.attempt == attempt) && !got.as_ref().is_err_and(|e| is_cancelled(e)) {
-                    done(a, got);
+                let Some(p) = a.player.as_mut().filter(|p| p.turn == turn && p.attempt == attempt) else { return };
+                if let Err(e) = &got {
+                    if is_cancelled(e) {
+                        return;
+                    }
+                    if p.tv.on() && connection_error(e) {
+                        let Some(delay) = p.tv.retry() else { return a.video_error(friendly(e)) };
+                        a.p().set_busy(true);
+                        a.note("No connection: trying again");
+                        Timer::single_shot(delay, move || with(move |a| {
+                            if let Some(p) = a.player.as_ref().filter(|p| p.turn == turn && p.attempt == attempt && p.tv.on()) {
+                                if p.tv.expired() {
+                                    return a.video_error("No connection. Try again.".into());
+                                }
+                                a.ask_player(cmd, params, done);
+                            }
+                        }));
+                        return;
+                    }
                 }
+                done(a, got);
             });
         });
     }
@@ -624,19 +778,37 @@ impl App {
     }
 
     fn video_error(&mut self, e: String) {
+        self.save_place(true);
+        if let Some(p) = &mut self.player {
+            p.tv.stop();
+            p.tv.sleep();
+        }
         self.let_go();
         let p = self.p();
         p.set_busy(false);
         p.set_video(false);
-        p.set_error(e.into());
-        self.wake_bars();
+        p.set_error(e.as_str().into());
+        if self.on_screen() {
+            return self.wake_bars();
+        }
+        // Nobody sees it there. A question for the person stays in the bar, with its button.
+        let check = crate::sitecheck::is_check(&e);
+        let title = self.player.as_ref().map_or(String::new(), |p| p.manga.title.clone());
+        if !check {
+            self.close_player();
+        }
+        // Who stopped it with the remote knows; and the bar is not there over the reader.
+        if if check { self.reader.is_some() } else { e != tv::STOPPED } {
+            self.toast(&format!("{title}: {e}"));
+        }
     }
 
     pub fn retry_video(&mut self) {
         let Some(p) = &mut self.player else { return };
-        if p.dead {
+        // A TV does without the engine here.
+        if p.dead && !p.tv.on() {
             let (m, c) = (p.manga.id, p.chapter.id);
-            return self.read(m, c); // with a new engine
+            return self.read_next(m, c); // the same one, with a new engine
         }
         p.failed.clear();
         p.tv.reset_tracks();
@@ -763,12 +935,9 @@ impl App {
         if p.duration <= 0.0 || p.position < p.duration - (p.duration * 0.02).max(5.0) {
             return self.broken("The video stopped before its end.");
         }
-        if p.watched < 0.5 && !p.touched && p.jumped.is_empty() {
+        if p.watched < 0.5 && !p.touched && p.jumped.is_empty() && !p.tv.on() {
             // Shorter than the place remembered: from the beginning.
             (p.position, p.touched) = (0.0, true);
-            if p.tv.on() {
-                return self.play();
-            }
             p.mpv.command(&["seek", "0", "absolute"]);
             p.mpv.set("pause", "no");
             return;
@@ -779,10 +948,14 @@ impl App {
         self.save_place(true);
         self.unwatched = if really { 0 } else { self.unwatched + 1 };
         if self.watch.next && self.unwatched <= UNWATCHED && self.player.as_ref().is_some_and(|p| p.next.is_some()) {
-            self.step_episode(1);
+            let Some(p) = &mut self.player else { return };
+            p.following = true;
+            let (m, c) = (p.manga.id, p.next.as_ref().map_or(0, |c| c.id));
+            self.read_next(m, c);
         } else {
             self.show_time();
             self.wake_bars();
+            self.nothing_follows();
         }
     }
 
@@ -802,6 +975,10 @@ impl App {
         p.chapter.read |= seen && matches!(r, Ok(true));
         if self.check(r) == Some(true) && let Some(manga) = news {
             self.track_finished(manga);
+            if !self.on_screen() {
+                self.show_series();
+                self.load_library();
+            }
         }
     }
 
@@ -824,7 +1001,7 @@ impl App {
         let Some(p) = &mut self.player else { return };
         if p.tv.on() { return self.pause_tv() }
         if p.ended {
-            p.ended = false;
+            resume_here(&mut p.ended, &mut p.following, &mut p.attempt);
             p.position = 0.0;
             p.mpv.command(&["seek", "0", "absolute"]);
             p.mpv.set("pause", "no");
@@ -842,7 +1019,7 @@ impl App {
         p.touched = true;
         // Not the very end: it would start the next episode by mistake.
         p.position = to.clamp(0.0, (p.duration - 1.0).max(0.0));
-        p.ended = false;
+        resume_here(&mut p.ended, &mut p.following, &mut p.attempt);
         if p.tv.on() {
             if !p.tv.send(tv::Command::Seek(p.position)) { return self.play() }
         } else {
@@ -952,6 +1129,9 @@ impl App {
     }
 
     fn note(&mut self, t: &str) {
+        if !self.on_screen() {
+            return;
+        }
         self.p().set_note(t.into());
         if let Some(p) = &self.player {
             p.note.start(TimerMode::SingleShot, Duration::from_millis(1200), || {
@@ -1086,6 +1266,9 @@ impl App {
     // Bars, and the picture of the controls
 
     pub fn wake_bars(&mut self) {
+        if !self.on_screen() {
+            return;
+        }
         let Some(p) = &mut self.player else { return };
         p.bars_until = Instant::now() + Duration::from_secs(HIDE[self.watch.hide]);
         let turn = p.turn;
@@ -1130,7 +1313,7 @@ impl App {
 
     /// Draws the controls over the video, soon: many changes together make one picture.
     pub fn redraw(&mut self) {
-        let Some(p) = &self.player else { return };
+        let Some(p) = self.player.as_ref().filter(|_| self.on_screen()) else { return };
         if !p.draw.running() {
             p.draw.start(TimerMode::SingleShot, Duration::from_millis(16), || with(|a| a.draw_controls()));
         }
@@ -1169,7 +1352,7 @@ impl App {
 
     fn player_resized(&mut self) {
         let s = self.ui.window().size();
-        let Some(p) = &self.player else { return };
+        let Some(p) = self.player.as_ref().filter(|_| self.on_screen()) else { return };
         p.mpv.place(s.width, s.height);
         self.redraw();
         self.tune_soon();
@@ -1178,7 +1361,7 @@ impl App {
     // Enlarging
 
     fn tune_soon(&mut self) {
-        if let Some(p) = &self.player {
+        if let Some(p) = self.player.as_ref().filter(|_| self.on_screen()) {
             p.tune.start(TimerMode::SingleShot, Duration::from_millis(200), || with(|a| a.tune()));
         }
     }
@@ -1190,7 +1373,7 @@ impl App {
         let (name, vendor, memory) = self.card.get_or_insert_with(mpv::card).clone();
         let dir = self.paths.video.join("shaders");
         let Some(p) = &mut self.player else { return };
-        if p.decoder.is_empty() || p.size.0 < 1.0 {
+        if p.tv.on() || p.decoder.is_empty() || p.size.0 < 1.0 {
             return;
         }
         let how = enlarge(choice, vendor, works, &p.decoder, p.size, target, (s.width as f64, s.height as f64));
@@ -1465,6 +1648,41 @@ mod tests {
     use super::*;
 
     const NVIDIA: u32 = 0x10DE;
+
+    #[test]
+    fn second_review_local_replay_or_seek_cancels_next() {
+        let (mut ended, mut following, mut attempt) = (true, true, 3);
+        resume_here(&mut ended, &mut following, &mut attempt);
+        assert_eq!((ended, following, attempt), (false, false, 4));
+        resume_here(&mut ended, &mut following, &mut attempt);
+        assert_eq!(attempt, 4);
+    }
+
+    #[test]
+    fn review_automatic_episodes_keep_the_original_session() {
+        for (previous, current) in [(Some(1), None), (None, Some(2)), (Some(1), Some(2))] {
+            assert_eq!(episode_session(false, previous, current), current);
+            assert_eq!(episode_session(true, previous, current), previous);
+        }
+    }
+
+    #[test]
+    fn when_closing_leaves_the_tv_on() {
+        assert!(goes_on(true, false, false));
+        for (tv, over, error) in [(false, false, false), (true, true, false), (true, false, true)] {
+            assert!(!goes_on(tv, over, error));
+        }
+    }
+
+    #[test]
+    fn failures_of_the_connection() {
+        for e in ["NETWORK offline", "UnknownHostException", "SocketTimeoutException", "timed out", "No connection", "timeout"] {
+            assert!(connection_error(e));
+        }
+        for e in ["NO_SERVERS", "HTTP 403", "CANCELLED", "SITE_CHECK"] {
+            assert!(!connection_error(e));
+        }
+    }
 
     #[test]
     fn sizes_to_reach() {

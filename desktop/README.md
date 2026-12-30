@@ -140,10 +140,22 @@ own on theirs, through Direct3D; Anime4K on the others. Asking the card never fa
 
 ## On a TV
 
-`tv/` finds TVs that speak DLNA or Google Cast on the home network, only while their list is open. The TV does not ask
-the site: it reads from a small server on this PC (`server.rs`), which exists only while something plays there, answers
-that TV alone, at an address with a random part, and gives only the video, voices and subtitles in use. Windows may ask
-once whether Sumika may use the network: without a yes the TV cannot reach it.
+Choose a DLNA or Google Cast TV on the same home network. Press Back or Escape to browse Sumika while the TV keeps
+playing. Use the bar at the bottom to pause, resume, stop or reopen the player. Opening another episode sends it to
+the same TV. Stop playback before removing the extension or deleting the downloaded episode in use.
+
+Keep Sumika open and the PC awake. The TV reads the video, audio and subtitles from a temporary server on the PC
+(`tv/server.rs`). It accepts only the chosen TV at an address with a random path. Allow Sumika through Windows
+Firewall on the home network so the TV can reach it.
+
+If the connection drops, Sumika looks for the same TV, even if its address changes. It waits up to ten minutes
+for an answer and uses the last confirmed position when it needs to send the episode again. A pause stays paused.
+Stopping with the remote or starting something else on the TV ends the session.
+
+On DLNA TVs that support time seeking, the remote's arrows jump to the nearest video segment. During the first
+ten seconds after resuming, the left arrow can jump before the resume point. If the TV repeats its request for the start
+more than three seconds after a cut, Sumika resumes the interrupted stream. If the TV refuses time seeking,
+Sumika tries again without it. Support varies by TV.
 
 The tests use pretend TVs on this computer. They need a certificate made on each PC and kept out of the repository:
 `tv()` in `tv/cast_tests.rs` says how.

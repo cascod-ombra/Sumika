@@ -512,6 +512,15 @@ impl Db {
         self.c.query_row(&format!("SELECT {CHAPTER} FROM shelf c WHERE id=?1"), [id], chapter).optional()
     }
 
+    /// As the one who opened a page sees it, whatever is on now. What a private session had ends with it.
+    pub fn chapter_for_session(&self, id: i64, session: Option<u64>) -> R<Option<Chapter>> {
+        if session == self.session {
+            return self.chapter(id);
+        }
+        let real = self.c.query_row(&format!("SELECT {CHAPTER} FROM main.chapter c WHERE id=?1"), [id], chapter).optional()?;
+        Ok(real.map(|c| if session.is_some() { Chapter { read: false, page: 0, pages: 0, ..c } } else { c }))
+    }
+
     pub fn set_favorite(&self, id: i64, on: bool) -> R<()> {
         self.c.execute("UPDATE manga SET favorite=?2, added=?3 WHERE id=?1", params![id, on, now()]).map(|_| ())
     }
@@ -1079,6 +1088,28 @@ mod tests {
         }
         d.set_incognito(false).unwrap();
         assert_eq!(version(), before);
+    }
+
+    #[test]
+    fn review_autoplay_reads_and_writes_only_its_own_progress() {
+        let mut d = db();
+        let m = d.open_manga("s", true, &json!({"url": "/"})).unwrap().id;
+        d.update_manga(m, &json!({}), &list(&["2", "1"], "/")).unwrap();
+        let id = d.chapters(m).unwrap()[0].id;
+        d.progress(m, id, 42, 100, false, None).unwrap();
+        d.set_incognito(true).unwrap();
+        let private = d.session();
+        d.progress(m, id, 65, 100, false, private).unwrap();
+        assert_eq!(d.chapter_for_session(id, None).unwrap().unwrap().page, 42);
+        assert_eq!(d.chapter_for_session(id, private).unwrap().unwrap().page, 65);
+        d.set_incognito(false).unwrap();
+        assert_eq!(d.chapter_for_session(id, private).unwrap().unwrap().page, 0);
+        assert!(!d.progress(m, id, 99, 100, true, private).unwrap());
+        assert!(!d.read_for_real(id));
+        d.set_incognito(true).unwrap();
+        d.progress(m, id, 90, 100, true, d.session()).unwrap();
+        let old = d.chapter_for_session(id, private).unwrap().unwrap();
+        assert_eq!((old.page, old.pages, old.read), (0, 0, false));
     }
 
     #[test]

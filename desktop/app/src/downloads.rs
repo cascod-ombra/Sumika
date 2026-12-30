@@ -527,6 +527,11 @@ impl App {
     pub fn remove_downloads(&mut self, list: Vec<i64>) {
         let mut all = self.db.downloads_in(&list).unwrap_or_default();
         all.retain(|d| !self.downs.leaving.contains(&d.chapter));
+        // The TV is reading that file.
+        if let Some(playing) = self.saved_playing().filter(|c| all.iter().any(|d| d.chapter == *c)) {
+            all.retain(|d| d.chapter != playing);
+            self.toast("The episode playing on the TV was kept. Stop it first, then delete it.");
+        }
         if all.iter().any(|d| !d.dir.is_empty()) {
             // Older versions could give two rows the same folder. Leave its files alone.
             let Some(dirs) = self.check(self.db.download_dirs(None)) else { return };
@@ -603,16 +608,15 @@ impl App {
 
     /// Looks for the files of a chapter saved here, then goes on with them. Not on the thread of the
     /// window: they may be on a slow disk, or on one that is not there.
-    pub fn find_saved(&mut self, d: Download, go: impl FnOnce(&mut App, Found) + Send + 'static) {
-        let turn = self.opening;
+    /// `wanted` says if they are still of use when found.
+    pub fn find_saved(&mut self, d: Download, wanted: impl FnOnce(&App) -> bool + Send + 'static, go: impl FnOnce(&mut App, Found) + Send + 'static) {
         self.net.run(move || {
             #[cfg(feature = "testkit")]
             std::thread::sleep(std::time::Duration::from_millis(save::pretend::SLOW.load(std::sync::atomic::Ordering::Relaxed)));
             let files = if d.anime { save::own_video(&d).map(|v| Found::Video(Box::new(v))) } else { save::own_pages(&d).map(Found::Pages) };
             let files = files.ok_or_else(|| missing(&d));
             post(move |a| {
-                // Something else was opened, or this was closed.
-                if a.opening != turn {
+                if !wanted(a) {
                     return;
                 }
                 let files = files.unwrap_or_else(|e| {

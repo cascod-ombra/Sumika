@@ -128,26 +128,42 @@ struct Watch {
 
 impl Watch {
     fn new(protocol: Protocol, episode: Episode) -> Watch {
+        Self::named(protocol, episode, "1")
+    }
+    fn named(protocol: Protocol, episode: Episode, id: &str) -> Watch {
+        Self::after(None, protocol, episode, id)
+    }
+    fn after(before: Option<Remote>, protocol: Protocol, episode: Episode, id: &str) -> Watch {
         let (tx, said) = mpsc::channel();
-        let device = Device { home: HOME, name: "TV".into(), id: "1".into(), protocol };
-        Watch { remote: Some(start(device, episode, move |e| drop(tx.send(e)))), said }
+        let device = Device { home: HOME, name: "TV".into(), id: id.into(), protocol };
+        Watch { remote: Some(start(device, episode, before, move |e| drop(tx.send(e)))), said }
+    }
+    /// As the player does before it asks for something else.
+    fn set_aside(&mut self) -> Option<Remote> {
+        self.remote.take().inspect(|r| r.aside.cancel())
     }
     fn send(&self, c: Command) {
         self.remote.as_ref().unwrap().tx.try_send(c).unwrap();
     }
     /// Waits for something said; an error or an end that is not it breaks the test.
+    #[track_caller]
     fn until(&self, what: impl Fn(&Event) -> bool) -> Event {
+        let mut first = None;
         loop {
             let e = self.said.recv_timeout(Duration::from_secs(60)).expect("the session is over");
             if what(&e) {
                 return e;
             }
+            // It may go on saying something else for ever.
+            assert!(first.get_or_insert_with(Instant::now).elapsed() < Duration::from_secs(60), "{e:?}");
             assert!(!matches!(e, Event::Error(_) | Event::Finished), "{e:?}");
         }
     }
+    #[track_caller]
     fn at(&self, place: f64, paused: bool) {
         self.until(|e| matches!(e, Event::Time(Time { at, paused: p, busy: false, sure: true, .. }) if (at - place).abs() < 1.0 && *p == paused));
     }
+    #[track_caller]
     fn error(&self) -> &'static str {
         let Event::Error(e) = self.until(|e| matches!(e, Event::Error(_))) else { unreachable!() };
         self.over();
@@ -222,6 +238,18 @@ fn what_is_not_a_video_is_refused() {
         }
     }
     assert!(media::prepare(&episode(json!({ "url": format!("{home}/list.m3u8") })), false, &Cancel::default()).is_err());
+}
+
+fn blocked_episode() -> (Episode, Receiver<()>, mpsc::Sender<()>) {
+    let (entered, waiting) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    let blocked = Mutex::new(blocked);
+    let port = serve(move |mut a| {
+        let _ = entered.send(());
+        let _ = blocked.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        a.reply("200 OK", &mp4());
+    });
+    (episode(json!({ "url": format!("http://{HERE}:{port}/v.mp4") })), waiting, release)
 }
 
 /// The site of a video that gives it `n` times, and then says that the address is too old.

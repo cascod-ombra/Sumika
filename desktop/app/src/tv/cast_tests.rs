@@ -22,7 +22,17 @@ struct Tv {
     deaf: bool,
     /// Cuts the line, once.
     cut: bool,
+    cuts: usize,
     pongs: usize,
+    withhold_status: bool,
+    withheld: bool,
+    reject_reloads: bool,
+    fetch_before_reject: bool,
+    fetched_reloads: usize,
+    lose_load: bool,
+    pending: Option<&'static str>,
+    foreign_polls: usize,
+    polls: usize,
 }
 
 type Shared = Arc<Mutex<Tv>>;
@@ -30,8 +40,12 @@ type Shared = Arc<Mutex<Tv>>;
 fn all(s: &mut TlsStream<TcpStream>, buf: &mut [u8], tv: &Shared) -> bool {
     let mut n = 0;
     while n < buf.len() {
-        if std::mem::take(&mut tv.lock().unwrap().cut) {
-            return false;
+        {
+            let mut t = tv.lock().unwrap();
+            if std::mem::take(&mut t.cut) || t.cuts > 0 {
+                t.cuts = t.cuts.saturating_sub(1);
+                return false;
+            }
         }
         match s.read(&mut buf[n..]) {
             Ok(0) => return false,
@@ -77,24 +91,55 @@ fn talk(mut s: TlsStream<TcpStream>, tv: &Shared) {
         }
         match (m.ns.as_str(), kind.as_str()) {
             (CONTROL, "LAUNCH") => t.app = Some("CC1AD845"),
-            (CONTROL, "STOP") => t.app = None,
+            (CONTROL, "STOP") => {
+                assert_eq!(m.data["sessionId"], "s-1");
+                t.app = None;
+            }
             (CONTROL, "SET_VOLUME") => {
                 if let Some(v) = m.data["volume"]["level"].as_f64() {
                     t.volume = v;
                 }
             }
+            (CONTROL, "GET_STATUS") if t.withhold_status && t.lines == 2 => {
+                t.withheld = true;
+                continue;
+            }
             (CONTROL, "GET_STATUS") => {}
             (MEDIA, "LOAD") => {
                 assert_eq!((m.dst.as_str(), &m.data["sessionId"]), ("web-1", &json!("s-1")));
+                if t.lose_load {
+                    // The preceding episode, if any, keeps playing.
+                    continue;
+                }
                 t.at = m.data["currentTime"].as_f64().unwrap();
                 t.state = if m.data["autoplay"] == true { "PLAYING" } else { "PAUSED" };
                 t.media = m.data;
-                if !t.deaf {
+                if t.reject_reloads {
+                    if t.fetch_before_reject {
+                        let url = t.media["media"]["contentId"].as_str().unwrap().to_string();
+                        drop(t);
+                        assert_eq!(load(&url), mp4());
+                        t = tv.lock().unwrap();
+                        t.fetched_reloads += 1;
+                    }
+                    (t.state, t.why) = ("IDLE", "ERROR");
+                }
+                // Ordinary playback and status replies proceed independently.
+                if !t.deaf && !t.reject_reloads {
                     let url = t.media["media"]["contentId"].as_str().unwrap().to_string();
                     std::thread::spawn(move || load(&url));
                 }
+                if t.pending.is_some() {
+                    continue;
+                }
             }
-            (MEDIA, "GET_STATUS") => {}
+            (MEDIA, "GET_STATUS") if t.foreign_polls > 0 => {
+                t.foreign_polls += 1;
+                if t.foreign_polls > 2 {
+                    continue;
+                }
+            }
+            (MEDIA, "GET_STATUS") => t.polls += 1,
             (MEDIA, _) => {
                 assert_eq!(m.data["mediaSessionId"], 7);
                 match kind.as_str() {
@@ -115,7 +160,13 @@ fn talk(mut s: TlsStream<TcpStream>, tv: &Shared) {
             if t.state == "IDLE" {
                 one["idleReason"] = json!(t.why);
             }
-            let list = if t.media.is_null() || t.state.is_empty() { vec![] } else { vec![one] };
+            let list = match t.pending {
+                Some("empty") => vec![],
+                Some("loading") => vec![json!({"mediaSessionId":7,"playerState":"IDLE","extendedStatus":{"playerState":"LOADING"}})],
+                Some(_) => vec![json!({"mediaSessionId":7,"playerState":"BUFFERING"})],
+                None if t.media.is_null() || t.state.is_empty() => vec![],
+                None => vec![one],
+            };
             ("web-1", json!({ "type": "MEDIA_STATUS", "requestId": id, "status": list }))
         };
         drop(t);
@@ -228,6 +279,276 @@ fn how_it_can_end() {
 }
 
 #[test]
+fn last_review_loading_without_contact_reports_firewall() {
+    let (t, protocol) = tv();
+    {
+        let mut tv = t.lock().unwrap();
+        tv.pending = Some("loading");
+        tv.deaf = true;
+    }
+    let w = Watch::new(protocol, file_episode());
+    wait(|| !t.lock().unwrap().media.is_null());
+    let end = Instant::now() + CONTACT + Duration::from_secs(2);
+    loop {
+        let e = w.said.recv_timeout(end.saturating_duration_since(Instant::now())).expect("LOADING hid the firewall");
+        if matches!(e, Event::Error(_)) {
+            assert_eq!(e, Event::Error(FIREWALL));
+            break;
+        }
+    }
+    w.over();
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD", "STOP"]);
+}
+
+#[test]
+fn second_review_cast_loading_without_content_id() {
+    let (t, protocol) = tv();
+    {
+        let mut tv = t.lock().unwrap();
+        tv.pending = Some("loading");
+        tv.deaf = true;
+    }
+    let w = Watch::new(protocol, file_episode());
+    wait(|| !t.lock().unwrap().media.is_null());
+    let uri = t.lock().unwrap().media["media"]["contentId"].as_str().unwrap().to_string();
+    assert_eq!(load(&uri), mp4());
+    std::thread::sleep(CONTACT + SILENCE);
+    t.lock().unwrap().pending = None;
+    w.at(0., false);
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD"]);
+}
+
+#[test]
+fn second_review_cast_slow_fetch_and_reconnect() {
+    let (entered, waiting) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    let blocked = Mutex::new(blocked);
+    let port = serve(move |mut ask| {
+        if ask.headers.contains("range: bytes=") {
+            let _ = entered.send(());
+            let _ = blocked.lock().unwrap().recv_timeout(Duration::from_secs(8));
+        }
+        ask.reply("200 OK", &mp4());
+    });
+    let (t, protocol) = tv();
+    t.lock().unwrap().pending = Some("empty");
+    let w = Watch::new(protocol, episode(json!({ "url": format!("http://{HERE}:{port}/v.mp4") })));
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    std::thread::sleep(CONTACT + SILENCE);
+    release.send(()).unwrap();
+    {
+        let mut tv = t.lock().unwrap();
+        tv.pending = Some("buffering");
+        tv.cut = true;
+    }
+    w.until(|e| matches!(e, Event::Note(_)));
+    wait(|| t.lock().unwrap().lines == 2);
+    std::thread::sleep(SILENCE);
+    t.lock().unwrap().pending = None;
+    w.at(0., false);
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD"]);
+}
+
+#[test]
+fn last_review_cast_reports_unconfirmed_previous_load() {
+    let (t, protocol) = tv();
+    let mut a = Watch::new(protocol.clone(), file_episode());
+    a.at(0., false);
+    t.lock().unwrap().pending = Some("buffering");
+    let mut b = Watch::after(a.set_aside(), protocol.clone(), file_episode(), "1");
+    wait(|| t.lock().unwrap().log.len() == 3);
+    let previous = t.lock().unwrap().media.clone();
+    let c = Watch::after(b.set_aside(), protocol, file_episode(), "1");
+    wait(|| t.lock().unwrap().log.len() == 4);
+    let current = {
+        let mut tv = t.lock().unwrap();
+        tv.pending = None;
+        tv.polls = 0;
+        std::mem::replace(&mut tv.media, previous)
+    };
+    wait(|| t.lock().unwrap().polls >= 4 || c.said.try_iter().any(|e| e == Event::Error(REPLACED)));
+    assert!(t.lock().unwrap().polls >= 4, "B was mistaken for another sender");
+    t.lock().unwrap().media = current;
+    c.at(0., false);
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD", "LOAD", "LOAD"]);
+}
+
+#[test]
+fn second_review_cast_takeover_prevents_next_load() {
+    let (t, protocol) = tv();
+    let mut old = Watch::new(protocol.clone(), file_episode());
+    old.at(0., false);
+    let (e, entered, release) = blocked_episode();
+    let next = Watch::after(old.set_aside(), protocol.clone(), e, "1");
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    t.lock().unwrap().media["media"]["contentId"] = json!("http://192.0.2.1/other");
+    assert_eq!(old.error(), REPLACED);
+    release.send(()).unwrap();
+    assert_eq!(next.until(|e| matches!(e, Event::Time(_) | Event::Error(_))), Event::Error(REPLACED));
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD"]);
+    Watch::new(protocol, file_episode()).at(0., false);
+}
+
+#[test]
+fn second_review_cast_handover_before_confirmation() {
+    let (t, protocol) = tv();
+    let mut old = Watch::new(protocol.clone(), file_episode());
+    old.at(0., false);
+    {
+        let mut tv = t.lock().unwrap();
+        tv.media["media"]["contentId"] = json!("http://192.0.2.1/other");
+        tv.foreign_polls = 1;
+        tv.withhold_status = true;
+    }
+    // Exactly one foreign reply was delivered, the next poll is left unanswered.
+    wait(|| t.lock().unwrap().foreign_polls >= 3);
+    let mut next = Watch::after(old.set_aside(), protocol, file_episode(), "1");
+    wait(|| t.lock().unwrap().withheld);
+    next.remote = None;
+    old.over();
+    next.over();
+    let t = t.lock().unwrap();
+    assert_eq!(t.log, ["LAUNCH", "LOAD"]);
+    assert_eq!((t.app, t.state), (Some("CC1AD845"), "PLAYING"));
+}
+
+#[test]
+fn second_review_lost_next_load_stops_previous() {
+    let (t, protocol) = tv();
+    let mut old = Watch::new(protocol.clone(), file_episode());
+    old.at(0., false);
+    t.lock().unwrap().lose_load = true;
+    let next = Watch::after(old.set_aside(), protocol, file_episode(), "1");
+    assert_eq!(next.error(), REFUSED);
+    old.over();
+    let t = t.lock().unwrap();
+    assert_eq!(t.log, ["LAUNCH", "LOAD", "LOAD", "STOP"]);
+    assert!(t.app.is_none());
+}
+
+#[test]
+fn second_review_lost_load_spares_another_sender() {
+    let (t, protocol) = tv();
+    let mut old = Watch::new(protocol.clone(), file_episode());
+    old.at(0., false);
+    t.lock().unwrap().lose_load = true;
+    let next = Watch::after(old.set_aside(), protocol, file_episode(), "1");
+    wait(|| t.lock().unwrap().log.len() == 3);
+    t.lock().unwrap().media["media"]["contentId"] = json!("http://192.0.2.1/other");
+    assert_eq!(next.error(), REPLACED);
+    old.over();
+    let t = t.lock().unwrap();
+    assert_eq!(t.log, ["LAUNCH", "LOAD", "LOAD"]);
+    assert_eq!(t.state, "PLAYING");
+}
+
+#[test]
+fn regression_cast_controls_after_fetch() {
+    let (t, protocol) = tv();
+    let initial = before(true) + 1;
+    let (e, asked) = expiring(initial);
+    let mut w = Watch::new(protocol, e);
+    w.at(0., false);
+    wait(|| asked.load(Ordering::SeqCst) == initial);
+    let uri = t.lock().unwrap().media["media"]["contentId"].as_str().unwrap().to_string();
+    drop(get(HERE, "GET", &uri, "Range: bytes=1000-\r\n"));
+    w.until(|e| *e == Event::Error(media::FETCH));
+    let old = w.set_aside().unwrap();
+    assert!(old.send(Command::Pause(true)));
+    wait(|| t.lock().unwrap().state == "PAUSED");
+    drop(old);
+    w.over();
+    assert_eq!(t.lock().unwrap().state, "IDLE");
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD", "PAUSE", "STOP"]);
+}
+
+#[test]
+fn regression_cast_takeover_during_handover() {
+    let (t, protocol) = tv();
+    let mut old = Watch::new(protocol.clone(), file_episode());
+    old.at(0., false);
+    let (e, entered, release) = blocked_episode();
+    let mut next = Watch::after(old.set_aside(), protocol, e, "1");
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    {
+        let mut tv = t.lock().unwrap();
+        tv.media["media"]["contentId"] = json!("http://192.0.2.1/other");
+        tv.withhold_status = true;
+    }
+    assert_eq!(old.error(), REPLACED);
+    release.send(()).unwrap();
+    wait(|| t.lock().unwrap().withheld);
+    next.remote = None;
+    next.over();
+    let t = t.lock().unwrap();
+    assert_eq!(t.log, ["LAUNCH", "LOAD"]);
+    assert_eq!((t.app, t.state), (Some("CC1AD845"), "PLAYING"));
+}
+
+#[test]
+fn regression_empty_status_after_lost_load() {
+    let (t, protocol) = tv();
+    t.lock().unwrap().lose_load = true;
+    let w = Watch::new(protocol, file_episode());
+    wait(|| t.lock().unwrap().log.iter().any(|k| k == "LOAD"));
+    let end = Instant::now() + PATIENCE + Duration::from_secs(2);
+    loop {
+        let e = w.said.recv_timeout(end.saturating_duration_since(Instant::now())).expect("empty replies kept the session alive");
+        if matches!(e, Event::Error(_)) {
+            assert_eq!(e, Event::Error(REFUSED));
+            break;
+        }
+    }
+    w.over();
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD"]);
+}
+
+#[test]
+fn review_stop_during_cast_handover_before_receiver_status() {
+    let (t, protocol) = tv();
+    let mut old = Watch::new(protocol.clone(), file_episode());
+    old.at(0., false);
+    t.lock().unwrap().withhold_status = true;
+    let mut next = Watch::after(old.set_aside(), protocol, file_episode(), "1");
+    wait(|| t.lock().unwrap().withheld);
+    next.remote = None;
+    old.over();
+    next.over();
+    let t = t.lock().unwrap();
+    assert_eq!(t.log, ["LAUNCH", "LOAD", "STOP"]);
+    assert!(t.app.is_none() || t.state == "IDLE");
+}
+
+#[test]
+fn review_eight_failed_cast_reloads_end_the_session() {
+    failed_reloads(false);
+}
+
+#[test]
+fn regression_cast_fetches_before_rejecting_reloads() {
+    failed_reloads(true);
+}
+
+fn failed_reloads(fetch: bool) {
+    let (t, protocol) = tv();
+    let w = Watch::new(protocol, file_episode());
+    for at in [0., 4., 8., 12.] {
+        t.lock().unwrap().at = at;
+        w.at(at, false);
+    }
+    {
+        let mut t = t.lock().unwrap();
+        (t.state, t.why, t.reject_reloads) = ("IDLE", "ERROR", true);
+        t.fetch_before_reject = fetch;
+    }
+    wait(|| t.lock().unwrap().lines > 1 || w.said.try_iter().any(|e| e == Event::Error(LOST)));
+    let t = t.lock().unwrap();
+    assert_eq!(t.log.iter().filter(|k| *k == "LOAD").count(), 9);
+    assert_eq!(t.lines, 1, "exhausting retries opened another Cast connection");
+    assert_eq!(t.fetched_reloads, if fetch { 8 } else { 0 });
+}
+
+#[test]
 fn letting_go_stops_it() {
     let (tv, protocol) = tv();
     let mut e = file_episode();
@@ -256,11 +577,12 @@ fn letting_go_while_the_line_is_down_stops_it() {
 fn an_address_that_expires() {
     let (e, _) = expiring(before(true));
     let (tv, protocol) = tv();
-    let w = Watch::new(protocol, e);
-    w.at(0.0, false);
-    std::thread::sleep(Duration::from_millis(500));
-    (tv.lock().unwrap().state, tv.lock().unwrap().why) = ("IDLE", "ERROR");
-    assert_eq!(w.error(), media::FETCH);
+    let mut w = Watch::new(protocol, e);
+    w.until(|e| *e == Event::Error(media::FETCH));
+    assert_eq!(tv.lock().unwrap().log, ["LAUNCH", "LOAD"]);
+    w.remote = None;
+    w.over();
+    assert_eq!(tv.lock().unwrap().log, ["LAUNCH", "LOAD", "STOP"]);
 }
 
 #[test]
@@ -313,4 +635,63 @@ fn mp4_pieces_are_said_to_be_so() {
     w.at(0.0, false);
     let media = tv.lock().unwrap().media["media"].clone();
     assert_eq!((&media["hlsVideoSegmentFormat"], &media["hlsSegmentFormat"]), (&json!("fmp4"), &json!("fmp4")));
+}
+
+#[test]
+fn three_broken_lines_in_a_row() {
+    let (t, protocol) = tv();
+    let w = Watch::new(protocol, file_episode());
+    w.at(0., false);
+    t.lock().unwrap().cuts = 3;
+    wait(|| t.lock().unwrap().lines >= 4);
+    t.lock().unwrap().at = 78.;
+    w.at(78., false);
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD"]);
+}
+
+#[test]
+fn an_error_after_playing() {
+    let (t, protocol) = tv();
+    let w = Watch::new(protocol, file_episode());
+    w.at(0., false);
+    for place in [4., 8., 12.] {
+        t.lock().unwrap().at = place;
+        w.at(place, false);
+    }
+    {
+        let mut t = t.lock().unwrap();
+        (t.state, t.why) = ("IDLE", "ERROR");
+    }
+    wait(|| t.lock().unwrap().log.len() >= 3);
+    w.at(12., false);
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD", "LOAD"]);
+}
+
+#[test]
+fn the_video_is_gone_after_a_pause() {
+    let (t, protocol) = tv();
+    let mut e = file_episode();
+    e.position = 82.;
+    let w = Watch::new(protocol, e);
+    w.at(82., false);
+    w.send(Command::Pause(true));
+    w.at(82., true);
+    t.lock().unwrap().state = "";
+    std::thread::sleep(Duration::from_millis(650));
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD", "PAUSE"]);
+    w.send(Command::Pause(false));
+    w.at(82., false);
+    assert_eq!(t.lock().unwrap().log, ["LAUNCH", "LOAD", "PAUSE", "LOAD"]);
+}
+
+#[test]
+fn moved_from_the_remote_or_another_phone() {
+    let (tv, protocol) = tv();
+    let w = Watch::new(protocol, file_episode());
+    w.at(0.0, false);
+    for to in [700.0, 90.0] {
+        tv.lock().unwrap().at = to;
+        w.at(to, false);
+    }
+    assert_eq!(tv.lock().unwrap().log, ["LAUNCH", "LOAD"]);
 }

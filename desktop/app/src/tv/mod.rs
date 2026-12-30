@@ -9,6 +9,8 @@ mod dns;
 mod media;
 mod mixer;
 mod network;
+mod recovery;
+use recovery::*;
 mod server;
 mod subtitles;
 #[cfg(all(test, debug_assertions))]
@@ -25,25 +27,25 @@ use std::mem::discriminant;
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use url::Url;
-use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+
 
 /// This PC and the TV, on the network of the house.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Home {
     local: Ipv4Addr,
     peer: Ipv4Addr,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 enum Protocol {
     Cast(u16),
     Dlna { transport: Url, rendering: Option<Url> },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Device {
     home: Home,
     name: String,
@@ -85,6 +87,7 @@ pub(super) enum Command {
 
 #[derive(Debug, PartialEq)]
 enum Event {
+    Device(Device),
     Tracks(Value),
     Time(Time),
     Volume(f64, bool),
@@ -108,7 +111,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 const LOST: &str = "The TV stopped responding.";
 const FIREWALL: &str = "The TV did not reach this PC. Windows Firewall may be blocking Sumika.";
 const REFUSED: &str = "The TV could not play this video.";
-const STOPPED: &str = "Playback stopped on the TV.";
+pub(super) const STOPPED: &str = "Playback stopped on the TV.";
 const REPLACED: &str = "Something else took over on the TV.";
 
 /// Made-up TVs and sites on this PC, for the tests: never in what is released.
@@ -116,7 +119,12 @@ pub(crate) const LOCAL: bool = cfg!(all(debug_assertions, any(test, feature = "t
 
 /// How long the TV may take to ask for the video, and to say anything at all.
 const CONTACT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 15 });
-const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 18 });
+const SILENCE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5000 });
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 7 } else { 600 });
+
+pub(super) fn retry_after(tries: usize) -> Duration {
+    Duration::from_secs([2, 5, 10, 20, 30][tries.min(4)])
+}
 
 /// Televisions say "stopped" both at the end and when someone stops them.
 fn near_end(at: f64, length: f64) -> bool {
@@ -125,19 +133,70 @@ fn near_end(at: f64, length: f64) -> bool {
 
 /// What the player holds: letting go of it stops the TV.
 struct Remote {
+    /// Another one takes its place: the TV is not to be stopped.
+    replacing: Cancel,
+    /// Set aside, to go on only with what it was already playing.
+    aside: Cancel,
     tx: SyncSender<Command>,
     cancel: Cancel,
+    /// Shared with the session, which can be busy asking for its video while this one still plays.
+    before: Before,
+    receiver: Receiving,
+}
+
+type Before = Arc<Mutex<Option<Remote>>>;
+/// Shared only by consecutive attempts on the same TV. A fresh start gets a new one.
+#[derive(Default)]
+struct Handover {
+    session: String,
+    /// The TV may still report a URL sent before a seek, renewal or episode change.
+    addresses: std::collections::HashSet<String>,
+    replaced: bool,
+}
+type Receiving = Arc<Mutex<Handover>>;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Only takes it: letting go of it here, under the lock, would stop the TV.
+fn take(before: &Before) -> Option<Remote> {
+    lock(before).take()
+}
+
+impl Remote {
+    /// False when nobody listens any more. A full queue is still a TV at work.
+    fn send(&self, c: Command) -> bool {
+        if matches!(c, Command::Pause(_))
+            && let Some(b) = &*lock(&self.before)
+        {
+            b.send(c);
+        }
+        !matches!(self.tx.try_send(c), Err(mpsc::TrySendError::Disconnected(_)))
+    }
 }
 
 impl Drop for Remote {
     fn drop(&mut self) {
+        // Before looking for the other: if the session took it first, stopping the TV is up to the session.
         self.cancel.cancel();
         let _ = self.tx.try_send(Command::Stop);
+        let before = take(&self.before);
+        if let Some(b) = before.filter(|_| self.replacing.is_cancelled()) {
+            b.replacing.cancel();
+        }
     }
 }
 
 /// One session at a time, also across episodes: the "stop" of one must not land on the next.
+#[cfg(not(test))]
 static LINE: Mutex<()> = Mutex::new(());
+
+// Each test drives its own TV. Only its successive episodes must wait for one another.
+#[cfg(test)]
+thread_local! {
+    static LINE: Arc<Mutex<()>> = Arc::default();
+}
 
 /// Sessions not over yet.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
@@ -159,9 +218,14 @@ pub fn settle() {
 }
 
 struct Session<'a> {
-    device: Device,
+    device: RefCell<Device>,
     episode: Episode,
     rx: Receiver<Command>,
+    replacing: Cancel,
+    aside: Cancel,
+    /// The session of before: it plays until this one has something to show, and stops the TV if this never has.
+    before: Before,
+    receiver: Receiving,
     /// A command read too early.
     next: RefCell<Option<Command>>,
     cancel: Cancel,
@@ -169,21 +233,66 @@ struct Session<'a> {
 }
 
 impl Session<'_> {
-    fn run(&self) -> Result<()> {
-        let show = media::prepare(&self.episode, self.device.cast(), &self.cancel)?;
+    fn run(&self, line: &Mutex<()>) -> Result<()> {
+        let cast = self.device.borrow().cast();
+        let start = Instant::now();
+        let mut tries = 0;
+        let show = loop {
+            match media::prepare(&self.episode, cast, &self.cancel) {
+                Err(media::AGAIN) if start.elapsed() < PATIENCE => {
+                    if tries == 0 {
+                        (self.tell)(Event::Note("No connection: trying again"));
+                    }
+                    let delay = retry_after(tries);
+                    tries += 1;
+                    let since = Instant::now();
+                    while since.elapsed() < delay && start.elapsed() < PATIENCE {
+                        if self.cancel.is_cancelled() {
+                            return Ok(());
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+                Err(media::AGAIN) => return Err(media::FETCH),
+                result => break result?,
+            }
+        };
         if self.cancel.is_cancelled() {
             return Ok(());
+        }
+        while self.aside.is_cancelled() {
+            // Something else is being asked for: this would only show for a moment.
+            if self.cancel.is_cancelled() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
         (self.tell)(Event::Tracks(show.tracks.clone()));
-        let _line: MutexGuard<()> = LINE.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.cancel.is_cancelled() {
+        let after = take(&self.before).inspect(|b| b.replacing.cancel()).is_some();
+        let _line: MutexGuard<()> = lock(line);
+        // The one of before left without a word: stopping the TV is up to this one.
+        if self.cancel.is_cancelled() && (!after || self.replacing.is_cancelled()) {
             return Ok(());
         }
-        // SAFETY: a flag of this thread, gone when it ends. The PC must not sleep while the TV takes the video from it.
-        unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
-        match &self.device.protocol {
-            Protocol::Cast(port) => cast::play(self, &show, *port),
-            Protocol::Dlna { transport, rendering } => dlna::play(self, &show, transport, rendering.as_ref()),
+        let result = if cast {
+            cast::play(self, &show)
+        } else if lock(&self.receiver).replaced {
+            Err(REPLACED)
+        } else {
+            dlna::play(self, &show)
+        };
+        // The player may already ignore this attempt's events. Tell its successor
+        // before releasing the line, including when a handover was cancelled.
+        if result == Err(REPLACED) {
+            *lock(&self.receiver) = Handover { replaced: true, ..Default::default() };
+        }
+        result
+    }
+
+    fn update(&self, device: Device) {
+        if device != *self.device.borrow() {
+            self.device.replace(device.clone());
+            (self.tell)(Event::Device(device));
         }
     }
 
@@ -214,19 +323,31 @@ impl Session<'_> {
     }
 }
 
-fn start(device: Device, episode: Episode, tell: impl Fn(Event) + Send + Sync + 'static) -> Remote {
+fn start(device: Device, episode: Episode, before: Option<Remote>, tell: impl Fn(Event) + Send + Sync + 'static) -> Remote {
     let (tx, rx) = mpsc::sync_channel(1024);
     let cancel = Cancel::default();
-    let remote = Remote { tx, cancel: cancel.clone() };
+    let (replacing, aside) = (Cancel::default(), Cancel::default());
+    let receiver = before.as_ref().map(|b| b.receiver.clone()).unwrap_or_default();
+    let before = Arc::new(Mutex::new(before));
+    let remote = Remote { tx, cancel: cancel.clone(), replacing: replacing.clone(), aside: aside.clone(), before: before.clone(), receiver: receiver.clone() };
     OPEN.fetch_add(1, Ordering::SeqCst);
     let open = Open;
+    #[cfg(test)]
+    let line = LINE.with(Clone::clone);
     std::thread::spawn(move || {
         let _open = open;
-        let session = Session { device, episode, rx, next: RefCell::new(None), cancel, tell: &tell };
-        if let Err(e) = session.run()
+        #[cfg(not(test))]
+        let line = &LINE;
+        #[cfg(test)]
+        let line = &line;
+        let session = Session { device: RefCell::new(device), episode, rx, replacing, aside, before, receiver, next: RefCell::new(None), cancel, tell: &tell };
+        if let Err(e) = session.run(line)
             && !session.cancel.is_cancelled()
         {
             tell(Event::Error(e))
+        }
+        if let Some(b) = take(&session.before).filter(|_| session.replacing.is_cancelled()) {
+            b.replacing.cancel();
         }
     });
     remote

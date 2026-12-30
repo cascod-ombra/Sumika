@@ -117,7 +117,7 @@ pub mod pretend {
 }
 
 /// Whether Windows itself says there is no network.
-fn offline() -> bool {
+pub(crate) fn offline() -> bool {
     #[cfg(feature = "testkit")]
     if pretend::OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
         return true;

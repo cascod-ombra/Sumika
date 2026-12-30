@@ -161,7 +161,7 @@ impl App {
         let last = self.db.get("checked").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
         // A clock set back must not stop the checks for good.
         let due = every > 0 && !(last..last + every).contains(&now());
-        if due && self.follow.tried.is_none_or(|t| t.elapsed() >= AGAIN) && self.reader.is_none() && self.player.is_none() && !self.ui.global::<crate::BackupUi>().get_busy() {
+        if due && self.follow.tried.is_none_or(|t| t.elapsed() >= AGAIN) && self.reader.is_none() && !self.on_screen() && !self.ui.global::<crate::BackupUi>().get_busy() {
             self.check_library(false);
         }
     }

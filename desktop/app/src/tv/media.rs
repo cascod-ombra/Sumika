@@ -15,6 +15,13 @@ use std::sync::Arc;
 
 pub(super) const FORMAT: &str = "This video format cannot play on the TV.";
 pub(super) const FETCH: &str = "The video server did not send the video.";
+/// The same address may work again.
+pub(super) const AGAIN: &str = "The video site is not answering.";
+
+pub(super) fn failure(e: save::Oops) -> &'static str {
+    if e.lasting() { FETCH } else { AGAIN }
+}
+
 const TEXT: &str = "The TV cannot show these subtitles.";
 const LIMIT: usize = 8 << 20;
 /// The largest piece: far more than ten seconds of the best pictures.
@@ -134,7 +141,7 @@ fn uncovered(mut data: Vec<u8>) -> Result<Vec<u8>> {
     Ok(data)
 }
 pub(super) fn uncover(web: &Web, url: &str) -> Result<Vec<u8>> {
-    uncovered(web.whole(url, None, PIECE).map_err(|_| FETCH)?.1)
+    uncovered(web.whole(url, None, PIECE).map_err(failure)?.1)
 }
 impl Parts {
     pub fn read(&self, web: &Web, audio: bool, i: usize) -> Result<Vec<u8>> {
@@ -196,19 +203,24 @@ impl Show {
     pub fn index(&self, at: f64) -> usize {
         self.stream.as_ref().map_or(0, |p| p.video.pieces.partition_point(|p| p.start <= at).saturating_sub(1))
     }
+    /// Remote arrows land on the closest piece. Keep the earlier one on a tie.
+    pub fn index_near(&self, at: f64) -> usize {
+        let i = self.index(at);
+        if i + 1 < self.count() && self.start(i + 1) - at < at - self.start(i) { i + 1 } else { i }
+    }
     pub fn start(&self, i: usize) -> f64 {
         self.stream.as_ref().map_or(0., |p| p.video.pieces[i].start)
     }
 }
 
 fn fetch(web: &Web, p: &Piece, max: usize, keys: &Keys) -> Result<Vec<u8>> {
-    let b = web.whole(&p.at.url, p.at.range, max).map_err(|_| FETCH)?.1;
+    let b = web.whole(&p.at.url, p.at.range, max).map_err(failure)?.1;
     let Some(k) = &p.at.key else { return Ok(b) };
     let known = keys.lock().unwrap().get(&k.url).copied();
     let key = match known {
         Some(key) => key,
         None => {
-            let key = web.whole(&k.url, None, 16).map_err(|_| FETCH)?.1.try_into().map_err(|_| FORMAT)?;
+            let key = web.whole(&k.url, None, 16).map_err(failure)?.1.try_into().map_err(|_| FORMAT)?;
             keys.lock().unwrap().insert(k.url.clone(), key);
             key
         }
@@ -226,7 +238,7 @@ fn parse(data: &[u8], base: &str) -> Result<List> {
     })
 }
 fn playlist(web: &Web, url: &str) -> Result<Media> {
-    let (base, list) = web.whole(url, None, LIMIT).map_err(|_| FETCH)?;
+    let (base, list) = web.whole(url, None, LIMIT).map_err(failure)?;
     match parse(&list, &base)? {
         List::Media(m) => Ok(m),
         _ => Err(FORMAT),
@@ -341,12 +353,12 @@ pub(super) fn prepare(e: &Episode, cast: bool, cancel: &Cancel) -> Result<Show> 
             file = Some(own.video.clone());
         }
     } else {
-        let mut a = web.open(url, None, "").map_err(|_| FETCH)?;
-        head = a.start(4096).map_err(|_| FETCH)?;
+        let mut a = web.open(url, None, "").map_err(failure)?;
+        head = a.start(4096).map_err(failure)?;
         source = Source::Web(url.into());
         size = a.total;
         if save::is_list(&head) {
-            a.rest(&mut head, LIMIT).map_err(|_| FETCH)?;
+            a.rest(&mut head, LIMIT).map_err(failure)?;
             video = Some(match parse(&head, &a.url)? {
                 List::Media(m) => m,
                 List::Master(variants, _) => {
@@ -425,7 +437,7 @@ pub(super) fn prepare(e: &Episode, cast: bool, cancel: &Cancel) -> Result<Show> 
                 apart = Some(p.clone());
                 cut::cut(p, true, cancel).map_err(|_| AUDIO)?
             }
-            Some(Source::Web(u)) => playlist(&web, u).map_err(|_| AUDIO)?,
+            Some(Source::Web(u)) => playlist(&web, u).map_err(|e| if matches!(e, AGAIN | FETCH) { e } else { AUDIO })?,
             None => Media::default(),
             _ => return Err(AUDIO),
         };
@@ -433,7 +445,7 @@ pub(super) fn prepare(e: &Episode, cast: bool, cancel: &Cancel) -> Result<Show> 
         if cast {
             let one = &video.pieces[0];
             let hidden = file.is_none() && one.map.is_none() && one.at.key.is_none() && one.at.range.is_none() && {
-                let start = web.open(&one.at.url, None, "").and_then(|mut a| a.start(1 << 17)).map_err(|_| FETCH)?;
+                let start = web.open(&one.at.url, None, "").and_then(|mut a| a.start(1 << 17)).map_err(failure)?;
                 hls::packets(&start).is_some_and(|n| n > 0)
             };
             pictures = one.map.map(|_| "fmp4");
